@@ -32,6 +32,10 @@ public class CreationRuntimeController {
     public ResponseEntity<Snapshot> snapshot(@PathVariable @Pattern(regexp = ID) String taskId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.snapshot(taskId, "default"));
     }
+    @PatchMapping("/subtitle")
+    public Snapshot subtitle(@PathVariable @Pattern(regexp = ID) String taskId, @RequestBody @Valid UpdateSubtitleRequest request) {
+        return service.updateSubtitleSize(taskId, "default", request.expectedWorkspaceRevision(), request.subtitleSize());
+    }
     @PatchMapping("/budget")
     public Snapshot budget(@PathVariable @Pattern(regexp = ID) String taskId, @RequestBody @Valid UpdateBudgetRequest request) {
         return service.updateBudget(taskId, "default", request.expectedWorkspaceRevision(), request.budgetLimitCny());

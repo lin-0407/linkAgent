@@ -27,8 +27,9 @@ const blank = (): BriefDocument => ({
   constraints: '',
   backgroundMusic: null,
   ambience: null,
-  subtitleFontSize: null,
 })
+/** 字幕字号是渲染设置，改它不产生新简报，也不会让故事板过期。 */
+const subtitleSize = ref(30)
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 const active = (status: string) => ['ACTIVE', 'CANCEL_REQUESTED'].includes(status)
 const pendingRun = (status: string) =>
@@ -157,6 +158,7 @@ export function useAutomaticProduction(
       ])
       if (!current(task, token) || requestVersion !== loadVersion) return
       runtime.value = result[0]
+      if (Number(result[0]?.subtitleSize)) subtitleSize.value = Number(result[0].subtitleSize)
       boards.value = result[2]
       executions.value = result[3]
       preparation.value = result[4]
@@ -258,7 +260,6 @@ export function useAutomaticProduction(
     runtime.value = snapshot
     if (!brief.value || briefDirty.value) {
       const document = copy(form)
-      if (!Number(document.subtitleFontSize)) delete document.subtitleFontSize
       const saved = await api.saveBrief(
         task,
         snapshot.workspaceRevision,
@@ -427,6 +428,16 @@ export function useAutomaticProduction(
     const execution = executions.value.find((e) => e.executionId === currentPreview.executionId)
     if (execution) void showPreview(execution)
   }
+  const saveSubtitle = (size: number) =>
+    perform(async (task, check) => {
+      const snapshot = await api.readRuntime(task)
+      check()
+      const next = await api.updateSubtitle(task, snapshot.workspaceRevision, size)
+      check()
+      runtime.value = next
+      if (Number(next.subtitleSize)) subtitleSize.value = Number(next.subtitleSize)
+      notice.value = '字幕字号已更新，下次制作会生效，故事板无需重新准备'
+    }, '字幕字号保存失败')
   const checkTiming = () =>
     perform(async (task, check) => {
       if (!board.value) return
@@ -621,6 +632,8 @@ export function useAutomaticProduction(
     showPreview,
     download,
     refreshPreview,
+    subtitleSize,
+    saveSubtitle,
     checkTiming,
     acceptTiming,
     importSrt,

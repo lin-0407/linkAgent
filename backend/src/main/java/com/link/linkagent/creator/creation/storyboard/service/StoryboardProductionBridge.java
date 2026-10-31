@@ -26,14 +26,16 @@ public class StoryboardProductionBridge {
         if(media.countTaskByOwner(task,owner)!=1)throw conflict("创作任务不存在");
         var board=boards.board(task,owner,storyboardId).orElseThrow(()->conflict("故事板不属于本任务"));var brief=persistence.brief(task,owner,board.briefId());
         var candidate=codec.candidate(codec.read(board.documentJson()).path("candidate"));var assets=persistence.frozen(board);
-        var check=compiler.check(storyboardId,codec.read(brief.documentJson()),candidate,assets);if(!check.renderable())throw conflict("故事板仍有未准备完成的内容");
+        int subtitleSize=runs.workspace(task,owner).map(com.link.linkagent.creator.creation.model.CreationRuntimeModels.Workspace::subtitleSize)
+                .orElse(com.link.linkagent.creator.creation.service.CreationRuntimeService.DEFAULT_SUBTITLE_SIZE);
+        var check=compiler.check(storyboardId,codec.read(brief.documentJson()),candidate,assets,subtitleSize);if(!check.renderable())throw conflict("故事板仍有未准备完成的内容");
         var run=runs.run(task,owner,runId).orElseThrow(()->conflict("整片运行不存在"));var input=codec.read(run.requestJson());
         if(!"FULL".equals(run.kind()) || !storyboardId.equals(input.path("storyboardId").asText()) || !check.renderContentHash().equals(input.path("renderContentHash").asText()))throw conflict("整片授权与故事板版本或工程摘要不一致");
         var old=jobs.find(task,owner,runId);if(old.isPresent())return old.get();
         var workspace=runs.workspace(task,owner).orElseThrow();var approval=runs.approval(task,owner,run.approvalId()).orElseThrow();
         if(!runId.equals(workspace.activeRunId()) || !"QUEUED".equals(run.status()) || !"ACTIVE".equals(approval.status()) || !"PRODUCTION".equals(approval.approvalKind())
                 || !run.inputFingerprint().equals(approval.inputFingerprint()))throw conflict("必须先确认本工程的整片制作范围");
-        var project=compiler.compile(storyboardId,codec.read(brief.documentJson()),candidate,assets,runId,"board-"+UUID.randomUUID());
+        var project=compiler.compile(storyboardId,codec.read(brief.documentJson()),candidate,assets,runId,"board-"+UUID.randomUUID(),subtitleSize);
         FixedProjectRenderService.Request prepared=files.materialize(project,assets,cancelled);
         FixedProjectJob frozen;
         try{frozen=fixedFiles.freeze(task,owner,prepared);}

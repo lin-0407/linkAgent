@@ -9,7 +9,7 @@ public final class CreationRuntimeModels {
     private CreationRuntimeModels() { }
 
     public record Workspace(String taskId, String ownerId, long workspaceRevision, String activeRunId,
-                            BigDecimal budgetLimitCny, String budgetInitKey, String budgetInitHash) { }
+                            BigDecimal budgetLimitCny, String budgetInitKey, String budgetInitHash, int subtitleSize) { }
     public record Approval(String approvalId, String taskId, String ownerId, String approvalKind,
             String inputFingerprint, BigDecimal maxAdditionalCostCny, String idempotencyKey,
             String requestHash, String status, LocalDateTime approvedAt) { }
@@ -36,10 +36,13 @@ public final class CreationRuntimeModels {
         }
     }
     public record Snapshot(boolean initialized, long workspaceRevision, Budget budget,
-            RunView activeRun, boolean executionAvailable, String budgetScope) { }
+            RunView activeRun, boolean executionAvailable, String budgetScope, Integer subtitleSize) { }
     public record InitializeBudgetRequest(
             @NotNull @Min(-1) Long expectedWorkspaceRevision,
             @NotNull @DecimalMin("0.000001") @Digits(integer = 12, fraction = 6) BigDecimal budgetLimitCny) { }
+    public record UpdateSubtitleRequest(
+            @NotNull @Min(0) Long expectedWorkspaceRevision,
+            @NotNull @Min(24) @Max(60) Integer subtitleSize) { }
     public record UpdateBudgetRequest(
             @NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotNull @DecimalMin("0.000001") @Digits(integer = 12, fraction = 6) BigDecimal budgetLimitCny) { }

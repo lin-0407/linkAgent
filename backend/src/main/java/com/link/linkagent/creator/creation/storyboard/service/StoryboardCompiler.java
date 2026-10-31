@@ -29,23 +29,34 @@ public class StoryboardCompiler {
     }
 
     public Check check(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> assets) {
+        return check(storyboardId, brief, candidate, assets, 0);
+    }
+
+    /** 字幕字号影响渲染结果，参与 renderContentHash；0 表示沿用简报或默认值。 */
+    public Check check(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> assets, int subtitleSize) {
         requireId(storyboardId);
         List<Problem> issues = inspect(brief, candidate, assets);
         long duration = candidate == null || candidate.scenes() == null ? 0 : candidate.scenes().stream()
                 .filter(Objects::nonNull).mapToLong(s -> frames(s.durationMs())).sum() * 1000 / FPS;
         if (!issues.isEmpty()) return new Check(false, List.copyOf(issues), duration, null);
-        ObjectNode document = build(storyboardId, brief, candidate, assets, "check-run", "check-attempt");
+        ObjectNode document = build(storyboardId, brief, candidate, assets, "check-run", "check-attempt", subtitleSize);
         String hash = CreationInputRules.renderContentHash(json, document.toString());
         return new Check(true, List.of(), Math.round(document.path("video").path("frameCount").asLong() * 1000.0 / FPS), hash);
     }
 
     public ObjectNode compile(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> assets,
                               String runId, String attemptId) {
+        return compile(storyboardId, brief, candidate, assets, runId, attemptId, 0);
+    }
+
+    /** subtitleSize 来自工作区渲染设置；0 表示回落到简报里的历史值。 */
+    public ObjectNode compile(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> assets,
+                              String runId, String attemptId, int subtitleSize) {
         requireId(storyboardId); requireId(runId); requireId(attemptId);
         List<Problem> issues = inspect(brief, candidate, assets);
         if (!issues.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "故事板尚不可渲染：" + issues.getFirst().message());
-        return build(storyboardId, brief, candidate, assets, runId, attemptId);
+        return build(storyboardId, brief, candidate, assets, runId, attemptId, subtitleSize);
     }
 
     private List<Problem> inspect(JsonNode brief, Candidate candidate, List<Asset> supplied) {
@@ -298,13 +309,16 @@ public class StoryboardCompiler {
             add(issues, sid, "VIDEO_METADATA_INVALID", "视频缺少可靠实际时长");
     }
 
-    private ObjectNode build(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> supplied, String runId, String attemptId) {
+    private ObjectNode build(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> supplied,
+            String runId, String attemptId, int subtitleSize) {
         ObjectNode document = json.createObjectNode();
         document.put("schemaVersion", 2).put("runId", runId).put("attemptId", attemptId).put("storyboardId", storyboardId).put("seed", 7);
         ObjectNode video = document.putObject("video");
         video.put("width", 1280).put("height", 720).put("fps", FPS).put("frameCount", candidate.scenes().stream().mapToInt(s -> frames(s.durationMs())).sum())
                 .put("codec", "h264").put("audioSampleRate", 48000).put("fontId", "cjk_sans");
-        if(brief.hasNonNull("subtitleFontSize")) ((ObjectNode)document.path("video")).put("subtitleFontSize",brief.path("subtitleFontSize").asInt());
+        int size = subtitleSize > 0 ? subtitleSize : brief.path("subtitleFontSize").asInt(0);
+        if(size <= 0) size = 30;
+        ((ObjectNode)document.path("video")).put("subtitleFontSize", Math.max(24, Math.min(60, size)));
         Map<String, Asset> available = new HashMap<>(); if (supplied != null) supplied.forEach(a -> available.put(a.assetId(), a));
         ArrayNode assets = document.putArray("assets"), scenes = document.putArray("scenes"), subtitles = document.putArray("subtitles");
         Set<String> used = new LinkedHashSet<>();

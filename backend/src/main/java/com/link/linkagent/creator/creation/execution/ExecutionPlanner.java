@@ -69,7 +69,8 @@ public class ExecutionPlanner {
         var candidate=codec.candidate(codec.read(board.documentJson()).path("candidate"));
         var ids="SAMPLE".equals(kind)?StoryboardSelection.sample(candidate):null;
         var scope=StoryboardSelection.scope(codec.read(brief.documentJson()),candidate,ids);
-        var check=compiler.check(boardId,scope.brief(),scope.candidate(),persistence.frozen(board));
+        var check=compiler.check(boardId,scope.brief(),scope.candidate(),persistence.frozen(board),
+                runtime.subtitleSize(task,owner));
         var blocked=new ArrayList<String>();
         if(configuration!=null && configuration.disabledReason()!=null)blocked.add(configuration.disabledReason());
         if(environment!=null){String problem=environment.problem();if(problem!=null)blocked.add(problem);}

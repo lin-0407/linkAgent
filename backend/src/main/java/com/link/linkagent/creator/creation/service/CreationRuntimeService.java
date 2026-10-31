@@ -25,6 +25,8 @@ import static com.link.linkagent.creator.creation.service.CreationInputRules.*;
 @Service
 @Transactional
 public class CreationRuntimeService {
+    /** 720p 下 30px 是可读下限，作为没有显式设置时的默认值。 */
+    public static final int DEFAULT_SUBTITLE_SIZE = 30;
     private final MediaUploadMapper media;
     private final CreationRuntimeMapper mapper;
     private final CreationWorkspaceMapper workspace;
@@ -85,13 +87,25 @@ public class CreationRuntimeService {
         return snapshot(taskId, ownerId);
     }
 
+    /** 字幕字号是渲染设置，不进简报，避免改字号就把故事板判成过期。 */
+    public Snapshot updateSubtitleSize(String taskId, String ownerId, long expectedRevision, int size) {
+        lock(taskId, ownerId); initialized(taskId, ownerId); revision(mapper.workspace(taskId, ownerId).orElseThrow(), expectedRevision);
+        if (mapper.subtitleSize(taskId, ownerId, size, expectedRevision) != 1) throw conflict("工作区已变化");
+        return snapshot(taskId, ownerId);
+    }
+
+    @Transactional(readOnly = true)
+    public int subtitleSize(String taskId, String ownerId) {
+        return mapper.workspace(taskId, ownerId).map(Workspace::subtitleSize).orElse(DEFAULT_SUBTITLE_SIZE);
+    }
+
     @Transactional(readOnly = true)
     public Snapshot snapshot(String taskId, String ownerId) {
         requireTask(taskId, ownerId);
         var current = mapper.workspace(taskId, ownerId);
         // 执行器能力来自部署配置，新任务尚未建立工作区也可以受理首版。
         boolean available=renderer!=null && worker!=null && renderer.isEnabled() && worker.isEnabled();
-        if (current.isEmpty()) return new Snapshot(false, -1, null, null, available, "CREATION_RUNTIME_ONLY");
+        if (current.isEmpty()) return new Snapshot(false, -1, null, null, available, "CREATION_RUNTIME_ONLY", null);
         var value = current.get();
         RunView active = value.activeRunId() == null ? null : RunView.from(run(taskId, ownerId, value.activeRunId()));
         Budget budget = null;
@@ -102,7 +116,7 @@ public class CreationRuntimeService {
                     blocked(totals) || totals.occupied().compareTo(value.budgetLimitCny()) >= 0);
         }
         // 可受理制作不代表本条内容已就绪，更不代表初始化预算就允许扣费。
-        return new Snapshot(budget != null, value.workspaceRevision(), budget, active, available, "CREATION_RUNTIME_ONLY");
+        return new Snapshot(budget != null, value.workspaceRevision(), budget, active, available, "CREATION_RUNTIME_ONLY", value.subtitleSize());
     }
 
     @Transactional(readOnly = true)

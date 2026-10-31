@@ -61,7 +61,8 @@ public class ExecutionSampleRenderer implements AutoCloseable {
             var brief=persistence.brief(run.taskId(),run.ownerId(),board.briefId());
             var scope=StoryboardSelection.scope(codec.read(brief.documentJson()),codec.candidate(codec.read(board.documentJson()).path("candidate")),service.sceneIds(execution));
             var assets=persistence.frozen(board);
-            var project=compiler.compile(board.storyboardId(),scope.brief(),scope.candidate(),assets,run.runId(),"sample-"+UUID.randomUUID());
+            var project=compiler.compile(board.storyboardId(),scope.brief(),scope.candidate(),assets,run.runId(),
+                    "sample-"+UUID.randomUUID(),runtime.subtitleSize(run.taskId(),run.ownerId()));
             request=files.materialize(project,assets,cancelled);
             var output=renderer.render(request,cancelled);
             var planned=new ArrayList<Output>();

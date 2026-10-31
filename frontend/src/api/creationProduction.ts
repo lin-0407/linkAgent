@@ -165,6 +165,11 @@ export const startExecution = (
     options(key),
   )
 export const listExecutions = (task: string) => get<Execution[]>(`${root(task)}/executions`)
+export const updateSubtitle = (task: string, revision: number, size: number) =>
+  patch<Runtime>(`${root(task)}/subtitle`, {
+    expectedWorkspaceRevision: revision,
+    subtitleSize: size,
+  })
 export const cancelExecution = (task: string, execution: string) =>
   post<Execution>(`${root(task)}/executions/${id(execution)}:cancel`)
 export const deleteExecution = (task: string, execution: string) =>

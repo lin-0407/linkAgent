@@ -51,6 +51,7 @@ const {
   timing,
   instruction,
   proposal,
+  subtitleSize,
 } = p
 const library = p.library
 const uploadKind = ref<CreationAsset['kind']>('IMAGE'),
@@ -596,11 +597,14 @@ function refresh() {
                     >
                     <label
                       >字幕字号<input
-                        v-model.number="form.subtitleFontSize"
+                        :value="subtitleSize"
                         type="number"
                         min="24"
                         max="60"
-                        placeholder="默认 36" /></label
+                        :disabled="busy"
+                        @change="
+                          p.saveSubtitle(Number(($event.target as HTMLInputElement).value))
+                        " /></label
                     ><label
                       >本条视频制作预算（元）<input
                         v-model.number="budget"

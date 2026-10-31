@@ -1649,6 +1649,7 @@ CREATE TABLE IF NOT EXISTS creator_creation_workspace
     budget_limit_cny         DECIMAL(18,6) DEFAULT NULL COMMENT '明确设置的制作预算，为空表示未初始化',
     budget_init_key          VARCHAR(128) DEFAULT NULL COMMENT '显式初始化预算的幂等键',
     budget_init_hash         CHAR(64) DEFAULT NULL COMMENT '初始化请求摘要，不因重放覆盖已有预算',
+    subtitle_size            INT NOT NULL DEFAULT 30 COMMENT '字幕字号（渲染设置），不进简报版本',
     create_time              DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     update_time              DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     is_deleted               TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0为正常，1为已删除',
@@ -1662,6 +1663,8 @@ PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREP
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='budget_init_key')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN budget_init_key VARCHAR(128) DEFAULT NULL COMMENT ''显式初始化预算的幂等键''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='budget_init_hash')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN budget_init_hash CHAR(64) DEFAULT NULL COMMENT ''初始化请求摘要，不因重放覆盖已有预算''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='subtitle_size')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN subtitle_size INT NOT NULL DEFAULT 30 COMMENT ''字幕字号（渲染设置），不进简报版本''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_execution' AND COLUMN_NAME='hidden')=0, 'ALTER TABLE creator_creation_execution ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0 COMMENT ''作者删除后从列表隐藏，产物已回收但费用与台账保留''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
