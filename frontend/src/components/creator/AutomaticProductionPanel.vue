@@ -596,16 +596,6 @@ function refresh() {
                       </select></label
                     >
                     <label
-                      >字幕字号<input
-                        :value="subtitleSize"
-                        type="number"
-                        min="24"
-                        max="60"
-                        :disabled="busy"
-                        @change="
-                          p.saveSubtitle(Number(($event.target as HTMLInputElement).value))
-                        " /></label
-                    ><label
                       >本条视频制作预算（元）<input
                         v-model.number="budget"
                         type="number"
@@ -1043,6 +1033,18 @@ function refresh() {
           <CreationVersionCompare :task-id="selectedTaskId" :executions="executions" />
         </div>
         <aside class="studio-production-monitor" aria-label="制作监看与素材">
+          <div class="studio-monitor-heading"><strong>渲染设置</strong></div>
+          <label class="auto-render-setting"
+            >字幕字号<input
+              :value="subtitleSize"
+              type="number"
+              min="24"
+              max="60"
+              :disabled="busy"
+              @change="p.saveSubtitle(Number(($event.target as HTMLInputElement).value))"
+            />
+            <span>24–60，建议 30 以上。改动下次制作生效，故事板无需重新准备。</span>
+          </label>
           <div class="studio-monitor-heading"><strong>制作进度</strong></div>
           <section
             v-if="board || executions.length || preparation"

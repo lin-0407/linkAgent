@@ -6,6 +6,7 @@ import router from './router'
 import './styles/theme.css'
 import './styles/workbench.css'
 import './styles/creator-studio.css'
+import './styles/settings.css'
 
 const app = createApp(App)
 
