@@ -242,6 +242,7 @@ public class PreflightReviewWorker {
         if (query.status() == SpeechRecognitionProvider.Status.NO_SPEECH) {
             asrService.skipTranscript(review, step, query.errorMessage(), query.usageSeconds(), actualCost);
         } else {
+            asrService.recordUsage(review, step, query.usageSeconds(), actualCost);
             SpeechRecognitionProvider.TranscriptionResult result = asrProvider.loadResult(query.transcriptionUrl());
             asrService.replaceTranscript(review, step, result, query.usageSeconds(), actualCost);
         }

@@ -124,6 +124,11 @@ public class DraftService {
         return new Workspace(drafts.list(task,owner).stream().map(this::view).toList(),snapshot);
     }
 
+    @Transactional(readOnly=true)
+    public View get(String task,String owner,String id) {
+        return view(require(task,owner,id));
+    }
+
     public void advance(String task,String owner,String id) {
         lock(task,owner);var row=require(task,owner,id);
         if(FINISHED.contains(row.status()) || "WAITING_USER".equals(row.status()))return;

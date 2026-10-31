@@ -21,9 +21,43 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.inOrder;
 
 /** 验证无人声是字幕步骤的正常空结果，不会中断后续试映流程。 */
 class PreflightReviewWorkerTest {
+
+    @Test
+    void reportedAsrUsageIsRecordedBeforeTranscriptDownloadFails() {
+        var properties = new CreatorMediaProperties();
+        var mapper = mock(PreflightReviewMapper.class);
+        var provider = mock(SpeechRecognitionProvider.class);
+        var gate = mock(MediaCallChargeGate.class);
+        var reviewService = mock(PreflightReviewService.class);
+        var review = review();
+        var step = step("step-1", "TRANSCRIBE", 1, "RUNNING", null, "provider-task-1");
+        when(mapper.findNextRunnableReview()).thenReturn(Optional.of(review));
+        when(mapper.claimReview(eq("review-1"), anyString(), any(LocalDateTime.class))).thenReturn(1);
+        when(mapper.findReviewForWorker(eq("review-1"), anyString())).thenReturn(Optional.of(review));
+        when(mapper.findStep("review-1", "TRANSCRIBE")).thenReturn(Optional.of(step));
+        when(provider.query("provider-task-1")).thenReturn(new SpeechRecognitionProvider.QueryResult(
+                SpeechRecognitionProvider.Status.SUCCEEDED, "https://example.invalid/transcript", 12L, null));
+        when(provider.loadResult(anyString())).thenThrow(new IllegalStateException("本地测试结果下载失败"));
+        var asr = new PreflightAsrService(properties, mapper, mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class),
+                provider, new ObjectMapper(), gate);
+        var worker = new PreflightReviewWorker(properties, mapper, mock(MediaProcessingMapper.class), provider, asr,
+                mock(PreflightTimelineService.class), mock(PreflightVideoAnalysisService.class),
+                mock(PreflightSegmentReviewService.class), mock(AudienceScreeningService.class), reviewService, new ObjectMapper());
+        try {
+            worker.poll();
+            verify(reviewService, timeout(3000)).publish("review-1", "step_failed");
+            var order = inOrder(gate, provider);
+            order.verify(gate).settle("review-1", "asr-review-1-step-1", new BigDecimal("0.00042000"), "asr-step-1");
+            order.verify(provider).loadResult("https://example.invalid/transcript");
+            verify(mapper).completeAsrCall("review-1", "provider-task-1", 12000L, new BigDecimal("0.00042000"));
+        } finally {
+            worker.shutdown();
+        }
+    }
 
     @Test
     void shouldSkipTranscriptAndContinueWhenProviderFindsNoSpeech() {

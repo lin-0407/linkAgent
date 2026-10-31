@@ -99,14 +99,16 @@ public class CreationVoiceService {
                 blockers.add("场景 " + scene.id() + " 的文稿为空或超过单场景字符上限");
                 continue;
             }
-            BigDecimal ttsUsd = BigDecimal.valueOf(characters).multiply(settings.getUsdPerMillionCharacters())
+            // 计费与预留都用供应商口径的单元数，用字符串长度会低估一半，实际扣费会冲破预留。
+            int billed = VoiceCharacterUnits.billed(text);
+            BigDecimal ttsUsd = BigDecimal.valueOf(billed).multiply(settings.getUsdPerMillionCharacters())
                     .divide(MILLION, 8, RoundingMode.HALF_UP);
             // 音频放不进镜头时不会提交转写，场景帧长就是音频秒数的保守上界。
             long seconds = Math.max(1, (scene.durationMs() + 999) / 1000);
             BigDecimal asrUsd = mediaProperties.getProcessing().getAsrUsdPerSecond().multiply(BigDecimal.valueOf(seconds));
-            totalCharacters += characters;
+            totalCharacters += billed;
             totalCny = totalCny.add(toCny(ttsUsd, rate)).add(toCny(asrUsd, rate));
-            scenes.add(new SceneEstimate(scene.id(), characters, StoryboardCodec.digest(text), scene.durationMs(), ttsUsd, asrUsd));
+            scenes.add(new SceneEstimate(scene.id(), billed, StoryboardCodec.digest(text), scene.durationMs(), ttsUsd, asrUsd));
         }
         return new Estimate(boardId, context.briefId(), enabled && providerReady,
                 settings.getModel(), settings.getVoice(), mediaProperties.getPreflight().getAsrModel(),
@@ -131,13 +133,15 @@ public class CreationVoiceService {
         for (Scene scene : context.scenes()) {
             String text = scene.narration();
             String sha = StoryboardCodec.digest(text);
+            // characters 列就是计费单元数，预留与结算必须用同一口径，否则预留永远追不上实际扣费。
+            int billed = VoiceCharacterUnits.billed(text);
             scenes.addObject().put("sceneId", scene.id()).put("textSha256", sha)
-                    .put("characters", text.codePointCount(0, text.length())).put("sceneDurationMs", scene.durationMs());
+                    .put("characters", billed).put("sceneDurationMs", scene.durationMs());
             var row = new CreationVoice();
             row.setSceneId(scene.id()); row.setTaskId(task); row.setOwnerId(owner);
             row.setBriefId(context.briefId()); row.setStoryboardId(boardId); row.setPosition(position++);
             row.setTextContent(text); row.setTextSha256(sha);
-            row.setCharacters(text.codePointCount(0, text.length())); row.setSceneDurationMs(scene.durationMs());
+            row.setCharacters(billed); row.setSceneDurationMs(scene.durationMs());
             rows.add(row);
         }
         var price = request.putObject("price");

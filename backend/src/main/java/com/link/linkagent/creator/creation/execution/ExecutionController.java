@@ -32,6 +32,11 @@ public class ExecutionController {
     public ResponseEntity<View> get(@PathVariable @Pattern(regexp=ID)String taskId,@PathVariable @Pattern(regexp=ID)String id){return noStore(service.get(taskId,"default",id));}
     @PostMapping("/executions/{id}:cancel")
     public ResponseEntity<View> cancel(@PathVariable @Pattern(regexp=ID)String taskId,@PathVariable @Pattern(regexp=ID)String id){return noStore(service.cancel(taskId,"default",id));}
+    @DeleteMapping("/executions/{id}")
+    public ResponseEntity<Void> delete(@PathVariable @Pattern(regexp=ID)String taskId,@PathVariable @Pattern(regexp=ID)String id){
+        service.delete(taskId,"default",id);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
     @GetMapping("/executions/{id}/downloads/{fileName}")
     public ResponseEntity<ExecutionDownloads.Download> download(@PathVariable @Pattern(regexp=ID)String taskId,
             @PathVariable @Pattern(regexp=ID)String id,@PathVariable String fileName){return noStore(downloads.download(taskId,"default",id,fileName));}

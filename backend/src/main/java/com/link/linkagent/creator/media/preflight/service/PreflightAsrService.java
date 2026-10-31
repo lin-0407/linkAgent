@@ -138,11 +138,7 @@ public class PreflightAsrService {
         if (mapper.finishStep(review.reviewId(), "TRANSCRIBE", "SUCCEEDED", outputRef, null, null) != 1) {
             throw new IllegalStateException("ASR 步骤完成状态保存失败");
         }
-        mapper.completeAsrCall(review.reviewId(), step.providerTaskId(),
-                usageSeconds == null ? null : usageSeconds * 1000L, actualCost);
-        if (actualCost == null) chargeGate.unknown(review.reviewId(), chargeKey(review, step));
-        else chargeGate.settle(review.reviewId(), chargeKey(review, step), actualCost,
-                "asr-" + step.stepId());
+        recordUsage(review, step, usageSeconds, actualCost);
         return count;
     }
 
@@ -163,6 +159,13 @@ public class PreflightAsrService {
                 json(output), null, null) != 1) {
             throw new IllegalStateException("ASR 无人声状态保存失败");
         }
+        recordUsage(review, step, usageSeconds, actualCost);
+    }
+
+    /** 供应商完成即独立保存计量，下载或时间轴事务失败不能回滚这笔已知费用。 */
+    @Transactional
+    public void recordUsage(PreflightReviewRecord review, PreflightStepRecord step,
+                            Long usageSeconds, BigDecimal actualCost) {
         mapper.completeAsrCall(review.reviewId(), step.providerTaskId(),
                 usageSeconds == null ? null : usageSeconds * 1000L, actualCost);
         if (actualCost == null) chargeGate.unknown(review.reviewId(), chargeKey(review, step));

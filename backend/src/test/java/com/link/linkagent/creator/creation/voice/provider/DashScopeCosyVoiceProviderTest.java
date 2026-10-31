@@ -33,7 +33,7 @@ class DashScopeCosyVoiceProviderTest {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         byte[] audio = wav(240);
-        server.expect(requestTo("https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation"))
+        server.expect(requestTo("https://dashscope.test/api/v1/services/audio/tts/SpeechSynthesizer"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Authorization", "Bearer test-key"))
                 .andExpect(jsonPath("$.model").value("cosyvoice-v2"))
@@ -66,7 +66,7 @@ class DashScopeCosyVoiceProviderTest {
         preflight.setDashScopeBaseUrl("https://dashscope.test");
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation"))
+        server.expect(requestTo("https://dashscope.test/api/v1/services/audio/tts/SpeechSynthesizer"))
                 .andRespond(withSuccess("{\"request_id\":\"req-2\",\"output\":{}}", MediaType.APPLICATION_JSON));
 
         var provider = new DashScopeCosyVoiceProvider(settings, preflight, json, builder.build());

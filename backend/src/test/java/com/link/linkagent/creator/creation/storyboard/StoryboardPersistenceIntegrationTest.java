@@ -1370,7 +1370,8 @@ class StoryboardPersistenceIntegrationTest {
         var planner=new ExecutionPlanner(mapper,persistence,codec,compiler,voice,video,runtime,prices,
                 new CreatorMediaProperties(),CreationCapabilityGate.defaults(true,true),BillingExchangeRate.fixed(cny("7.2")),renderer,worker);
         return tx(new ExecutionService(session.getMapper(ExecutionMapper.class),planner,media,runs,runtime,mapper,codec,voice,video,
-                mock(AutomaticProductionPlanService.class),session.getMapper(CreationMediaMapper.class),session.getMapper(CreationPackageMapper.class)));
+                mock(AutomaticProductionPlanService.class),session.getMapper(CreationMediaMapper.class),session.getMapper(CreationPackageMapper.class),
+                mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class)));
     }
 
     private DraftService draftService() {
@@ -1495,6 +1496,81 @@ class StoryboardPersistenceIntegrationTest {
         assertThatThrownBy(()->draftService().start(task,"default","parallel-feedback",draftInput(task,first.draftId(),"另一条"))).isInstanceOf(ResponseStatusException.class);
         assertThat(count("creator_creation_draft",task)).isEqualTo(2);
     }
+    @Test void singleDraftQueriesRecoverPersistedStateAndKeepTaskAndOwnerBoundaries() {
+        String task=draftTask();var service=draftService();
+        var first=service.start(task,"default","dify-status-query",draftInput(task,null,""));
+        long countBefore=count("creator_creation_draft",task);
+        var restored=draftService().get(task,"default",first.draftId());
+        assertThat(restored.draftId()).isEqualTo(first.draftId());
+        assertThat(restored.status()).isEqualTo("PREPARING");
+        assertThat(restored.requestKey()).isEqualTo("dify-status-query");
+        assertThatThrownBy(()->service.get(draftTask(),"default",first.draftId())).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(()->service.get(task,"other-owner",first.draftId())).isInstanceOf(ResponseStatusException.class);
+        assertThat(count("creator_creation_draft",task)).isEqualTo(countBefore);
+    }
+
+    @Test void difyRequestsWithoutAKeyReuseAndCancelThePersistedDraft() throws Exception {
+        String task=draftTask(),root="/api/integrations/dify/tasks/"+task+"/drafts";
+        var service=draftService();
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders
+                .standaloneSetup(new com.link.linkagent.integration.dify.DifyDraftController(service))
+                .setControllerAdvice(new com.link.linkagent.common.GlobalExceptionHandler()).build();
+        String body=JSON.writeValueAsString(draftInput(task,null,""));
+        var first=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(root)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key","dify-no-key").content(body))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isAccepted())
+                .andReturn();
+        String id=JSON.readTree(first.getResponse().getContentAsByteArray()).path("draftId").asText();
+        var replay=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(root)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key","dify-no-key").content(body))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isAccepted())
+                .andReturn();
+        assertThat(JSON.readTree(replay.getResponse().getContentAsByteArray()).path("draftId").asText()).isEqualTo(id);
+        assertThat(count("creator_creation_draft",task)).isEqualTo(1);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(root+"/"+id))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(root+"/"+id+":cancel"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        assertThat(service.get(task,"default",id).status()).isEqualTo("CANCELLED");
+        assertThat(count("creator_creation_cost_entry",task)).isZero();
+        verify(generator,never()).generate(anyString(),anyString(),anyInt());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="linkagent.dify.e2e.config",matches=".+")
+    void difyWorkflowStartsQueriesAndCancelsTheSameDurableDraftWithoutCallingProviders() throws Exception {
+        String task=draftTask();var service=draftService();
+        var config=java.nio.file.Path.of(System.getProperty("linkagent.dify.e2e.config"));
+        try(var bridge=new com.link.linkagent.integration.dify.DifyWorkflowHarness(service,config)) {
+            var inputs=JSON.createObjectNode().put("action","workspace").put("task_id",task)
+                    .put("draft_id","").put("request_key","").put("start_json","");
+            var state=bridge.run(inputs);
+            assertThat(state.httpStatus()).isEqualTo(200);
+            assertThat(state.body().path("versions").isEmpty()).isTrue();
+            inputs.put("action","start").put("request_key","dify-e2e-"+task)
+                    .put("start_json",JSON.writeValueAsString(draftInput(task,null,"")));
+            var first=bridge.run(inputs);
+            assertThat(first.httpStatus()).isEqualTo(202);
+            assertThat(first.body().path("status").asText()).isEqualTo("PREPARING");
+            String id=first.body().path("draftId").asText();
+            var replay=bridge.run(inputs);
+            assertThat(replay.httpStatus()).isEqualTo(202);
+            assertThat(replay.body().path("draftId").asText()).isEqualTo(id);
+            assertThat(count("creator_creation_draft",task)).isEqualTo(1);
+            inputs.put("action","status").put("draft_id",id).put("start_json","").put("request_key","");
+            assertThat(bridge.run(inputs).body().path("status").asText()).isEqualTo("PREPARING");
+            inputs.put("action","cancel");
+            assertThat(bridge.run(inputs).httpStatus()).isEqualTo(200);
+            inputs.put("action","status");
+            assertThat(bridge.run(inputs).body().path("status").asText()).isEqualTo("CANCELLED");
+            assertThat(service.get(task,"default",id).status()).isEqualTo("CANCELLED");
+            assertThat(count("creator_creation_cost_entry",task)).isZero();
+            verify(generator,never()).generate(anyString(),anyString(),anyInt());
+        }
+    }
+
     @Test void draftBudgetFailureRollsBackBriefPreparationAndVersionRegistration() {
         String task=draftTask();
         var input=new DraftModels.Start(revision(task),null,"",cny("0.000001"),5000,List.of());

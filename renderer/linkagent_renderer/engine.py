@@ -12,11 +12,13 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from . import VERSION
 from .contract import RenderError, contained, digest, load_project, require
 from .visuals import Visuals
 from .clips import ClipFrames, inspect_clips, original_audio
+from .craft import review
 from .music import Ambience, BackgroundMusic
 
 
@@ -80,6 +82,10 @@ class Control:
         if child.returncode:
             raise RenderError("ENCODING_FAILED", "媒体工具执行失败，详见本次渲染日志", 4)
         return output
+
+
+# 场景之间做 6 帧交叉淡化，硬切会让成片显得像幻灯片。
+FADE_FRAMES = 6
 
 
 def timestamp(milliseconds):
@@ -202,6 +208,7 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
     watchdog = threading.Thread(target=control.watch, name="renderer-deadline", daemon=True)
     watchdog.start()
     intermediates = ("_audio.wav", "_video.partial.mp4", "_decoded.wav", "_manifest.partial.json")
+    previous = None
     try:
         with (output / "render.log").open("wb") as log:
             control.log = log
@@ -226,8 +233,10 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
                 for scene in project.document["scenes"]:
                     decoder = (ClipFrames(project, scene, clips[scene["clip"]["assetId"]], ffmpeg, control)
                                if "clip" in scene else None)
+                    first = scene["startFrame"]
+                    last = scene["endFrame"] - 1
                     try:
-                        for frame in range(scene["startFrame"], scene["endFrame"]):
+                        for frame in range(first, scene["endFrame"]):
                             control.check()
                             if frame % 24 == 0:
                                 require((output / "render.log").stat().st_size <= 1024**2
@@ -240,9 +249,16 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
                                     cover = visuals.frame(scene, frame, False, source)
                                     cover.save(output / "cover.png"); cover.close()
                                 image = visuals.frame(scene, frame, True, source)
+                                if previous is not None and frame - first < FADE_FRAMES:
+                                    mixed = Image.blend(previous, image, (frame - first + 1) / FADE_FRAMES)
+                                    image.close(); image = mixed
                                 try:
                                     child.stdin.write(image.tobytes())
                                 finally:
+                                    if frame == last and previous is not image:
+                                        if previous is not None:
+                                            previous.close()
+                                        previous = image.copy()
                                     image.close()
                             finally:
                                 if source is not None:
@@ -273,7 +289,7 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
                   "inputHash": project.document["inputHash"], "fontSha256": digest(Path(font_path)),
                   "durationMs": round(project.duration_ms), "elapsedMs": round((time.monotonic() - started) * 1000),
                   "media": quality | levels, "files": files,
-                  "warnings": ["字幕文意由输入提供；本地检查不等同于 ASR 对齐或发布前完整试映"]}
+                  "warnings": review(project) + ["字幕文意由输入提供；本地检查不等同于 ASR 对齐或发布前完整试映"]}
         if project.document["schemaVersion"] == 2:
             result["inputSchemaVersion"] = 2
             result["clipSources"] = clips
@@ -283,6 +299,8 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
         partial.rename(output / "manifest.json")
         return result
     finally:
+        if previous is not None:
+            previous.close()
         control.done.set(); control.stop_children(); watchdog.join(timeout=2)
         for child in control.children:
             try:

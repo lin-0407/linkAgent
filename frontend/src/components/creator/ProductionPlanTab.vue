@@ -169,25 +169,6 @@ onMounted(() => {
   display: grid;
   gap: 16px;
 }
-.production-mode {
-  display: flex;
-  gap: 8px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 12px;
-}
-.production-mode button {
-  padding: 9px 14px;
-  background: var(--surface, #fff);
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: var(--r-xs);
-  font: inherit;
-  cursor: pointer;
-}
-.production-mode button[aria-pressed='true'] {
-  color: var(--accent-strong);
-  border-color: var(--accent-strong);
-}
 .production-mode button:focus-visible {
   outline: 3px solid var(--accent-ring);
   outline-offset: 2px;

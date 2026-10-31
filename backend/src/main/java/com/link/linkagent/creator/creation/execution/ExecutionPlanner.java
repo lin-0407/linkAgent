@@ -78,9 +78,13 @@ public class ExecutionPlanner {
         if(brief.revision()!=boards.briefRevision(task,owner)) blocked.add("简报已更新，请使用新简报的故事板");
         List<String> voiceIds=check.problems().stream().filter(p->VOICE.contains(p.code())).map(Problem::sceneId).distinct().toList();
         List<String> videoIds=check.problems().stream().filter(p->VIDEO.contains(p.code())).map(Problem::sceneId).distinct().toList();
+        List<String> order=scope.candidate().scenes().stream().map(com.link.linkagent.creator.creation.storyboard.model.StoryboardModels.Scene::id).toList();
         for(var problem:check.problems()) if(!VOICE.contains(problem.code()) && !VIDEO.contains(problem.code())
-                && !("CLIP_DURATION_INVALID".equals(problem.code()) && videoIds.contains(problem.sceneId())))
-            blocked.add(problem.message());
+                && !("CLIP_DURATION_INVALID".equals(problem.code()) && videoIds.contains(problem.sceneId()))) {
+            // 只给一句“素材不在 READY 列表”，9 个场景里根本不知道改哪一个。
+            int position=order.indexOf(problem.sceneId());
+            blocked.add(position>=0?"第"+(position+1)+"幕："+problem.message():problem.message());
+        }
         BigDecimal preparation=BigDecimal.ZERO,review=BigDecimal.ZERO;
         if(!voiceIds.isEmpty()) {
             var estimate=voice.estimate(task,owner,boardId,voiceIds);

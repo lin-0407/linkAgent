@@ -9,6 +9,8 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.http.apache5.ProxyConfiguration;
+import software.amazon.awssdk.http.apache5.Apache5HttpClient;
 
 import java.net.URI;
 
@@ -78,14 +80,18 @@ public class ObjectStorageConfiguration {
     public S3Client mediaS3Client(ObjectStorageProperties properties,
                                  S3Configuration mediaS3Configuration,
                                  StaticCredentialsProvider mediaS3CredentialsProvider) {
-        return S3Client.builder()
+        var builder = S3Client.builder()
                 // 覆盖默认 AWS 端点，指向阿里云 OSS
                 .endpointOverride(URI.create(properties.getInternalEndpoint()))
                 // 签名 Region，阿里云使用 aws-global
                 .region(Region.of(properties.getRegion()))
                 .credentialsProvider(mediaS3CredentialsProvider)
-                .serviceConfiguration(mediaS3Configuration)
-                .build();
+                .serviceConfiguration(mediaS3Configuration);
+        // 部分网络直连香港 OSS 会在 TLS 握手阶段被中断，SDK 报 Read timed out；
+        // 这里允许通过 MEDIA_S3_PROXY（host:port）走本地代理，未配置时保持直连。
+        var proxy = proxy();
+        if (proxy != null) builder.httpClientBuilder(Apache5HttpClient.builder().proxyConfiguration(proxy));
+        return builder.build();
     }
 
     /**
@@ -95,6 +101,14 @@ public class ObjectStorageConfiguration {
      * 生成的 URL 中的 host 必须是浏览器可达的公网地址。
      * S3Presigner 不发起网络请求，只是本地计算签名并构造 URL。
      */
+    private static ProxyConfiguration proxy() {
+        var value = System.getenv("MEDIA_S3_PROXY");
+        if (value == null || value.isBlank()) return null;
+        var uri = URI.create(value.contains("://") ? value : "http://" + value);
+        var port = uri.getPort() > 0 ? uri.getPort() : 80;
+        return ProxyConfiguration.builder().endpoint(URI.create("http://" + uri.getHost() + ":" + port)).build();
+    }
+
     @Bean
     public S3Presigner mediaS3Presigner(ObjectStorageProperties properties,
                                         S3Configuration mediaS3Configuration,

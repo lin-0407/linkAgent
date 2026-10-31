@@ -74,10 +74,16 @@ public class RevisionInterpreter {
                     int old=scenes.stream().map(Scene::id).toList().indexOf(from);
                     changes.add(new Change("MOVE_SCENE",from,json.getNodeFactory().numberNode(old<position?position-1:position)));
                 }
-            } else questions.add("无法完整确定这条修改：“"+part+"”。请明确场景编号和素材完整文件名，或在场景卡中编辑。");
+            } else questions.add(unrecognized(part));
         }
         if(changes.isEmpty() && questions.isEmpty())questions.add("请填写要修改的场景和内容");
         return new Result(questions.isEmpty()?List.copyOf(changes):List.of(),List.copyOf(questions));
+    }
+    /** 未识别的句子要说清"能怎么写"；只说"请明确场景编号"会让人以为补上编号就能执行自由描述。 */
+    private static String unrecognized(String part) {
+        return "无法识别这条修改：“"+part+"”。这里只执行固定写法：第三幕旁白改为“新文稿”、"
+                + "第三幕画面换成 完整文件名.png、第三幕声音改为 AI配音/原声/静音、第三幕截取 3秒到8秒、"
+                + "第三幕移到第五幕前、字幕大一点、背景音乐音量改为 -20dB。想自由改写内容请在场景卡里编辑。";
     }
     private static String scene(String value,List<Scene> scenes,List<String> questions) {
         int position=number(value)-1;

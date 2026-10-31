@@ -184,6 +184,7 @@ public class CreationVoiceWorker implements AutoCloseable {
             settleRunAsFailed(run,"PROVIDER_CONFIGURATION_CHANGED");return;
         }
         boolean failed = false, paused = false;
+        String failedCode = null;
         boolean enabled = capabilities.voiceEnabled();
         for (CreationVoice row : mapper.scenes(run.runId())) {
             if (cancelled.getAsBoolean()) break;
@@ -204,6 +205,7 @@ public class CreationVoiceWorker implements AutoCloseable {
                 // 取消后不再把场景写成失败，运行收尾会把未完成场景标为取消。
                 if (!cancelled.getAsBoolean()) markFailed(row, failure.code, run.leaseGeneration());
                 failed = !cancelled.getAsBoolean();
+                failedCode = failure.code;
                 break;
             }
         }
@@ -215,7 +217,8 @@ public class CreationVoiceWorker implements AutoCloseable {
             return;
         }
         if (failed) {
-            settleRunAsFailed(run);
+            // 保留场景级真实原因，否则上层只能看到笼统的 VOICE_PREPARATION_FAILED。
+            settleRunAsFailed(run, failedCode == null ? "VOICE_PREPARATION_FAILED" : failedCode);
             return;
         }
         // 还有未发起的场景被开关暂停：保留运行，重新开启后从原状态继续。
@@ -294,6 +297,15 @@ public class CreationVoiceWorker implements AutoCloseable {
             // 缺少部署凭据时请求没有发出，按 0 结算并停止本轮，避免把额度挂成未知。
             settle(run, key, BigDecimal.ZERO.setScale(6), "voice-tts-not-configured-" + row.getSceneId());
             throw new VoiceFailure("VOICE_PROVIDER_NOT_CONFIGURED");
+        } catch (com.link.linkagent.creator.creation.voice.provider.DashScopeCosyVoiceProvider.SynthesisArtifactException artifact) {
+            if (artifact.billedCharacters() == null) {
+                runtime.markUnknown(run.taskId(), run.ownerId(), key);
+            } else {
+                settle(run, key, amountFromCharge(run, key, BigDecimal.valueOf(artifact.billedCharacters()),
+                        "usdPerMillionCharacters", true), "voice-tts-" + row.getSceneId());
+            }
+            mapper.recordSynthesisResponse(run.runId(), row.getSceneId(), artifact.requestId(), worker, run.leaseGeneration());
+            throw new VoiceFailure("VOICE_TTS_ARTIFACT_INVALID");
         } catch (RuntimeException exception) {
             runtime.markUnknown(run.taskId(), run.ownerId(), key);
             throw new VoiceFailure("VOICE_TTS_RESULT_UNKNOWN");
@@ -302,6 +314,7 @@ public class CreationVoiceWorker implements AutoCloseable {
         long billed = audio.billedCharacters() == null ? row.getCharacters() : audio.billedCharacters();
         settle(run, key, amountFromCharge(run, key, BigDecimal.valueOf(billed), "usdPerMillionCharacters", true),
                 "voice-tts-" + row.getSceneId());
+        mapper.recordSynthesisResponse(run.runId(), row.getSceneId(), audio.requestId(), worker, run.leaseGeneration());
         if (cancelled.getAsBoolean()) throw new VoiceFailure("VOICE_CANCELLED");
         if (!wav(audio.bytes())) throw new VoiceFailure("VOICE_FORMAT_UNSUPPORTED");
         persistAudio(run, row, audio, audio.requestId(), cancelled);
@@ -373,8 +386,19 @@ public class CreationVoiceWorker implements AutoCloseable {
             }
         } catch (VoiceFailure failure) {
             throw failure;
-        } catch (Exception exception) {
+        } catch (AssetMediaPreparer.AssetPreparationException preparation) {
+            // 规范化失败与存储无关，之前统一吞成 VOICE_STORAGE_UNAVAILABLE，逼着人排查对象存储。
+            log.warn("配音音频规范化失败，场景={} 原因码={} 原因={}", row.getSceneId(), preparation.code(),
+                    preparation.getMessage(), preparation);
+            throw new VoiceFailure("VOICE_AUDIO_PREPARE_FAILED");
+        } catch (com.link.linkagent.creator.media.storage.MediaStorageException storage) {
+            log.warn("配音媒体写入对象存储失败，场景={} 原因={}", row.getSceneId(), storage.getMessage(), storage);
             throw new VoiceFailure("VOICE_STORAGE_UNAVAILABLE");
+        } catch (Exception exception) {
+            // 落库、租约冲突等剩余失败同样必须留痕，否则线上只能看到一个笼统错误码。
+            log.warn("配音素材落库失败，场景={} 类型={}", row.getSceneId(), exception.getClass().getSimpleName(),
+                    exception);
+            throw new VoiceFailure("VOICE_PERSIST_FAILED");
         } finally {
             discardQuietly(uploaded, storageProperties.getBucket());
             deleteQuietly(work);
@@ -431,10 +455,11 @@ public class CreationVoiceWorker implements AutoCloseable {
             catch (RuntimeException exception) { throw new VoiceFailure("VOICE_ASR_QUERY_FAILED"); }
             switch (result.status()) {
                 case SUCCEEDED -> {
+                    // 先保存供应商计量，结果文件获取或解析失败也不能丢失已经发生的费用。
+                    settleUsage(run, key, result.usageSeconds(), "voice-asr-" + row.getSceneId());
                     SpeechRecognitionProvider.TranscriptionResult transcript;
                     try { transcript = recognition.loadResult(result.transcriptionUrl()); }
                     catch (RuntimeException exception) { throw new VoiceFailure("VOICE_ASR_RESULT_INVALID"); }
-                    settleUsage(run, key, result.usageSeconds(), "voice-asr-" + row.getSceneId());
                     align(row, transcript, run.leaseGeneration());
                     return;
                 }
@@ -657,7 +682,8 @@ public class CreationVoiceWorker implements AutoCloseable {
             BigDecimal rate = new BigDecimal(price.path("usdToCny").asText());
             BigDecimal usd = perMillion ? units.multiply(unit).divide(MILLION, 8, RoundingMode.HALF_UP)
                     : units.multiply(unit);
-            return cny(usd, rate);
+            // 最低预留额只用于占额度，已知零用量或舍入为零的实际费用可以按零结算。
+            return usd.multiply(rate).setScale(6, RoundingMode.HALF_UP);
         } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException exception) {
             throw new VoiceFailure("VOICE_PRICE_SNAPSHOT_INVALID");
         }

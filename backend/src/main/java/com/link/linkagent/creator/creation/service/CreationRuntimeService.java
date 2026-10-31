@@ -520,12 +520,15 @@ public class CreationRuntimeService {
         var approval = approval(taskId, ownerId, run.approvalId());
         if (!"ACTIVE".equals(approval.status())) throw conflict("费用授权已撤销");
         var totals = mapper.totals(taskId, ownerId);
-        if (blocked(totals)) throw conflict("存在待核实或超出预留的费用，暂停新增付费调用");
+        if (blocked(totals)) throw conflict("存在待核实费用，暂停新增付费调用");
         if (totals.occupied().add(amount).compareTo(current.budgetLimitCny()) > 0) throw conflict("任务剩余预算不足");
         if (mapper.approvalTotals(taskId, ownerId, run.approvalId()).occupied().add(amount)
                 .compareTo(run.authorizationLimitCny()) > 0) throw conflict("本次授权剩余金额不足，重试不会扩大授权");
     }
-    private static boolean blocked(Totals totals) { return totals.unknownCny().signum() > 0 || totals.overrunCount() > 0; }
+    // 只有“费用未知”（供应商没回用量、可能已扣款）才需要人工核实后放行；
+    // 单步实际扣费超出该步预留属于已结算的真实花费，由 occupied<=预算上限 兜底，
+    // 若在这里长期封禁，一次报价偏差就会把整个任务锁死，且 UI 只能提示“预算已用尽”。
+    private static boolean blocked(Totals totals) { return totals.unknownCny().signum() > 0; }
     private static void leaseSeconds(int seconds) { if (seconds < 5 || seconds > 600) throw conflict("执行租约应在 5 到 600 秒之间"); }
     private static String newId() { return UUID.randomUUID().toString().replace("-", ""); }
     private static ResponseStatusException missing(String message) { return new ResponseStatusException(HttpStatus.NOT_FOUND, message); }

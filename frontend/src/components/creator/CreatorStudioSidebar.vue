@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   FileText,
   FolderOpen,
@@ -10,6 +12,7 @@ import {
   Plus,
   ScanLine,
 } from '@lucide/vue'
+import { ref } from 'vue'
 import type { CreatorTaskSummary } from '@/types/creator'
 
 type StepKey = 'task' | 'prePublish' | 'production' | 'preflight' | 'feedback' | 'report'
@@ -24,6 +27,11 @@ defineProps<{
   isCompleted: (step: StepKey) => boolean
   statusLabel: (status: CreatorTaskSummary['status']) => string
 }>()
+const collapsed = ref(localStorage.getItem('linkagent.sidebar.collapsed') === '1')
+function toggleCollapsed() {
+  collapsed.value = !collapsed.value
+  localStorage.setItem('linkagent.sidebar.collapsed', collapsed.value ? '1' : '0')
+}
 const emit = defineEmits<{
   navigate: [step: StepKey]
   select: [taskId: string]
@@ -52,10 +60,15 @@ function changeStep(event: Event) {
 </script>
 
 <template>
-  <aside class="studio-sidebar" :class="{ 'is-project': selected }" aria-label="作品与工作区">
+  <aside
+    class="studio-sidebar"
+    :class="{ 'is-project': selected, 'is-collapsed': collapsed }"
+    aria-label="作品与工作区"
+  >
     <div class="studio-sidebar-heading">
-      <span>{{ selected ? '本期工作' : '你的作品' }}</span>
+      <span v-if="!collapsed">{{ selected ? '本期工作' : '你的作品' }}</span>
       <button
+        v-if="!collapsed"
         type="button"
         class="studio-icon-button"
         aria-label="新建创作"
@@ -63,6 +76,15 @@ function changeStep(event: Event) {
         @click="emit('create')"
       >
         <Plus :size="17" />
+      </button>
+      <button
+        type="button"
+        class="studio-icon-button"
+        :aria-label="collapsed ? '展开侧栏' : '收起侧栏'"
+        :title="collapsed ? '展开侧栏' : '收起侧栏'"
+        @click="toggleCollapsed"
+      >
+        <component :is="collapsed ? ChevronRight : ChevronLeft" :size="16" />
       </button>
     </div>
     <label v-if="selected" class="studio-mobile-stage">

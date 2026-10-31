@@ -136,7 +136,7 @@ public class StoryboardPersistence {
         var context=request.putObject("context");context.set("brief",codec.read(brief.documentJson()));context.set("sources",codec.read(brief.sourceJson()));
         var catalog=context.putArray("assets");for(var a:frozen){var entry=catalog.addObject().put("assetId",a.assetId()).put("kind",a.kind());entry.set("metadata",a.metadata());}
         // 使用同一份实际提示词与上下文估算，保留消息封装余量；配置价格不是供应商实付账单。
-        int inputUpper=StoryboardWorker.prompt().getBytes(StandardCharsets.UTF_8).length
+        int inputUpper=StoryboardWorker.prompt(context).getBytes(StandardCharsets.UTF_8).length
                 +codec.write(context).getBytes(StandardCharsets.UTF_8).length+4096;
         BigDecimal rate=rates.current().usdToCny();
         BigDecimal reservation=prices.getTextInputUsdPerMillionTokens().multiply(BigDecimal.valueOf(inputUpper))
@@ -166,6 +166,8 @@ public class StoryboardPersistence {
         if(settings==null)return brief;
         codec.valid(candidate);
         var source=codec.read(brief.sourceJson()).path("draft");
+        // 手动确认的简报不能被模型改写；worker 已在解析阶段丢弃这种 draftSettings，
+        // 这里保留硬校验，防止其他入口（配音、视频、时间线）把模型选择写进用户简报。
         if(!source.isObject())throw conflict("已手动确认的简报不能由模型重新选择制作方式");
         if(Set.of("TTS","MIXED").contains(settings.dialogueMode())
                 && candidate.scenes().stream().anyMatch(s->"TTS".equals(s.audioMode())) && !source.path("voiceAvailable").asBoolean())

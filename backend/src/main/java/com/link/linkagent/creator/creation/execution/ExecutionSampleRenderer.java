@@ -21,6 +21,7 @@ import java.util.function.BooleanSupplier;
 @Service
 @ConditionalOnProperty(name={"creator.media.enabled","creator.creation.renderer.enabled","creator.creation.worker.enabled"},havingValue="true")
 public class ExecutionSampleRenderer implements AutoCloseable {
+    private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(ExecutionSampleRenderer.class);
     private final CreationRuntimeService runtime;
     private final ExecutionService service;
     private final ExecutionMapper executions;
@@ -89,16 +90,24 @@ public class ExecutionSampleRenderer implements AutoCloseable {
             check(cancelled);
             service.completeSample(run.taskId(),run.ownerId(),execution.executionId(),run,worker);
         } catch(Exception error) {
+            // 之前只记错误码，编译、落盘、存储哪一步出的问题完全查不到，必须连带原始异常落日志。
+            log.warn("样片执行失败 制作={} 类型={} 原因={}",execution.executionId(),error.getClass().getSimpleName(),error.getMessage(),error);
             if(!stopping.get()) {
                 var current=runtime.getRun(run.taskId(),run.ownerId(),run.runId());
                 if("CANCEL_REQUESTED".equals(current.status()))runtime.acknowledgeCancellation(run.taskId(),run.ownerId(),run.runId(),worker,run.leaseGeneration());
                 else if(!lost.get())runtime.fail(run.taskId(),run.ownerId(),run.runId(),worker,run.leaseGeneration(),
-                        error instanceof RenderExecutionException render?render.code():"SAMPLE_RENDER_FAILED");
+                        failureCode(error));
             }
         } finally {
             pulse.cancel(false);
             if(request!=null)files.discard(request);
         }
+    }
+    /** 存储不可用与渲染失败要分开报，否则用户永远只看到一句“制作需要处理”。 */
+    private static String failureCode(Exception error) {
+        if (error instanceof RenderExecutionException render) return render.code();
+        if (error instanceof com.link.linkagent.creator.media.storage.MediaStorageException) return "SAMPLE_STORAGE_UNAVAILABLE";
+        return "SAMPLE_RENDER_FAILED";
     }
     private static void check(BooleanSupplier cancelled) {if(cancelled.getAsBoolean())throw new RenderExecutionException("CANCELLED","样片执行已停止");}
     private static String digest(Path path)throws Exception {

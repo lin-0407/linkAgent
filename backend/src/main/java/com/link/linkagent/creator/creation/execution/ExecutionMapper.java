@@ -12,8 +12,15 @@ public interface ExecutionMapper {
     Optional<Execution> find(@Param("task")String task,@Param("owner")String owner,@Param("id")String id);
     @Select("SELECT "+COLUMNS+" FROM creator_creation_execution WHERE task_id=#{task} AND owner_id=#{owner} AND idempotency_key=#{key}")
     Optional<Execution> byKey(@Param("task")String task,@Param("owner")String owner,@Param("key")String key);
-    @Select("SELECT "+COLUMNS+" FROM creator_creation_execution WHERE task_id=#{task} AND owner_id=#{owner} ORDER BY create_time DESC,execution_id DESC LIMIT 50")
+    @Select("SELECT "+COLUMNS+" FROM creator_creation_execution WHERE task_id=#{task} AND owner_id=#{owner} AND hidden=0 ORDER BY create_time DESC,execution_id DESC LIMIT 50")
     List<Execution> list(@Param("task")String task,@Param("owner")String owner);
+    /** 作者删除只隐藏记录并回收产物，费用与运行台账保留，不能被当成没发生过。 */
+    @Update("UPDATE creator_creation_execution SET hidden=1 WHERE task_id=#{task} AND owner_id=#{owner} AND execution_id=#{id}")
+    int hide(@Param("task")String task,@Param("owner")String owner,@Param("id")String id);
+    @Select("SELECT execution_id,generation,file_name,bucket_name,object_key,bytes,sha256,content_type,adopted,deleted FROM creator_creation_execution_object WHERE execution_id=#{id} AND deleted=0")
+    List<Output> allOutputs(@Param("id")String id);
+    @Update("UPDATE creator_creation_execution_object SET adopted=0,deleted=1 WHERE execution_id=#{id} AND deleted=0")
+    int discardOutputs(@Param("id")String id);
     @Select("SELECT "+COLUMNS+" FROM creator_creation_execution WHERE status IN ('ACTIVE','CANCEL_REQUESTED') ORDER BY update_time LIMIT 20")
     List<Execution> candidates();
     @Insert("""

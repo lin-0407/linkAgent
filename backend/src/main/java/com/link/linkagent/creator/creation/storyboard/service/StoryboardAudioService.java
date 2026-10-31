@@ -27,10 +27,20 @@ public class StoryboardAudioService {
     private final StoryboardCompiler compiler;
     private final MediaUploadMapper media;
     private final ObjectMapper json;
+    private final com.link.linkagent.creator.creation.voice.mapper.CreationVoiceMapper voiceRows;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    public StoryboardAudioService(StoryboardMapper mapper,StoryboardPersistence persistence,StoryboardCodec codec,
+            StoryboardCompiler compiler,MediaUploadMapper media,ObjectMapper json,
+            com.link.linkagent.creator.creation.voice.mapper.CreationVoiceMapper voiceRows) {
+        this.mapper=mapper;this.persistence=persistence;this.codec=codec;this.compiler=compiler;this.media=media;this.json=json;
+        this.voiceRows=voiceRows;
+    }
+
+    /** 只读字幕与时间线的调用方不需要配音表，保留旧签名避免测试与工具类全量改动。 */
     public StoryboardAudioService(StoryboardMapper mapper,StoryboardPersistence persistence,StoryboardCodec codec,
             StoryboardCompiler compiler,MediaUploadMapper media,ObjectMapper json) {
-        this.mapper=mapper;this.persistence=persistence;this.codec=codec;this.compiler=compiler;this.media=media;this.json=json;
+        this(mapper,persistence,codec,compiler,media,json,null);
     }
 
     public Board importSubtitles(String task,String owner,String key,String boardId,SubtitleImport input) {
@@ -221,6 +231,10 @@ public class StoryboardAudioService {
         requireTask(task,owner);var board=board(task,owner,boardId);var brief=persistence.brief(task,owner,board.briefId());
         var document=codec.read(brief.documentJson());Candidate candidate=candidate(board);
         List<Asset> frozen=persistence.frozen(board);Map<String,Asset> assets=new HashMap<>();frozen.forEach(a->assets.put(a.assetId(),a));
+        // 执行期间生成的配音不会回写到故事板文档，缺这一步界面永远显示“配音尚未生成”。
+        Map<String,com.link.linkagent.creator.creation.voice.model.CreationVoice> generated=new HashMap<>();
+        if(voiceRows!=null)try{for(var row:voiceRows.byStoryboard(task,owner,boardId))if(row.getSceneId()!=null)generated.put(row.getSceneId(),row);}
+        catch(RuntimeException ignored){}
         List<SceneTiming> result=new ArrayList<>();List<TimingProposal> proposals=new ArrayList<>();long totalFrames=0;
         for(var scene:candidate.scenes()) {
             long frames=Math.round(scene.durationMs()*FPS/1000.0);totalFrames+=frames;
@@ -240,11 +254,17 @@ public class StoryboardAudioService {
                 boolean tts="TTS".equals(scene.audioMode());
                 var voice=assets.get(scene.narrationAssetId());double actual=narrationDuration(voice);
                 if(actual<=0) {
+                    var row=generated.get(scene.id());
+                    if(row!=null && row.getAudioDurationMs()!=null && row.getAudioDurationMs()>0) {
+                        actual=row.getAudioDurationMs();source="GENERATED_VOICE";
+                    }
+                }
+                if(actual<=0) {
                     source=tts?"NOT_GENERATED":"MISSING";
                     own.add(proposal(scene,tts?"PREPARE_REAL_AUDIO":"SUPPLY_RECORDING",
                             tts?"配音尚未生成；有真实音频后才能给出时长建议":"请提供本场景真实录音，再根据实际时长安排时间线",null));
                 } else {
-                    source="NORMALIZED_MEDIA";audioMs=Math.round(actual);
+                    if(!"GENERATED_VOICE".equals(source))source="NORMALIZED_MEDIA";audioMs=Math.round(actual);
                     audioProposals(scene,actual,duration,assets,own,sceneMs,tts);
                 }
             } else if("ORIGINAL".equals(scene.audioMode())) {

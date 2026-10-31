@@ -2185,7 +2185,8 @@ class MediaVersionPersistenceIntegrationTest {
         try (var validators = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
             var codec = new StoryboardCodec(new ObjectMapper(), validators.getValidator());
             var service = new ExecutionService(executions, planner, mapper, runtimeMapper, runtime, mock(StoryboardMapper.class),
-                    codec, mock(CreationVoiceService.class), mock(CreationVideoService.class), automaticPlans, mediaLinks, creationPackages);
+                    codec, mock(CreationVoiceService.class), mock(CreationVideoService.class), automaticPlans, mediaLinks, creationPackages,
+                    mock(ObjectStorageService.class));
             ExecutionService.Work next = transactions.execute(status -> service.advance(job.taskId(), "default", id));
             assertThat(next).isNull();
             var view = service.get(job.taskId(), "default", id);
@@ -2215,7 +2216,8 @@ class MediaVersionPersistenceIntegrationTest {
         try(var validators=jakarta.validation.Validation.buildDefaultValidatorFactory()) {
             var codec=new StoryboardCodec(new ObjectMapper(),validators.getValidator());
             var service=new ExecutionService(executionMapper,mock(ExecutionPlanner.class),mapper,runtimeMapper,runtime,boardMapper,
-                    codec,mock(CreationVoiceService.class),mock(CreationVideoService.class),automaticPlans,mediaLinks,creationPackages);
+                    codec,mock(CreationVoiceService.class),mock(CreationVideoService.class),automaticPlans,mediaLinks,creationPackages,
+                    storage);
             ExecutionModels.View cancelled=transactions.execute(status->service.cancel(task,"default",id));
             assertThat(cancelled.status()).isEqualTo("CANCEL_REQUESTED");
             if(legacyStage)executionMapper.update(id,"CANCEL_REQUESTED","CANCEL_REQUESTED","board",run.runId(),revision(task),null);

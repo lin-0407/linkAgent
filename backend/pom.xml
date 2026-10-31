@@ -166,6 +166,12 @@
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>s3</artifactId>
         </dependency>
+        <!-- 显式声明同步 HTTP 客户端：默认随 s3 传递进来的是 runtime 作用域，
+             编译期拿不到 ProxyConfiguration，无法按需为 OSS 配置代理。 -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>apache5-client</artifactId>
+        </dependency>
 
         <!-- ===== 测试 ===== -->
         <dependency>

@@ -66,6 +66,11 @@ public interface CreationVoiceMapper {
     @Select("SELECT * FROM creator_creation_voice WHERE run_id=#{runId} AND scene_id=#{sceneId}")
     Optional<CreationVoice> scene(@Param("runId") String runId, @Param("sceneId") String sceneId);
 
+    /** 配音是在执行过程中生成的，故事板文档里没有回写音频引用，时长建议只能从这里取。 */
+    @Select("SELECT * FROM creator_creation_voice WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND storyboard_id=#{boardId} ORDER BY position")
+    List<CreationVoice> byStoryboard(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
+            @Param("boardId") String boardId);
+
     /** 同一场景只允许一个执行者从排队进入合成，重复扫描不会重复调用供应商。 */
     @Update("UPDATE creator_creation_voice SET status='SYNTHESIZING',error_code=NULL WHERE run_id=#{runId} AND scene_id=#{sceneId} AND status='QUEUED'")
     int beginSynthesis(@Param("runId") String runId, @Param("sceneId") String sceneId);
@@ -78,6 +83,14 @@ public interface CreationVoiceMapper {
                            @Param("provider") String provider, @Param("model") String model,
                            @Param("voice") String voice, @Param("worker") String worker,
                            @Param("generation") long generation);
+
+    /** 请求号独立于文件保存，产物下载或处理失败时仍可核对供应商调用。 */
+    @Update("""
+            UPDATE creator_creation_voice v SET v.provider_request_id=COALESCE(#{requestId},v.provider_request_id)
+            WHERE v.run_id=#{runId} AND v.scene_id=#{sceneId} AND v.status='SYNTHESIZING' """ + LEASE_FENCE)
+    int recordSynthesisResponse(@Param("runId") String runId, @Param("sceneId") String sceneId,
+                                @Param("requestId") String requestId, @Param("worker") String worker,
+                                @Param("generation") long generation);
 
     /** 上次进程在调用前中断、从未发送时，安全回到排队状态再重试。 */
     @Update("UPDATE creator_creation_voice SET status='QUEUED',error_code=NULL WHERE run_id=#{runId} AND scene_id=#{sceneId} AND status='SYNTHESIZING'")

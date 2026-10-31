@@ -308,7 +308,7 @@ public class StoryboardCompiler {
         Map<String, Asset> available = new HashMap<>(); if (supplied != null) supplied.forEach(a -> available.put(a.assetId(), a));
         ArrayNode assets = document.putArray("assets"), scenes = document.putArray("scenes"), subtitles = document.putArray("subtitles");
         Set<String> used = new LinkedHashSet<>();
-        int cursor = 0, cueId = 0;
+        int cursor = 0, cueId = 0, position = 0;
         for (Scene scene : candidate.scenes()) {
             int end = cursor + frames(scene.durationMs());
             ObjectNode output = scenes.addObject();
@@ -316,7 +316,7 @@ public class StoryboardCompiler {
             boolean renderClip = "VIDEO_CLIP".equals(scene.layout()) || "AI_VIDEO".equals(scene.layout());
             output.put("id", scene.id()).put("startFrame", cursor).put("endFrame", end)
                     .put("layout", renderClip ? "VIDEO_CLIP" : scene.layout())
-                    .put("background", "#102030").put("title", scene.title());
+                    .put("background", background(scene.layout(), position++)).put("title", scene.title());
             output.set("body", json.valueToTree(scene.body())); output.putNull("voice");
             if (Set.of("IMAGE_CARD", "SPLIT_CARD").contains(scene.layout())) {
                 output.put("imageAssetId", scene.visualAssetId()); used.add(scene.visualAssetId());
@@ -390,6 +390,16 @@ public class StoryboardCompiler {
         try { double value = Double.parseDouble(node.asText()); return Double.isFinite(value) ? value : fallback; }
         catch (RuntimeException exception) { return fallback; }
     }
+    // 全片同一底色会让 9 个场景像同一张幻灯片；按布局定调、按序号微调，仍守 0.18 亮度上限。
+    private static final String[] SCENE_TONES =
+            {"#102030", "#0e2431", "#141a2d", "#0f222a", "#121d2c", "#171c2f"};
+
+    static String background(String layout, int position) {
+        if ("COMPARE_CARD".equals(layout)) return "#161a2e";
+        if ("IMAGE_CARD".equals(layout) || "SPLIT_CARD".equals(layout)) return "#0e2430";
+        return SCENE_TONES[Math.floorMod(position, SCENE_TONES.length)];
+    }
+
     private static int frames(long millis) { return (int)Math.round(millis * (double)FPS / 1000); }
     private static boolean text(String value, int maximum) { return value != null && !value.isBlank() && value.length() <= maximum && value.codePoints().allMatch(c -> c >= 32 || c == '\n'); }
     private static boolean identifier(String value) { return value != null && value.matches("[A-Za-z0-9_-]{1,64}"); }

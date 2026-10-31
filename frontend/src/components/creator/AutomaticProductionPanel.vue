@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useCreatorWorkspaceShell } from '@/composables/creator/useCreatorWorkspaceContext'
 import { useAutomaticProduction } from '@/composables/creator/useAutomaticProduction'
 import CreationSceneEditor from './CreationSceneEditor.vue'
 import CreationVersionCompare from './CreationVersionCompare.vue'
-import CreationProviderSettings from './CreationProviderSettings.vue'
 import CreatorStageState from './CreatorStageState.vue'
-import type { CreationAsset, Scene, AudioBed } from '@/types/creationProduction'
+import type { CreationAsset, Scene, AudioBed, Execution } from '@/types/creationProduction'
 import { creationKey, assetDeletionImpact, deleteReadyAsset } from '@/api/creationProduction'
 import { errorText } from '@/utils/error'
 
@@ -57,9 +56,30 @@ const library = p.library
 const uploadKind = ref<CreationAsset['kind']>('IMAGE'),
   fileInput = ref<HTMLInputElement | null>(null)
 const showBrief = ref(false)
-const showSceneEditor = ref(false)
-const showExecutionHistory = ref(false)
+const showTiming = ref(true)
+watch(timing, (value) => {
+  if (value) showTiming.value = true
+})
+const sceneDrawerOpen = ref(false)
 const productionView = ref<'canvas' | 'monitor'>('canvas')
+// 删除只回收产物并从列表移除，费用流水保留；不可撤销，因此在行内做二次确认。
+// 不用 window.confirm：浏览器勾选“阻止此页面创建更多对话框”后它会直接返回 false，
+// 表现为点击删除毫无反应，也没有任何错误提示。
+const confirmingDelete = ref<string | null>(null)
+async function removeExecution(execution: Execution) {
+  if (confirmingDelete.value !== execution.executionId) {
+    confirmingDelete.value = execution.executionId
+    return
+  }
+  confirmingDelete.value = null
+  await p.remove(execution)
+}
+const shortTime = (value: string) => {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 function openBriefEditor() {
   showBrief.value = true
   productionView.value = 'canvas'
@@ -67,18 +87,96 @@ function openBriefEditor() {
 const briefComplete = computed(() =>
   Boolean(form.topic.trim() && form.coreMessage.trim() && form.audience.trim()),
 )
-const visibleExecutions = computed(() =>
-  showExecutionHistory.value
-    ? executions.value
-    : executions.value.filter(
-        (execution, index) => index === 0 || !['COMPLETED', 'CANCELLED'].includes(execution.status),
-      ),
+const latestExecution = computed(() => executions.value[0] ?? null)
+// 停在“需要处理”的那次制作会锁住整页；采纳时长建议前必须先把它收尾。
+const waitingExecution = computed(
+  () => executions.value.find((e) => e.status === 'WAITING_USER') ?? null,
 )
+const preparationRunning = computed(
+  () =>
+    !!preparation.value &&
+    !['COMPLETED', 'CANCELLED', 'FAILED'].includes(preparation.value.run.status),
+)
+// 右栏只讲两件事：故事板准备到哪一步，视频制作到哪一步。
+const preparationStep = computed(() => {
+  const run = preparation.value?.run
+  if (run && run.status === 'FAILED')
+    return { tone: 'danger', state: '失败', note: failureHint(run.errorCode) }
+  if (run && preparationRunning.value)
+    return { tone: 'running', state: '进行中', note: label(run.stage ?? run.status) }
+  if (board.value)
+    return { tone: 'done', state: '已完成', note: `${scenes.value.length} 个场景已确认` }
+  return { tone: 'idle', state: '待开始', note: '确认简报后开始准备脚本与场景' }
+})
+const makingStep = computed(() => {
+  const execution = latestExecution.value
+  if (!execution)
+    return { tone: 'idle', state: '待开始', title: '视频制作', note: '故事板准备完成后可以开始' }
+  const tone =
+    execution.status === 'COMPLETED'
+      ? 'done'
+      : execution.status === 'FAILED'
+        ? 'danger'
+        : execution.status === 'WAITING_USER'
+          ? 'attention'
+          : execution.status === 'CANCELLED'
+            ? 'idle'
+            : 'running'
+  const note =
+    execution.status === 'COMPLETED'
+      ? `已用 ¥${displayMoney(execution.costs.knownCny)}，限额 ¥${displayMoney(execution.maxAdditionalCostCny)}`
+      : execution.status === 'WAITING_USER'
+        ? waitingReason(execution)
+        : runStage(execution) || '正在执行'
+  return {
+    tone,
+    state: label(execution.status),
+    title: `视频制作 · ${kindLabel(execution.kind)}`,
+    note,
+  }
+})
 const totalDuration = computed(() =>
   Math.round(
     (scenes.value.reduce((sum, s) => sum + Math.round((s.durationMs * 30) / 1000), 0) * 1000) / 30,
   ),
 )
+// 后端按场景逐条上报体检问题与时长建议，同一句提示会随场景重复出现。
+// 展示前按 code + 文案 + 建议时长聚合，并把涉及的场景序号带上，避免刷成十几行。
+const groupByScene = (
+  items: {
+    sceneId?: string | null
+    code: string
+    message: string
+    proposedDurationMs?: number | null
+  }[],
+) => {
+  const groups = new Map<
+    string,
+    { key: string; message: string; scenes: number[]; durationMs: number | null }
+  >()
+  for (const item of items) {
+    const durationMs = item.proposedDurationMs ?? null
+    const key = [item.code, item.message, durationMs ?? ''].join('\u0000')
+    const group = groups.get(key) ?? { key, message: item.message, scenes: [], durationMs }
+    const ordinal = item.sceneId
+      ? scenes.value.findIndex((scene) => scene.id === item.sceneId) + 1
+      : 0
+    if (ordinal > 0 && !group.scenes.includes(ordinal)) group.scenes.push(ordinal)
+    groups.set(key, group)
+  }
+  return [...groups.values()].map((group) => {
+    const ordered = group.scenes.sort((a, b) => a - b)
+    const notes: string[] = []
+    if (ordered.length) notes.push(`场景 ${ordered.join('、')}`)
+    if (group.durationMs != null) notes.push(`建议 ${(group.durationMs / 1000).toFixed(2)} 秒`)
+    return {
+      key: group.key,
+      text: notes.length ? `${group.message}（${notes.join('，')}）` : group.message,
+    }
+  })
+}
+const groupedProblems = computed(() => groupByScene(board.value?.check.problems ?? []))
+const groupedTiming = computed(() => groupByScene(timing.value?.proposals ?? []))
 const money = (amount: unknown) =>
   Number(amount ?? 0)
     .toFixed(6)
@@ -110,6 +208,97 @@ const labels: Record<string, string> = {
 const label = (value: string) => labels[value] ?? '处理中'
 const kindLabel = (kind: string) =>
   kind === 'SAMPLE' ? '样片' : kind === 'REVISION' ? '修改版' : '整片'
+// 阶段与状态经常同义（例如 COMPLETED），同义时不再重复显示一遍。
+// 「需要处理」必须说清是哪一类、下一步点哪里，否则只剩一个红点无从下手。
+const waitingReasons: Record<string, string> = {
+  TIMING_NEEDS_DECISION: '配音比画面长，需要决定延长画面还是重做配音',
+  MATERIALS_NEED_ATTENTION: '有素材需要先处理，处理后才能继续',
+  COST_UNKNOWN: '有费用待核实，确认后才能继续',
+}
+function waitingReason(execution: Execution) {
+  const code = execution.errorCode ?? execution.run?.errorCode ?? ''
+  return waitingReasons[code] ?? execution.message ?? '制作已暂停，需要你确认后继续'
+}
+const timingPanel = ref<HTMLElement | null>(null)
+async function openTiming() {
+  await p.checkTiming()
+  await nextTick()
+  timingPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+function runStage(execution: Execution) {
+  const stage = execution.run?.stage ?? execution.stage ?? ''
+  if (!stage || stage === execution.status) return ''
+  const text = label(stage)
+  return text === label(execution.status) ? '' : text
+}
+const layoutLabels: Record<string, string> = {
+  VIDEO_CLIP: '实拍片段',
+  AI_VIDEO: 'AI 画面',
+  IMAGE_CARD: '图片卡',
+  TITLE_CARD: '标题卡',
+  COMPARE_CARD: '对比卡',
+}
+const layoutLabel = (layout: string) => layoutLabels[layout] ?? '文字卡'
+// 顶部只保留一个状态，避免「准备中 / 执行中 / 需要处理」同时出现在标题和右栏。
+const runningExecution = computed(() =>
+  executions.value.find((execution) => !['COMPLETED', 'CANCELLED'].includes(execution.status)),
+)
+const headingStage = computed(() => {
+  if (
+    preparation.value &&
+    !['COMPLETED', 'CANCELLED', 'FAILED'].includes(preparation.value.run.status)
+  ) {
+    return { text: '正在准备故事板', tone: 'running' }
+  }
+  const running = runningExecution.value
+  if (running) {
+    return {
+      text: `${running.kind === 'SAMPLE' ? '样片' : running.kind === 'REVISION' ? '修改版' : '整片'} ${label(running.run?.stage ?? running.stage ?? '')}`,
+      tone: running.status === 'WAITING_USER' ? 'attention' : 'running',
+    }
+  }
+  const latest = executions.value[0]
+  if (latest) {
+    const tone =
+      latest.status === 'FAILED' ? 'danger' : latest.status === 'CANCELLED' ? 'idle' : 'done'
+    return { text: `${kindLabel(latest.kind)} ${label(latest.status)}`, tone }
+  }
+  if (board.value) return { text: '故事板待制作', tone: 'ready' }
+  return { text: '待确认简报', tone: 'idle' }
+})
+// 展示金额按可读性收敛到 2 位，只有不足 1 分钱时才保留 4 位。
+const displayMoney = (amount: unknown) => {
+  const value = Number(amount ?? 0)
+  const digits = value > 0 && value < 0.01 ? 4 : 2
+  return value.toLocaleString('zh-CN', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+}
+const budgetUsedRatio = computed(() => {
+  const summary = runtime.value?.budget
+  if (!summary || !summary.limitCny) return 0
+  const used = summary.knownCny + summary.reservedCny
+  return Math.min(100, Math.max(0, Math.round((used / summary.limitCny) * 100)))
+})
+// 0.2% 在 2px 轨道上只剩一个点，小额支出也要读得出来。
+const budgetBarWidth = computed(() =>
+  budgetUsedRatio.value > 0 ? Math.max(3, budgetUsedRatio.value) : 0,
+)
+// 失败码此前只有 STORYBOARD_PREPARATION_FAILED，用户无法判断该改材料还是重试；
+// 后端细分后在这里给出可执行提示，未知码仍回落到通用文案。
+const failureHints: Record<string, string> = {
+  STORYBOARD_OUTPUT_INVALID: '模型返回的故事板不符合工程约束，可直接重新估算后再试一次。',
+  STORYBOARD_DURATION_NOT_ALIGNED: '场景总时长无法与目标时长对齐，请调整时长后重试。',
+  STORYBOARD_MODEL_TIMEOUT: '模型调用超时，可直接重试。',
+  STORYBOARD_INVALID_MODEL_OUTPUT: '模型返回内容为空或过长，可直接重试。',
+  STORYBOARD_PRICE_INVALID: '费用估算配置已变化，请重新查看准备费用。',
+  STORYBOARD_MODEL_CHANGED: '文本模型已切换，请重新查看准备费用。',
+  STORYBOARD_PREVIOUS_CALL_UNCERTAIN: '上一次调用的结果未确认，请先核对费用记录。',
+  STORYBOARD_PREVIOUS_ATTEMPT_NOT_SENT: '上一次请求未发出，可直接重新估算。',
+}
+const failureHint = (code?: string | null) =>
+  (code && failureHints[code]) || '核对材料或配置后可重新估算。'
 const fieldLabels: Record<string, string> = {
   narration: '旁白文稿',
   visualAssetId: '画面素材',
@@ -227,7 +416,7 @@ function move(index: number, direction: number) {
   p.changed()
 }
 function addScene() {
-  showSceneEditor.value = true
+  sceneDrawerOpen.value = true
   const scene: Scene = {
     id: `scene-${creationKey()}`,
     layout: 'TITLE_CARD',
@@ -269,18 +458,15 @@ function refresh() {
 <template>
   <section class="automatic-production" aria-label="自动制作工作台">
     <header class="auto-heading">
-      <div>
-        <h2>AI 制作</h2>
-        <p>确认故事板和费用后，系统准备素材、渲染视频，并继续试映与打包。</p>
+      <div class="auto-heading-main">
+        <h2>制作</h2>
+        <span class="auto-state" :data-tone="headingStage.tone">{{ headingStage.text }}</span>
       </div>
-      <button
-        class="creator-secondary-action"
-        type="button"
-        :disabled="busy || loading"
-        @click="refresh"
-      >
-        刷新状态
-      </button>
+      <div class="auto-heading-side">
+        <button class="auto-text-button" type="button" :disabled="busy || loading" @click="refresh">
+          刷新
+        </button>
+      </div>
     </header>
     <p v-if="error" class="auto-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="auto-notice" role="status">{{ notice }}</p>
@@ -301,7 +487,7 @@ function refresh() {
           :aria-pressed="productionView === 'monitor'"
           @click="productionView = 'monitor'"
         >
-          制作动态与素材
+          监看与素材
         </button>
       </nav>
       <div
@@ -310,31 +496,40 @@ function refresh() {
       >
         <div class="studio-production-canvas">
           <section class="auto-brief">
-            <button
-              type="button"
-              class="section-heading"
-              :aria-expanded="showBrief"
-              @click="showBrief = !showBrief"
-            >
-              <strong>制作简报{{ brief ? ` · 第 ${brief.revision} 版` : '' }}</strong
-              ><span>{{ showBrief ? '收起编辑' : '查看与调整' }}</span>
-            </button>
+            <div class="auto-card-head">
+              <div class="auto-card-title">
+                <h3>制作简报</h3>
+                <span v-if="brief" class="auto-version">第 {{ brief.revision }} 版</span>
+              </div>
+              <button
+                type="button"
+                class="auto-card-link"
+                :aria-expanded="showBrief"
+                @click="showBrief = !showBrief"
+              >
+                {{ showBrief ? '收起编辑' : '查看与调整' }}
+              </button>
+            </div>
             <dl v-if="!showBrief" class="auto-brief-summary">
-              <div>
+              <div class="brief-field brief-topic">
                 <dt>主题</dt>
                 <dd>{{ form.topic || '待补充' }}</dd>
               </div>
-              <div>
+              <div class="brief-field">
                 <dt>受众</dt>
                 <dd>{{ form.audience || '待补充' }}</dd>
               </div>
-              <div>
+              <div class="brief-field">
+                <dt>时长</dt>
+                <dd>{{ form.targetDurationMs / 1000 }} 秒</dd>
+              </div>
+              <div class="brief-field">
+                <dt>预算</dt>
+                <dd>¥{{ displayMoney(budget) }}</dd>
+              </div>
+              <div class="brief-field brief-message">
                 <dt>核心内容</dt>
                 <dd :title="form.coreMessage">{{ form.coreMessage || '待补充' }}</dd>
-              </div>
-              <div>
-                <dt>制作设置</dt>
-                <dd>{{ form.targetDurationMs / 1000 }} 秒，预算 ¥{{ money(budget) }}</dd>
               </div>
             </dl>
             <form v-if="showBrief" @submit.prevent="p.save">
@@ -364,8 +559,10 @@ function refresh() {
                 </label>
                 <details class="auto-brief-options wide">
                   <summary>
-                    时长、配音与素材设置
-                    <span>{{ form.targetDurationMs / 1000 }} 秒，预算 ¥{{ money(budget) }}</span>
+                    <span class="auto-brief-options-label">时长、配音与素材设置</span
+                    ><span class="auto-brief-options-value"
+                      >{{ form.targetDurationMs / 1000 }} 秒</span
+                    ><span class="auto-brief-options-value">¥{{ displayMoney(budget) }}</span>
                   </summary>
                   <div class="brief-grid">
                     <label
@@ -408,9 +605,10 @@ function refresh() {
                       >本条视频制作预算（元）<input
                         v-model.number="budget"
                         type="number"
+                        inputmode="decimal"
                         min="0.000001"
                         max="999999999999"
-                        step="0.01"
+                        step="any"
                         required
                     /></label>
                     <label class="wide"
@@ -523,6 +721,7 @@ function refresh() {
                 </details>
               </fieldset>
               <div class="auto-actions">
+                <span class="brief-save-note">保存后会按新简报重新估算准备费用</span>
                 <button class="creator-secondary-action" type="submit" :disabled="locked">
                   保存简报与预算</button
                 ><button
@@ -568,56 +767,67 @@ function refresh() {
             </button>
           </section>
           <section v-if="board" class="auto-storyboard">
-            <div class="section-heading">
-              <strong>故事板</strong
-              ><select
-                :value="board.storyboardId"
-                :disabled="locked || dirty"
-                aria-label="故事板版本"
-                @change="switchBoard"
+            <div class="auto-section-head">
+              <div class="auto-section-title">
+                <h3>故事板</h3>
+                <span>{{ scenes.length }} 个场景</span>
+                <span>{{ (totalDuration / 1000).toFixed(1) }} 秒</span>
+              </div>
+              <div class="auto-section-actions">
+                <select
+                  :value="board.storyboardId"
+                  :disabled="locked || dirty"
+                  aria-label="故事板版本"
+                  @change="switchBoard"
+                >
+                  <option
+                    v-for="item in boards"
+                    :key="item.storyboardId"
+                    :value="item.storyboardId"
+                  >
+                    第 {{ item.revision }} 版{{
+                      item.storyboardId === board.storyboardId ? '（当前）' : ''
+                    }}
+                  </option>
+                </select>
+                <button type="button" class="auto-text-button" @click="sceneDrawerOpen = true">
+                  编辑故事板
+                </button>
+              </div>
+            </div>
+            <div v-if="waitingExecution" class="auto-problems">
+              <strong>本次制作已暂停：{{ waitingReason(waitingExecution) }}</strong>
+              <ul>
+                <li>
+                  继续修改或重新确认之前，需要先结束这次制作。已生成的配音与素材都会保留，重新确认时直接复用，不会重新合成。
+                </li>
+              </ul>
+              <button
+                type="button"
+                class="auto-card-link"
+                :disabled="busy"
+                @click="p.cancel(waitingExecution)"
               >
-                <option v-for="item in boards" :key="item.storyboardId" :value="item.storyboardId">
-                  第 {{ item.revision }} 版{{
-                    item.storyboardId === board.storyboardId ? '（当前查看）' : ''
-                  }}
-                </option>
-              </select>
+                结束这次制作
+              </button>
             </div>
-            <p class="muted">
-              {{ scenes.length }} 个场景，共
-              {{ (totalDuration / 1000).toFixed(2) }} 秒。保存修改会新建版本。
-            </p>
-            <div v-if="!showSceneEditor" class="auto-scene-overview" aria-label="故事板场景概览">
-              <article v-for="(scene, index) in scenes" :key="scene.id">
-                <span>镜头 {{ index + 1 }}</span
-                ><strong>{{ scene.title || '未命名场景' }}</strong
-                ><small>{{ (scene.durationMs / 1000).toFixed(1) }} 秒</small>
-              </article>
-            </div>
-            <button
-              type="button"
-              class="creator-secondary-action"
-              :aria-expanded="showSceneEditor"
-              @click="showSceneEditor = !showSceneEditor"
-            >
-              {{ showSceneEditor ? '收起场景编辑' : '编辑故事板' }}
-            </button>
-            <div v-if="showSceneEditor" class="auto-scene-editors">
-              <CreationSceneEditor
+            <div class="scene-table" aria-label="故事板场景列表">
+              <div class="scene-table-head" aria-hidden="true">
+                <span>#</span><span>场景</span><span>旁白</span><span>画面</span><span>时长</span>
+              </div>
+              <button
                 v-for="(scene, index) in scenes"
                 :key="scene.id"
-                v-model="scenes[index]!"
-                :task-id="selectedTaskId"
-                :assets="readyAssets"
-                :disabled="locked"
-                :index="index"
-                :total="scenes.length"
-                @change="p.changed"
-                @audio="form.dialogueMode = 'MIXED'"
-                @move="move(index, $event)"
-                @remove="remove(index)"
-                @subtitle="p.importSrt(scene.id, $event)"
-              />
+                type="button"
+                class="scene-row"
+                @click="sceneDrawerOpen = true"
+              >
+                <span class="scene-index">{{ String(index + 1).padStart(2, '0') }}</span>
+                <span class="scene-title">{{ scene.title || '未命名场景' }}</span>
+                <span class="scene-narration">{{ scene.narration || '—' }}</span>
+                <span class="scene-layout">{{ layoutLabel(scene.layout) }}</span>
+                <span class="scene-duration">{{ (scene.durationMs / 1000).toFixed(1) }}s</span>
+              </button>
             </div>
             <div class="auto-actions">
               <button
@@ -651,21 +861,24 @@ function refresh() {
                 查看时长建议
               </button>
             </div>
-            <div v-if="board.check.problems.length" class="auto-problems">
+            <div v-if="groupedProblems.length" class="auto-problems">
               <strong>制作前仍需准备</strong>
               <ul>
-                <li v-for="(problem, index) in board.check.problems" :key="index">
-                  {{ problem.message }}
-                </li>
+                <li v-for="group in groupedProblems" :key="group.key">{{ group.text }}</li>
               </ul>
               <p>AI 配音和 AI 画面会在确认的范围内自动准备，其余问题需要先处理。</p>
             </div>
-            <div v-if="timing">
-              <p v-if="!timing.proposals.length">没有需要调整的时长建议。</p>
-              <ul>
-                <li v-for="(proposal, index) in timing.proposals" :key="index">
-                  {{ proposal.message }}
-                </li>
+            <section v-if="timing && showTiming" ref="timingPanel" class="auto-timing">
+              <div class="auto-timing-head">
+                <strong>时长建议</strong>
+                <span>{{ groupedTiming.length }} 条</span>
+                <button type="button" class="auto-card-link" @click="showTiming = false">
+                  收起
+                </button>
+              </div>
+              <p v-if="!groupedTiming.length">没有需要调整的时长建议。</p>
+              <ul v-else>
+                <li v-for="group in groupedTiming" :key="group.key">{{ group.text }}</li>
               </ul>
               <button
                 class="creator-secondary-action"
@@ -673,12 +886,15 @@ function refresh() {
                   timing.proposals.some((t) => ['EXTEND_SCENE', 'SHORTEN_SCENE'].includes(t.code))
                 "
                 type="button"
-                :disabled="locked"
+                :disabled="busy"
                 @click="p.acceptTiming"
               >
-                采纳这些时长建议并保存新版本
+                采纳并保存新版本
               </button>
-            </div>
+              <p v-if="waitingExecution" class="muted">
+                采纳会先结束这次暂停的制作，再保存新版本；已生成的配音和素材会保留，不会重新合成。
+              </p>
+            </section>
             <div class="make-actions">
               <div>
                 <strong>先看一段，或直接制作整片</strong>
@@ -741,8 +957,9 @@ function refresh() {
             </button>
           </section>
           <section v-if="board" class="revision-panel">
-            <div class="section-heading">
-              <strong>修改当前故事板</strong><span>先看影响，再保存新版本</span>
+            <div class="auto-card-head">
+              <div class="auto-card-title"><h3>修改当前故事板</h3></div>
+              <span class="auto-card-note">先看影响，再保存新版本</span>
             </div>
             <label
               >想改哪里<textarea
@@ -753,6 +970,10 @@ function refresh() {
                 placeholder="例如：第三幕旁白改为“更清楚的解释”，字幕大一点。换图时请填写素材完整文件名。"
               ></textarea>
             </label>
+            <p class="revision-hint">
+              只执行固定写法：第三幕旁白改为“新文稿”、第三幕画面换成 文件名.png、第三幕声音改为
+              AI配音/原声/静音、第三幕截取 3秒到8秒、字幕大一点。自由改写请在场景卡里编辑。
+            </p>
             <div class="auto-actions">
               <button
                 class="creator-secondary-action"
@@ -817,12 +1038,168 @@ function refresh() {
           </section>
           <CreationVersionCompare :task-id="selectedTaskId" :executions="executions" />
         </div>
-        <aside class="studio-production-monitor" aria-label="制作动态与素材">
-          <div class="studio-monitor-heading">
-            <span class="studio-live-mark" aria-hidden="true"></span><strong>制作动态</strong>
-          </div>
+        <aside class="studio-production-monitor" aria-label="制作监看与素材">
+          <div class="studio-monitor-heading"><strong>制作进度</strong></div>
+          <section
+            v-if="board || executions.length || preparation"
+            class="auto-progress"
+            aria-label="制作进度"
+          >
+            <ol class="auto-steps">
+              <li class="auto-step" :data-tone="preparationStep.tone">
+                <span class="auto-step-dot" aria-hidden="true"></span>
+                <div class="auto-step-body">
+                  <div class="auto-step-head">
+                    <strong>故事板准备</strong><span>{{ preparationStep.state }}</span>
+                  </div>
+                  <p class="auto-step-note">{{ preparationStep.note }}</p>
+                  <div
+                    v-if="preparationStep.tone === 'running'"
+                    class="auto-step-bar"
+                    aria-hidden="true"
+                  >
+                    <span></span>
+                  </div>
+                  <div v-if="preparationRunning" class="auto-step-actions">
+                    <button
+                      class="auto-text-button"
+                      type="button"
+                      :disabled="busy"
+                      @click="p.cancelPreparation"
+                    >
+                      停止准备
+                    </button>
+                  </div>
+                </div>
+              </li>
+              <li class="auto-step" :data-tone="makingStep.tone">
+                <span class="auto-step-dot" aria-hidden="true"></span>
+                <div class="auto-step-body">
+                  <div class="auto-step-head">
+                    <strong>{{ makingStep.title }}</strong
+                    ><span>{{ makingStep.state }}</span>
+                  </div>
+                  <p class="auto-step-note">{{ makingStep.note }}</p>
+                  <div
+                    v-if="makingStep.tone === 'running'"
+                    class="auto-step-bar"
+                    aria-hidden="true"
+                  >
+                    <span></span>
+                  </div>
+                  <div v-if="latestExecution" class="auto-step-actions">
+                    <template v-if="!['COMPLETED', 'CANCELLED'].includes(latestExecution.status)">
+                      <button
+                        v-if="
+                          latestExecution.status === 'WAITING_USER' &&
+                          (latestExecution.errorCode ?? latestExecution.run?.errorCode) ===
+                            'TIMING_NEEDS_DECISION'
+                        "
+                        class="auto-primary-button"
+                        type="button"
+                        :disabled="busy"
+                        @click="openTiming"
+                      >
+                        查看时长建议
+                      </button>
+                      <button
+                        class="auto-text-button"
+                        type="button"
+                        :disabled="busy"
+                        @click="p.cancel(latestExecution)"
+                      >
+                        {{
+                          latestExecution.status === 'WAITING_USER' ? '结束本次制作' : '停止制作'
+                        }}
+                      </button>
+                    </template>
+                    <template v-else>
+                      <button
+                        v-if="latestExecution.previewAvailable"
+                        class="auto-primary-button"
+                        type="button"
+                        :disabled="busy"
+                        @click="p.showPreview(latestExecution)"
+                      >
+                        播放{{ latestExecution.kind === 'SAMPLE' ? '样片' : '成片' }}
+                      </button>
+                      <details v-if="latestExecution.previewAvailable" class="auto-download">
+                        <summary>下载</summary>
+                        <div class="auto-download-menu">
+                          <button
+                            type="button"
+                            :disabled="busy"
+                            @click="p.download(latestExecution, 'video.mp4')"
+                          >
+                            视频 MP4
+                          </button>
+                          <button
+                            type="button"
+                            :disabled="busy"
+                            @click="p.download(latestExecution, 'subtitles.srt')"
+                          >
+                            字幕 SRT
+                          </button>
+                          <button
+                            type="button"
+                            :disabled="busy"
+                            @click="p.download(latestExecution, 'cover.png')"
+                          >
+                            封面 PNG
+                          </button>
+                        </div>
+                      </details>
+                      <button
+                        class="auto-text-button auto-step-delete"
+                        :class="{
+                          'auto-text-button--danger':
+                            confirmingDelete === latestExecution.executionId,
+                        }"
+                        type="button"
+                        :disabled="busy"
+                        @click="removeExecution(latestExecution)"
+                      >
+                        {{ confirmingDelete === latestExecution.executionId ? '确认删除' : '删除' }}
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </li>
+            </ol>
+            <div v-if="preview" class="auto-player">
+              <video
+                :key="preview.url"
+                :src="preview.url"
+                controls
+                preload="metadata"
+                @play="p.refreshPreview"
+                @error="p.refreshPreview"
+              ></video>
+              <button
+                class="auto-text-button"
+                type="button"
+                :disabled="busy"
+                @click="
+                  p.showPreview(executions.find((e) => e.executionId === preview!.executionId)!)
+                "
+              >
+                刷新播放地址
+              </button>
+            </div>
+            <details v-if="executions.length > 1" class="auto-history">
+              <summary>全部 {{ executions.length }} 次制作</summary>
+              <ul>
+                <li v-for="execution in executions" :key="execution.executionId">
+                  <span>{{ kindLabel(execution.kind) }}</span>
+                  <span>{{ label(execution.status) }}</span>
+                  <b>{{ shortTime(execution.createTime) }}</b>
+                  <i>¥{{ displayMoney(execution.costs.knownCny) }}</i>
+                </li>
+              </ul>
+            </details>
+          </section>
           <CreatorStageState
-            v-if="!board && !executions.length"
+            v-if="!board && !executions.length && !preparation"
             state="waiting"
             :title="briefComplete ? '制作方向已带入，确认后开始准备' : '先确认这条视频要讲什么'"
             :description="
@@ -851,147 +1228,35 @@ function refresh() {
             </template>
           </CreatorStageState>
           <div v-if="runtime?.budget" class="auto-budget">
-            <span
-              >制作预算 <strong>¥{{ money(runtime.budget.limitCny) }}</strong></span
-            ><span>已知 ¥{{ money(runtime.budget.knownCny) }}</span
-            ><span>预留 ¥{{ money(runtime.budget.reservedCny) }}</span
-            ><span>待核实 ¥{{ money(runtime.budget.unknownCny) }}</span
-            ><span>可用 ¥{{ money(runtime.budget.remainingCny) }}</span>
-          </div>
-          <section v-if="executions.length" class="auto-results">
-            <div class="section-heading">
-              <strong>执行进度与成果</strong>
-              <button
-                v-if="executions.length > 1"
-                type="button"
-                class="creator-ghost-button"
-                @click="showExecutionHistory = !showExecutionHistory"
-              >
-                {{ showExecutionHistory ? '收起历史' : '查看全部记录' }}
-              </button>
+            <div class="auto-budget-head">
+              <span>可用预算</span>
+              <strong>¥{{ displayMoney(runtime.budget.remainingCny) }}</strong>
             </div>
-            <article
-              v-for="execution in visibleExecutions"
-              :key="execution.executionId"
-              class="auto-run"
-            >
-              <div class="run-heading">
-                <strong>{{ kindLabel(execution.kind) }} · {{ label(execution.status) }}</strong
-                ><span>{{ label(execution.run?.stage ?? execution.stage) }}</span>
-              </div>
-              <p>
-                本次已知 ¥{{ money(execution.costs.knownCny) }}，预留 ¥{{
-                  money(execution.costs.reservedCny)
-                }}，待核实 ¥{{ money(execution.costs.unknownCny) }}；限额 ¥{{
-                  money(execution.maxAdditionalCostCny)
-                }}。
-              </p>
-              <p v-if="execution.message" class="auto-error" role="status">
-                {{ execution.message }}
-              </p>
-              <div class="auto-actions">
-                <button
-                  class="creator-secondary-action"
-                  v-if="!['COMPLETED', 'CANCELLED'].includes(execution.status)"
-                  type="button"
-                  :disabled="busy"
-                  @click="p.cancel(execution)"
-                >
-                  {{
-                    execution.status === 'WAITING_USER'
-                      ? '结束本次制作，再调整内容'
-                      : '停止本次制作'
-                  }}</button
-                ><template v-if="execution.previewAvailable"
-                  ><button
-                    class="creator-secondary-action"
-                    type="button"
-                    :disabled="busy"
-                    @click="p.showPreview(execution)"
-                  >
-                    播放{{ execution.kind === 'SAMPLE' ? '样片' : '制作预览' }}</button
-                  ><button
-                    class="creator-secondary-action"
-                    type="button"
-                    :disabled="busy"
-                    @click="p.download(execution, 'video.mp4')"
-                  >
-                    下载 MP4</button
-                  ><button
-                    class="creator-secondary-action"
-                    type="button"
-                    :disabled="busy"
-                    @click="p.download(execution, 'subtitles.srt')"
-                  >
-                    下载字幕</button
-                  ><button
-                    class="creator-secondary-action"
-                    type="button"
-                    :disabled="busy"
-                    @click="p.download(execution, 'cover.png')"
-                  >
-                    下载封面
-                  </button></template
-                ><button
-                  v-if="execution.packageAvailable"
-                  class="creator-primary-button"
-                  type="button"
-                  :disabled="busy"
-                  @click="p.download(execution, 'publish-package.zip')"
-                >
-                  下载正式发布包
-                </button>
-              </div>
-              <p
-                v-if="execution.kind === 'SAMPLE' && execution.status === 'COMPLETED'"
-                class="muted"
-              >
-                这是样片。满意后可在上方选择整片范围，已准备且仍适用的素材会复用。
-              </p>
-            </article>
-            <div v-if="preview" class="auto-player">
-              <video
-                :key="preview.url"
-                :src="preview.url"
-                controls
-                preload="metadata"
-                @play="p.refreshPreview"
-                @error="p.refreshPreview"
-              ></video
-              ><button
-                class="creator-secondary-action"
-                type="button"
-                :disabled="busy"
-                @click="
-                  p.showPreview(executions.find((e) => e.executionId === preview!.executionId)!)
-                "
-              >
-                刷新播放地址
-              </button>
+            <div class="auto-budget-track" :aria-label="`已用 ${budgetUsedRatio}%`">
+              <span :style="{ width: `${budgetBarWidth}%` }"></span>
             </div>
-          </section>
-          <div
-            v-if="preparation && !['COMPLETED', 'CANCELLED'].includes(preparation.run.status)"
-            class="auto-run"
-          >
-            <strong>故事板准备：{{ label(preparation.run.status) }}</strong>
-            <p v-if="preparation.run.status === 'FAILED'">
-              准备失败，已保留费用记录。核对材料或配置后可重新估算。
-            </p>
-            <button
-              class="creator-secondary-action"
-              v-if="!['FAILED', 'CANCELLED'].includes(preparation.run.status)"
-              type="button"
-              :disabled="busy"
-              @click="p.cancelPreparation"
-            >
-              停止准备
-            </button>
+            <dl class="auto-budget-facts">
+              <div>
+                <dt>已用</dt>
+                <dd>¥{{ displayMoney(runtime.budget.knownCny) }}</dd>
+              </div>
+              <div>
+                <dt>预留</dt>
+                <dd>¥{{ displayMoney(runtime.budget.reservedCny) }}</dd>
+              </div>
+              <div>
+                <dt>待核实</dt>
+                <dd>¥{{ displayMoney(runtime.budget.unknownCny) }}</dd>
+              </div>
+              <div>
+                <dt>上限</dt>
+                <dd>¥{{ displayMoney(runtime.budget.limitCny) }}</dd>
+              </div>
+            </dl>
           </div>
           <details class="auto-library">
             <summary class="section-heading">
-              <strong>素材库</strong
-              ><span>{{ library.assets.value.length }} 份素材，按需导入图片、录音或视频</span>
+              <strong>素材库</strong><span>{{ library.assets.value.length }} 份素材</span>
             </summary>
             <div class="auto-actions">
               <select
@@ -1009,10 +1274,11 @@ function refresh() {
                 :disabled="library.busy.value || locked"
                 @click="fileInput?.click()"
               >
-                导入素材 / 继续上传</button
+                导入素材</button
               ><input
                 ref="fileInput"
                 class="hidden-file"
+                hidden
                 type="file"
                 :accept="
                   uploadKind === 'IMAGE'
@@ -1082,6 +1348,61 @@ function refresh() {
         </aside>
       </div>
     </template>
+
+    <Teleport to="body">
+      <div v-if="sceneDrawerOpen" class="scene-drawer-layer">
+        <div class="scene-drawer-scrim" @click="sceneDrawerOpen = false"></div>
+        <aside class="scene-drawer" role="dialog" aria-modal="true" aria-label="编辑故事板">
+          <header class="scene-drawer-head">
+            <div>
+              <strong>编辑故事板</strong>
+              <span
+                >{{ scenes.length }} 个场景 · {{ (totalDuration / 1000).toFixed(1) }} 秒 ·
+                保存后新建版本</span
+              >
+            </div>
+            <button type="button" class="auto-text-button" @click="sceneDrawerOpen = false">
+              关闭
+            </button>
+          </header>
+          <div class="scene-drawer-body">
+            <CreationSceneEditor
+              v-for="(scene, index) in scenes"
+              :key="scene.id"
+              v-model="scenes[index]!"
+              :task-id="selectedTaskId"
+              :assets="readyAssets"
+              :disabled="locked"
+              :index="index"
+              :total="scenes.length"
+              @change="p.changed"
+              @audio="form.dialogueMode = 'MIXED'"
+              @move="move(index, $event)"
+              @remove="remove(index)"
+              @subtitle="p.importSrt(scene.id, $event)"
+            />
+          </div>
+          <footer class="scene-drawer-foot">
+            <button
+              type="button"
+              class="creator-secondary-action"
+              :disabled="locked || scenes.length >= 48"
+              @click="addScene"
+            >
+              添加场景
+            </button>
+            <span class="scene-drawer-hint">{{ dirty ? '有未保存的修改' : '已同步' }}</span>
+            <button
+              type="button"
+              class="auto-primary-button"
+              :disabled="locked || !dirty || briefDirty"
+              @click="p.saveScenes"
+            >
+              保存新版本
+            </button>
+          </footer>
+        </aside>
+      </div>
+    </Teleport>
   </section>
-  <CreationProviderSettings @changed="refresh" />
 </template>

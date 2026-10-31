@@ -2,6 +2,7 @@ package com.link.linkagent.creator.creation.aivideo.provider;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.link.linkagent.creator.creation.aivideo.service.CreationVideoProperties;
+import com.link.linkagent.util.BoundedBodyReader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -143,10 +144,10 @@ public class CompatibleVideoProvider implements VideoGenerationProvider {
             throw new VideoProviderException("生成结果下载地址协议不受支持");
         try {
             // 下载请求不带供应商密钥，避免结果地址指向第三方时泄露凭据。
-            byte[] bytes = downloads.get().uri(uri).retrieve().body(byte[].class);
-            if (bytes == null || bytes.length == 0) throw new VideoProviderException("生成结果为空");
-            if (bytes.length > maxBytes) throw new VideoProviderException("生成结果超过允许的大小");
-            return bytes;
+            return downloads.get().uri(uri).exchange((request, response) -> {
+                if (!response.getStatusCode().is2xxSuccessful()) throw new VideoProviderException("生成结果下载失败");
+                return BoundedBodyReader.read(response.getBody(), response.getHeaders().getContentLength(), maxBytes);
+            });
         } catch (RestClientResponseException exception) {
             throw new VideoProviderException("生成结果下载失败");
         } catch (RuntimeException exception) {

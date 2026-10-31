@@ -30,6 +30,8 @@ import jakarta.validation.Validation;
 import jakarta.validation.ValidatorFactory;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.aop.framework.ProxyFactory;
@@ -409,6 +411,50 @@ class CreationVoiceIntegrationTest {
         assertThat(runs.run(fixture.task, "default", prep.runId()).orElseThrow().status()).isEqualTo("FAILED");
     }
 
+    @ParameterizedTest
+    @CsvSource({"5,SETTLED,false", "12,SETTLED,true", "0,SETTLED,false", ",UNKNOWN,true"})
+    void unavailableAudioKeepsKnownChargeAndRequestIdWithoutResending(Long characters, String expectedStatus, boolean blocked) {
+        provider.artifactFailure = new com.link.linkagent.creator.creation.voice.provider.DashScopeCosyVoiceProvider.SynthesisArtifactException(
+                "本地测试音频下载失败", "known-charged-id", characters);
+        var fixture = fixture("第一句配音文稿", 3000);
+        var prep = service.generate(fixture.task, "default", "voice-key", fixture.boardId,
+                new VoiceModels.Generate(fixture.revision, new BigDecimal("2")));
+        var job = voices.job(fixture.task, "default", prep.runId()).orElseThrow();
+        worker.process(job);
+        worker.process(job);
+
+        assertThat(provider.calls.get()).isEqualTo(1);
+        assertThat(chargeStatus(fixture.task, "voice-tts-" + prep.runId() + "-s1")).isEqualTo(expectedStatus);
+        var row = voices.scene(prep.runId(), "s1").orElseThrow();
+        assertThat(row.getProviderRequestId()).isEqualTo("known-charged-id");
+        assertThat(row.getErrorCode()).isEqualTo("VOICE_TTS_ARTIFACT_INVALID");
+        assertThat(row.getAudioAssetId()).isNull();
+        assertThat(runs.run(fixture.task, "default", prep.runId()).orElseThrow().status()).isEqualTo("FAILED");
+        assertThat(runtime.snapshot(fixture.task, "default").budget().paidCallsBlocked()).isEqualTo(blocked);
+        if (characters != null) {
+            BigDecimal amount = jdbc.queryForObject("SELECT known_cost_cny FROM creator_creation_cost_entry WHERE task_id=? AND charge_key=?",
+                    BigDecimal.class, fixture.task, "voice-tts-" + prep.runId() + "-s1");
+            if (characters == 0) assertThat(amount).isZero();
+            else assertThat(amount).isPositive();
+        }
+    }
+
+    @Test
+    void missingTranscriptFileDoesNotDiscardReportedAsrSeconds() {
+        asr.resultMissing = true;
+        var fixture = fixture("第一句配音文稿", 3000);
+        var prep = service.generate(fixture.task, "default", "voice-key", fixture.boardId,
+                new VoiceModels.Generate(fixture.revision, new BigDecimal("2")));
+        var job = voices.job(fixture.task, "default", prep.runId()).orElseThrow();
+        worker.process(job);
+        worker.process(job);
+        assertThat(asr.submitted.get()).isEqualTo(1);
+        assertThat(chargeStatus(fixture.task, "voice-asr-" + prep.runId() + "-s1")).isEqualTo("SETTLED");
+        assertThat(voices.scene(prep.runId(), "s1").orElseThrow().getErrorCode()).isEqualTo("VOICE_ASR_RESULT_INVALID");
+        assertThat(runtime.snapshot(fixture.task, "default").budget().paidCallsBlocked()).isFalse();
+        assertThat(runs.run(fixture.task, "default", prep.runId()).orElseThrow().status()).isEqualTo("FAILED");
+    }
+
     @Test
     void interruptedSynthesisWithSentChargeIsMarkedUnknownWithoutResending() {
         var fixture = fixture("第一句配音文稿", 3000);
@@ -631,11 +677,13 @@ class CreationVoiceIntegrationTest {
     static final class StubProvider implements SpeechSynthesisProvider {
         final AtomicInteger calls = new AtomicInteger();
         volatile boolean reject;
+        volatile RuntimeException artifactFailure;
         @Override public String provider() { return "dashscope"; }
         @Override public String model() { return "cosyvoice-v2"; }
         @Override public String voice() { return "longxiaochun_v2"; }
         @Override public Audio synthesize(String text) {
             calls.incrementAndGet();
+            if (artifactFailure != null) throw artifactFailure;
             if (reject) throw new com.link.linkagent.creator.creation.voice.provider.DashScopeCosyVoiceProvider.SynthesisRejectedException("HTTP 400");
             long duration = Math.max(300, text.codePointCount(0, text.length()) * 200L);
             try {
@@ -652,6 +700,7 @@ class CreationVoiceIntegrationTest {
         final AtomicInteger submitted = new AtomicInteger();
         final AtomicInteger queries = new AtomicInteger();
         volatile String transcript;
+        volatile boolean resultMissing;
         @Override public String submit(String audioUrl) {
             submitted.incrementAndGet();
             return "task-" + submitted.get();
@@ -661,6 +710,7 @@ class CreationVoiceIntegrationTest {
             return new QueryResult(Status.SUCCEEDED, "https://example.invalid/result.json", 2L, null);
         }
         @Override public TranscriptionResult loadResult(String transcriptionUrl) {
+            if (resultMissing) throw new IllegalStateException("本地测试转写文件下载失败");
             String text = transcript == null ? "第一句配音文稿" : transcript;
             return new TranscriptionResult(List.of(new Segment(100, 1000, text, 0.98, null, "zh")));
         }

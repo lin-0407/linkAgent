@@ -37,13 +37,16 @@ public class ExecutionService {
     private final AutomaticProductionPlanService automatic;
     private final CreationMediaMapper links;
     private final CreationPackageMapper packages;
+    private final com.link.linkagent.creator.media.storage.ObjectStorageService storage;
+    private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(ExecutionService.class);
     public ExecutionService(ExecutionMapper executions,ExecutionPlanner planner,MediaUploadMapper media,
             CreationRuntimeMapper runs,CreationRuntimeService runtime,StoryboardMapper boards,StoryboardCodec codec,
             CreationVoiceService voice,CreationVideoService video,AutomaticProductionPlanService automatic,
-            CreationMediaMapper links,CreationPackageMapper packages) {
+            CreationMediaMapper links,CreationPackageMapper packages,
+            com.link.linkagent.creator.media.storage.ObjectStorageService storage) {
         this.executions=executions;this.planner=planner;this.media=media;this.runs=runs;this.runtime=runtime;
         this.boards=boards;this.codec=codec;this.voice=voice;this.video=video;this.automatic=automatic;
-        this.links=links;this.packages=packages;
+        this.links=links;this.packages=packages;this.storage=storage;
     }
     public Estimate estimate(String task,String owner,EstimateInput input) {
         var estimate=planner.estimate(task,owner,input.storyboardId(),input.kind());
@@ -87,7 +90,21 @@ public class ExecutionService {
     }
     @Transactional(readOnly=true)
     public List<View> list(String task,String owner) {
-        requireTask(task,owner);return executions.list(task,owner).stream().map(this::view).toList();
+        requireTask(task,owner);return executions.list(task,owner).stream().map(this::view).toList();    }
+    /**
+     * 删除一次制作：只回收它的产物对象并把记录从列表隐藏。
+     * 费用流水、运行台账和成片版本一律保留，删除不能让已经发生的扣费变成不可追溯。
+     */
+    public void delete(String task,String owner,String id) {
+        lock(task,owner);
+        var execution=require(task,owner,id);
+        if(!TERMINAL.contains(execution.status())) throw conflict("制作还在进行，请先结束本次制作再删除");
+        for(var object:executions.allOutputs(id)) {
+            try {storage.deleteObject(object.bucketName(),object.objectKey());}
+            catch(RuntimeException error) {log.info("制作产物等待后台回收，制作={}，类型={}",id,error.getClass().getSimpleName());}
+        }
+        executions.discardOutputs(id);
+        executions.hide(task,owner,id);
     }
     @Transactional(readOnly=true)
     public View get(String task,String owner,String id) {requireTask(task,owner);return view(require(task,owner,id));}
@@ -235,8 +252,20 @@ public class ExecutionService {
             case "TIMING_NEEDS_DECISION" -> "实际素材时长与场景不符，请查看时长建议后调整。";
             case "MATERIALS_NEED_ATTENTION" -> "素材、字幕或配置尚未就绪，请查看故事板中的具体问题。";
             case "DISPATCH_FAILED" -> "本地制作连续恢复失败，已停止自动重试。请查看后端运行日志，处理后结束本次制作并重新确认。";
-            default -> "制作需要处理，已保留运行和素材。请查看步骤结果，结束本次制作后调整或重新确认。";
+            case "VOICE_TTS_REJECTED" -> "配音供应商拒绝了本次合成请求，通常是接口地址、模型或音色配置不匹配。请核对配音配置后重新确认。";
+            case "VOICE_PROVIDER_NOT_CONFIGURED" -> "配音供应商的密钥或地址未配置，本次没有发出调用。请先在设置页补全配音配置。";
+            case "VOICE_AUDIO_PREPARE_FAILED" -> "配音音频已生成，但规范化转码失败，本次没有写入素材。请查看后端运行日志里的 ffmpeg 原因。";
+            case "VOICE_STORAGE_UNAVAILABLE" -> "配音音频已生成，但写入对象存储失败。请检查媒体存储的密钥、Bucket 与网络后重新确认。";
+            case "SAMPLE_STORAGE_UNAVAILABLE" -> "连接对象存储失败（网络中断或超时），本次没有产生费用。请检查网络或配置 MEDIA_S3_PROXY 后重新确认。";
+            case "VOICE_PERSIST_FAILED" -> "配音音频已生成，但素材登记落库失败，通常是运行执行权或状态已变化。请查看后端运行日志后重新确认。";
+            default -> stageFallback(code);
         };
+    }
+    /** 子运行的错误码带阶段前缀；按前缀给出可定位原因，避免全部落到同一句通用文案。 */
+    private static String stageFallback(String code) {
+        if (code.startsWith("VOICE_")) return "配音准备未完成（" + code + "），已保留运行和素材。请查看步骤结果后调整或重新确认。";
+        if (code.startsWith("VIDEO_")) return "视频准备未完成（" + code + "），已保留运行和素材。请查看步骤结果后调整或重新确认。";
+        return "制作需要处理，已保留运行和素材。请查看步骤结果，结束本次制作后调整或重新确认。";
     }
     private void requireTask(String task,String owner) {if(media.countTaskByOwner(task,owner)!=1)throw conflict("创作任务不存在");}
     private void lock(String task,String owner) {if(media.lockMediaTask(task,owner).isEmpty())throw conflict("创作任务不存在");media.lockTaskDraftVersions(task,owner);}
