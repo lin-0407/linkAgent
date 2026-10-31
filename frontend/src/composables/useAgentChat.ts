@@ -346,6 +346,14 @@ export function useAgentChat(contextProvider?: () => AssistantChatContext) {
     }
   }
 
+  function appendRetryResult(targetSessionId: string, answer: string) {
+    if (sessionId.value !== targetSessionId) return
+    const id = Date.now()
+    messages.value.push({ id, role: 'user', content: '重试未完成的节点' })
+    messages.value.push({ id: id + 1, role: 'assistant', content: answer })
+    void scrollToBottom()
+  }
+
   /**
    * 滚到底部。
    * 为什么用瞬时定位而不是 behavior:'smooth'：流式输出时每个 token 都会调用一次，
@@ -393,6 +401,7 @@ export function useAgentChat(contextProvider?: () => AssistantChatContext) {
 
   return {
     activeSessionLabel,
+    appendRetryResult,
     assistantMessageCount,
     canSend,
     errorMessage,

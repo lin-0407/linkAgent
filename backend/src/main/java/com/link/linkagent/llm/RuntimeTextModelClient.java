@@ -140,12 +140,25 @@ public class RuntimeTextModelClient {
     public OpenAiChatOptions adaptOptions(OpenAiChatOptions options) {
         Optional<TextConfig> selected = active();
         if (selected.isEmpty()) return options;
+        return adaptOptions(options, selected.get());
+    }
+
+    private OpenAiChatOptions adaptOptions(OpenAiChatOptions options, TextConfig selected) {
         OpenAiChatOptions adapted = options == null ? OpenAiChatOptions.builder().build() : options.copy();
-        OpenAiChatOptions selectedOptions = thinking.optionsForModel(selected.get().modelName());
-        adapted.setModel(selected.get().modelName());
+        OpenAiChatOptions selectedOptions = thinking.optionsForModel(selected.modelName());
+        adapted.setModel(selected.modelName());
         adapted.setExtraBody(selectedOptions.getExtraBody());
         adapted.setReasoningEffort(selectedOptions.getReasoningEffort());
         return adapted;
+    }
+
+    /** 普通请求也只读取一次活动配置，客户端和模型参数必须来自同一个快照。 */
+    public ModelRequest request(OpenAiChatOptions options, boolean multiAgent, boolean strict) {
+        Optional<TextConfig> selected = active();
+        if (selected.isEmpty()) return new ModelRequest(configuredModel, options, true);
+        TextConfig config = selected.get();
+        if (strict && !config.supportsStrict()) throw new IllegalStateException("当前模型不支持严格 Function Calling");
+        return new ModelRequest(model(config, false, multiAgent, strict), adaptOptions(options, config), false);
     }
 
     public Optional<ChatClient> client(boolean singleAttempt, boolean multiAgent, boolean strict) {
@@ -219,6 +232,8 @@ public class RuntimeTextModelClient {
     public record CurrentTextModel(String configId, String source, String provider, String modelName, String baseUrl) {}
 
     public record ModelSnapshot(OpenAiChatModel model, String configurationFingerprint, boolean environment) {}
+
+    public record ModelRequest(OpenAiChatModel model, OpenAiChatOptions options, boolean environment) {}
 
     public record TextConfig(String configId, String provider, String baseUrl, String modelName,
                              String apiKey, String encryptedKey) {

@@ -1,12 +1,17 @@
 package com.link.linkagent.knowledge.service;
 
 import com.link.linkagent.knowledge.config.KnowledgeQualityProperties;
+import com.link.linkagent.knowledge.config.KnowledgeRagProperties;
+import com.link.linkagent.knowledge.config.KnowledgeVectorStore;
 import com.link.linkagent.knowledge.mapper.KnowledgeReferenceVideoMapper;
 import com.link.linkagent.knowledge.model.ReferenceVideoRecord;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,8 +27,13 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
 
 /** 独立 MySQL 核对整区排名、分页和索引失效，不连接作者已有的数据或服务。 */
 @Testcontainers
@@ -145,5 +155,62 @@ class KnowledgeInteractionScoreIntegrationTest {
         row.setReplyCount((long) (1000 * factor));
         row.setDanmakuCount((long) (1000 * factor));
         mapper.insertReferenceVideo(row);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refreshDuringOldIndexWriteStaysPendingAndNextRoundIndexesFreshSnapshot(boolean oldWriteFails) throws Exception {
+        insert("race", "日常", "BENCHMARK", 1000, 1);
+        scoring.recomputeCategories(Set.of("日常"));
+        var properties = new KnowledgeRagProperties();
+        properties.setEnabled(true);
+        var stores = mock(KnowledgeVectorStore.class);
+        var vectors = mock(VectorStore.class);
+        when(stores.isReady()).thenReturn(true);
+        when(stores.getVectorStore()).thenReturn(Optional.of(vectors));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("并发刷新未释放索引");
+            if (oldWriteFails) throw new IllegalStateException("本地测试旧索引失败");
+            return null;
+        }).when(vectors).add(anyList());
+        var indexer = new KnowledgeReferenceIndexService(properties, mapper, stores);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(indexer::indexPending);
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                jdbc.update("UPDATE creator_reference_video SET view_count=100000,like_count=30000,embedding_status='PENDING' WHERE video_id='race'");
+                scoring.recomputeCategories(Set.of("日常"));
+            } finally {
+                release.countDown();
+            }
+            var response = first.get(5, TimeUnit.SECONDS);
+            assertThat(response.indexedCount()).isZero();
+            assertThat(response.failedCount()).isZero();
+            assertThat(mapper.findByVideoId("race").orElseThrow().getEmbeddingStatus()).isEqualTo("PENDING");
+        }
+        doNothing().when(vectors).add(anyList());
+        assertThat(indexer.indexPending().indexedCount()).isEqualTo(1);
+        assertThat(mapper.findByVideoId("race").orElseThrow().getEmbeddingStatus()).isEqualTo("INDEXED");
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<org.springframework.ai.document.Document>> captured = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(vectors, times(2)).add(captured.capture());
+        assertThat(captured.getAllValues().get(0).getFirst().getMetadata().get("viewCount")).isEqualTo(1000L);
+        assertThat(captured.getAllValues().get(1).getFirst().getMetadata().get("viewCount")).isEqualTo(100000L);
+    }
+
+    @Test
+    void snapshotComparisonDetectsCaseOnlyEditsAndNullTransitionsWithoutChangingTimestamp() {
+        insert("case", "日常", "BENCHMARK", 1000, 1);
+        var before = mapper.findByVideoId("case").orElseThrow();
+        jdbc.update("UPDATE creator_reference_video SET title='CASE',update_time=? WHERE video_id='case'", before.getUpdateTime());
+        assertThat(mapper.updateVideoEmbeddingIndexed("case", "case", before)).isZero();
+        var current = mapper.findByVideoId("case").orElseThrow();
+        assertThat(mapper.updateVideoEmbeddingIndexed("case", "case", current)).isEqualTo(1);
+        jdbc.update("UPDATE creator_reference_video SET description='新简介',embedding_status='PENDING',update_time=? WHERE video_id='case'", current.getUpdateTime());
+        assertThat(mapper.updateVideoEmbeddingFailed("case", "旧错误", current)).isZero();
+        assertThat(mapper.findByVideoId("case").orElseThrow().getEmbeddingStatus()).isEqualTo("PENDING");
     }
 }

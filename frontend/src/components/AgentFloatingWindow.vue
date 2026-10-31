@@ -9,6 +9,7 @@ import { useCreatorStore } from '@/stores/creatorStore'
 import CreatorAssistantPanel from '@/components/CreatorAssistantPanel.vue'
 import { ChevronRight, History, Sparkles, SquarePen, X } from '@lucide/vue'
 import ChatComposer from '@/components/ChatComposer.vue'
+import MultiAgentRuns from '@/components/MultiAgentRuns.vue'
 import NotificationToast from '@/components/NotificationToast.vue'
 import {
   chunkTypeLabel,
@@ -105,6 +106,7 @@ watch(() => [route.path, assistantTaskId.value], () => {
 })
 const {
   activeSessionLabel,
+  appendRetryResult,
   canSend,
   errorMessage,
   executionMode,
@@ -460,6 +462,9 @@ function clipText(value: string, maxLength: number) {
             :message="message"
             :show-diagnostics="props.developerMode"
           />
+
+          <MultiAgentRuns v-if="sessionId" :session-id="sessionId" :generating="isStreaming"
+            :show-errors="executionMode === 'MULTI_AGENT'" @retry-completed="appendRetryResult" />
 
           <!-- 流式输出区域：显示正在生成的内容，替代原来的静态 loading 提示 -->
           <div v-if="isStreaming" class="agent-streaming-block" aria-label="AI 正在生成回复">

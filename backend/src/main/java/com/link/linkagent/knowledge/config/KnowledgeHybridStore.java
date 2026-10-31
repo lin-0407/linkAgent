@@ -121,11 +121,15 @@ public class KnowledgeHybridStore {
         if (StringUtils.hasText(milvus.getUsername())) {
             // 配了用户名才带认证，避免空账号触发认证失败（同 KnowledgeVectorStore 的处理）。
             config = ConnectConfig.builder().uri(uri).dbName(milvus.getDatabaseName())
+                    .connectTimeoutMs(2000).rpcDeadlineMs(2000)
                     .username(milvus.getUsername()).password(milvus.getPassword()).build();
         } else {
-            config = ConnectConfig.builder().uri(uri).dbName(milvus.getDatabaseName()).build();
+            config = ConnectConfig.builder().uri(uri).dbName(milvus.getDatabaseName())
+                    .connectTimeoutMs(2000).rpcDeadlineMs(2000).build();
         }
-        return new MilvusClientV2(config);
+        MilvusClientV2 bounded = new MilvusClientV2(config);
+        bounded.retryConfig(io.milvus.v2.client.RetryConfig.builder().maxRetryTimes(1).maxRetryTimeoutMs(2000).build());
+        return bounded;
     }
 
     public boolean isReady() {

@@ -126,6 +126,22 @@ CREATE TABLE IF NOT EXISTS t_agent_step
   DEFAULT CHARSET = utf8mb4
   COMMENT = 'Agent 执行步骤表';
 
+-- 多 Agent 的计划和节点检查点使用现有应用密钥加密，避免把上下文和工具结果明文复制一份。
+CREATE TABLE IF NOT EXISTS t_multi_agent_run
+(
+    run_id       VARCHAR(64)  NOT NULL PRIMARY KEY COMMENT '多Agent执行标识',
+    session_id   VARCHAR(128) DEFAULT NULL COMMENT '所属聊天会话，业务取证可以为空',
+    status       VARCHAR(24)  NOT NULL COMMENT '运行中、部分完成、完成或中断',
+    snapshot     LONGTEXT     NOT NULL COMMENT '加密后的计划、原始上下文与节点检查点',
+    revision     BIGINT       NOT NULL DEFAULT 0 COMMENT '检查点版本，防止并发覆盖',
+    lease_owner  VARCHAR(64)  DEFAULT NULL COMMENT '当前执行者标识',
+    lease_until  DATETIME(6)  DEFAULT NULL COMMENT '执行租约截止时间',
+    create_time  DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    update_time  DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '最近更新时间',
+    KEY idx_multi_agent_session (session_id, create_time),
+    KEY idx_multi_agent_lease (status, lease_until)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '多Agent执行检查点';
+
 -- ------------------------------------------------------------
 -- 6. 创作任务表
 --    作为 UP 主智能工作台的业务主表，后续发布前分析、反馈分析、复盘报告都挂在任务下
@@ -1646,6 +1662,8 @@ PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREP
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='budget_init_key')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN budget_init_key VARCHAR(128) DEFAULT NULL COMMENT ''显式初始化预算的幂等键''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='budget_init_hash')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN budget_init_hash CHAR(64) DEFAULT NULL COMMENT ''初始化请求摘要，不因重放覆盖已有预算''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_execution' AND COLUMN_NAME='hidden')=0, 'ALTER TABLE creator_creation_execution ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0 COMMENT ''作者删除后从列表隐藏，产物已回收但费用与台账保留''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 
 CREATE TABLE IF NOT EXISTS creator_creation_approval
@@ -3191,6 +3209,7 @@ CREATE TABLE IF NOT EXISTS creator_creation_execution
     dispatch_failures INT NOT NULL DEFAULT 0 COMMENT '连续本地调度异常次数，达到三次后交还作者处理',
     error_code VARCHAR(64) DEFAULT NULL COMMENT '可读提示对应的受控错误码',
     objects_json LONGTEXT NOT NULL COMMENT '已验收样片产物清单，不包含读取签名',
+    hidden TINYINT NOT NULL DEFAULT 0 COMMENT '作者删除后从列表隐藏，产物已回收但费用与台账保留',
     active_slot TINYINT GENERATED ALWAYS AS (CASE WHEN status IN ('ACTIVE','WAITING_USER','CANCEL_REQUESTED') THEN 1 ELSE NULL END) STORED COMMENT '每条任务只允许一份活动制作确认',
     create_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '明确确认时间',
     update_time DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最近推进时间',

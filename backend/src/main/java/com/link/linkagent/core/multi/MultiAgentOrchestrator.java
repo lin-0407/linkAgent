@@ -8,6 +8,9 @@ import com.link.linkagent.core.plan.AgentPlanTrace;
 import com.link.linkagent.core.plan.PlanStepExecution;
 import com.link.linkagent.core.plan.PlanStepStatus;
 import com.link.linkagent.util.TextUtil;
+import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -17,10 +20,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 多 Agent Orchestrator —— 多 Worker 协同调度的核心编排器。
@@ -42,8 +44,7 @@ import java.util.concurrent.Executors;
  *     使下游能真正"基于上一步结论继续"，而不是重新推断一遍。</li>
  *     <li><b>并发度受控</b>：用固定大小线程池限制最大并发 Worker 数，避免 LLM API 被同时大量调用导致
  *     限流或资源耗尽。默认上限 4，可根据 Worker 数量自动缩小。</li>
- *     <li><b>失败隔离</b>：单个 Worker 异常不会导致整个调度崩溃——通过 {@code exceptionally} 将异常
- *     转为 FAILED 轨迹并继续调度剩余 Worker，让 Synthesizer 基于部分成功结果尽力产出一个答案。</li>
+ *     <li><b>失败隔离</b>：异常或超时保留为节点轨迹，其他独立节点仍可继续。</li>
  * </ul>
  *
  * <h3>调度算法概要</h3>
@@ -77,6 +78,13 @@ public class MultiAgentOrchestrator {
 
     private final MultiAgentPlanner multiAgentPlanner;
     private final AgentAnswerSynthesizer answerSynthesizer;
+    private final MultiAgentJournal journal;
+    private final long timeoutSeconds;
+    private final ExecutorService workerPool = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(64), r -> { Thread t = new Thread(r, "multi-agent-worker"); t.setDaemon(true); return t; });
+    private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "multi-agent-deadline"); t.setDaemon(true); return t;
+    });
 
     /**
      * Worker 名称到 Worker 实例的索引，用于 O(1) 按名查找 Worker。
@@ -93,8 +101,18 @@ public class MultiAgentOrchestrator {
     public MultiAgentOrchestrator(MultiAgentPlanner multiAgentPlanner,
                                   AgentAnswerSynthesizer answerSynthesizer,
                                   List<WorkerAgent> workers) {
+        this(multiAgentPlanner, answerSynthesizer, workers, null, 120);
+    }
+
+    @Autowired
+    public MultiAgentOrchestrator(MultiAgentPlanner multiAgentPlanner,
+                                  AgentAnswerSynthesizer answerSynthesizer,
+                                  List<WorkerAgent> workers, MultiAgentJournal journal,
+                                  @Value("${agent.multi.worker-timeout-seconds:120}") long timeoutSeconds) {
         this.multiAgentPlanner = multiAgentPlanner;
         this.answerSynthesizer = answerSynthesizer;
+        this.journal = journal;
+        this.timeoutSeconds = Math.max(1, timeoutSeconds);
         // 按名称排序保证 Worker 列表的顺序稳定，让 Planner 每次看到同样的 Worker 顺序
         this.workers = workers.stream()
                 .sorted(Comparator.comparing(WorkerAgent::name))
@@ -118,27 +136,70 @@ public class MultiAgentOrchestrator {
      * @return 包含最终答案、执行追踪和 Worker 轨迹的完整结果
      */
     public AgentRunResult run(String conversationContext, String userMessage) {
-        WorkerPlan workerPlan = multiAgentPlanner.plan(conversationContext, userMessage, workers);
-        return execute(workerPlan,conversationContext,userMessage,true);
+        return run(conversationContext, userMessage, null);
+    }
+
+    public AgentRunResult run(String conversationContext, String userMessage, String sessionId) {
+        try (var ignored = MultiAgentExecutionContext.open(new AtomicBoolean())) {
+            if (journal != null) journal.ensureAvailable();
+            WorkerPlan workerPlan;
+            try { workerPlan = multiAgentPlanner.plan(conversationContext, userMessage, workers); }
+            catch (RuntimeException error) {
+                // 规划模型请求可能已经发出，不回退另一条会再次调用模型的链。
+                throw new MultiAgentJournalException("多 Agent 规划失败，未开始节点执行", error);
+            }
+            return execute(workerPlan, conversationContext, userMessage, true, sessionId);
+        }
     }
 
     /** 业务已有结构化合成步骤，只返回独立分析，避免再合成一次增加费用和转述失真。 */
     public AgentRunResult analyze(WorkerPlan workerPlan, String conversationContext, String userMessage) {
-        return execute(workerPlan,conversationContext,userMessage,false);
+        try (var ignored = MultiAgentExecutionContext.open(new AtomicBoolean())) {
+            return execute(workerPlan, conversationContext, userMessage, false, null);
+        }
     }
 
-    private AgentRunResult execute(WorkerPlan workerPlan,String conversationContext,String userMessage,boolean synthesize) {
-        List<AgentWorkerTrace> workerTraces = executeWorkerPlan(workerPlan, conversationContext, userMessage);
+    public AgentRunResult retry(String sessionId, String runId) {
+        if (journal == null) throw new IllegalStateException("多 Agent 执行记录不可用");
+        try (var handle = journal.claim(sessionId, runId);
+             var scope = com.link.linkagent.assistant.AssistantInvocationContext.open(handle.snapshot().assistantContext());
+             var usage = com.link.linkagent.llm.usage.LlmUsageContext.open(
+                     handle.snapshot().assistantContext() == null ? null : handle.snapshot().assistantContext().taskId(), "多 Agent 手动重试");
+             var ignored = MultiAgentExecutionContext.open(new AtomicBoolean())) {
+            var snapshot = handle.snapshot();
+            return executeWithHandle(snapshot.plan(), snapshot.conversationContext(), snapshot.userMessage(), true, handle);
+        }
+    }
+
+    private AgentRunResult execute(WorkerPlan workerPlan,String conversationContext,String userMessage,boolean synthesize, String sessionId) {
+        if (journal == null) return executeWithHandle(workerPlan, conversationContext, userMessage, synthesize, null);
+        try (var handle = journal.begin(sessionId, workerPlan, conversationContext, userMessage,
+                com.link.linkagent.assistant.AssistantInvocationContext.current())) {
+            return executeWithHandle(workerPlan, conversationContext, userMessage, synthesize, handle);
+        }
+    }
+
+    private AgentRunResult executeWithHandle(WorkerPlan workerPlan,String conversationContext,String userMessage,
+                                             boolean synthesize, MultiAgentJournal.Handle handle) {
+        List<AgentWorkerTrace> workerTraces = executeWorkerPlan(workerPlan, conversationContext, userMessage, handle);
         AgentPlanTrace planTrace = toPlanTrace(workerPlan, workerTraces);
-        String finalAnswer = synthesize ? answerSynthesizer.synthesizeMultiAgentResult(
-                conversationContext,
-                userMessage,
-                workerTraces
-        ) : workerTraces.stream().map(trace -> "【"+trace.subTask()+"】\n"
-                +TextUtil.trimToDefault(trace.summary(),trace.errorMessage())).collect(java.util.stream.Collectors.joining("\n\n"));
-        return AgentRunResult.multiAgent(finalAnswer, resolveStopReason(workerTraces), toAgentSteps(workerTraces),
+        String finalAnswer;
+        try {
+            finalAnswer = synthesize ? answerSynthesizer.synthesizeMultiAgentResult(conversationContext, userMessage, workerTraces)
+                    : workerTraces.stream().map(trace -> "【"+trace.subTask()+"】\n"
+                    +TextUtil.trimToDefault(trace.summary(),trace.errorMessage())).collect(java.util.stream.Collectors.joining("\n\n"));
+        } catch (RuntimeException error) {
+            if (handle != null) handle.finish("PARTIAL", null, "节点结果已保存，但最终结果合成失败");
+            throw new MultiAgentJournalException("多 Agent 结果合成失败，已保存节点记录", error);
+        }
+        String reason = resolveStopReason(workerTraces);
+        if (handle != null) handle.finish(reason == null ? "SUCCEEDED" : "PARTIAL", finalAnswer, reason);
+        return AgentRunResult.multiAgent(finalAnswer, reason, toAgentSteps(workerTraces),
                 planTrace, workerTraces);
     }
+
+    @PreDestroy
+    public void shutdown() { deadlines.shutdownNow(); workerPool.shutdownNow(); }
 
     /**
      * 构建 Worker 名称索引，O(1) 按名查找 Worker 实例。
@@ -155,120 +216,132 @@ public class MultiAgentOrchestrator {
         return map;
     }
 
-    /**
-     * 按依赖拓扑顺序并发调度执行 Worker 计划，返回所有 Worker 的执行轨迹。
-     *
-     * <h3>核心算法 —— 依赖驱动的轮次并发</h3>
-     * 并非一次性把所有 WorkerCall 丢进线程池，而是 <b>分轮执行</b>：
-     * <ol>
-     *     <li><b>跳依赖失败</b>：检查 pendingCalls 中有没有依赖了”已失败 Worker”的调用，有则直接跳过。</li>
-     *     <li><b>找就绪集</b>：筛选出”所有依赖都已 SUCCESS”的 WorkerCall，它们可以安全并发执行。</li>
-     *     <li><b>就绪集为空时</b>：
-     *         <ul>
-     *             <li>如果本轮有新的跳过项 → 说明依赖正在传播失败，下一轮可能又有新的就绪/跳过项 → continue。</li>
-     *             <li>如果本轮没有跳过也没有就绪 → 存在无法解析的依赖（循环引用或引用不存在的 ID）→ 全部标记跳过以避免死循环。</li>
-     *         </ul>
-     *     </li>
-     *     <li><b>并发执行</b>：就绪集内的 Worker 通过 {@link CompletableFuture#supplyAsync} 提交到固定大小线程池，
-     *         每个 Worker 独立执行；若执行过程抛出异常，{@code exceptionally} 回调将其转为 FAILED 轨迹，
-     *         保证单个 Worker 崩溃不会中断整个调度。</li>
-     *     <li><b>收集结果</b>：{@link CompletableFuture#join()} 等待本轮所有就绪 Worker 完成后，
-     *         将轨迹写入 traceById，使下一轮能找到它们的完成状态（SUCCESS 或 FAILED）。</li>
-     * </ol>
-     *
-     * <h3>为什么用 {@code join()} 而非 {@code get()}</h3>
-     * {@code join()} 抛出的是未经检查的 {@link CompletionException}。如果某个 Worker 通过
-     * {@code exceptionally} 已转为 FAILED 轨迹，则 {@code join()} 不会抛异常；若 exceptionally
-     * 本身也抛了（极端情况），这个 CompletionException 不会被捕获——意味着调度器遇到不可恢复错误
-     * 时应当整体失败，而不是吞掉异常后继续。这是有意设计的 fail-fast 兜底。
-     *
-     * <h3>并发度控制</h3>
-     * 使用 {@code newFixedThreadPool(maxParallelism)} 限制同时执行的 Worker 数量上限，
-     * 原因有二：
-     * <ol>
-     *     <li>每个 Worker 内部会调用 LLM API，同时发送过多请求可能触发限流（HTTP 429）或导致
-     *     Token 并发消耗暴涨。</li>
-     *     <li>固定线程池限制了真实并发度——即使一轮有 10 个就绪 Worker，也最多只有 4 个同时执行，
-     *     其余排队等待，保证下游 LLM 服务稳定。</li>
-     * </ol>
-     *
-     * <h3>失败传播保证</h3>
-     * 一个 Worker 失败（FAILED）后，依赖它的 WorkerCall 在下轮循环的
-     * {@link #skipCallsWithFailedDependencies} 中会被跳过（SKIPPED），
-     * 而 SKIPPED 不等于 SUCCESS，所以不会被 {@link #findReadyCalls} 选入就绪集——
-     * 这种传递性保证了失败不会”污染”后续依赖链。
-     *
-     * @param workerPlan          Planner 产出的 Worker 调用计划
-     * @param conversationContext 会话上下文，透传给每个 Worker 作为参考
-     * @param userMessage         用户请求，透传给每个 Worker
-     * @return 按 callId 升序排列的所有 Worker 执行轨迹
-     */
-    private List<AgentWorkerTrace> executeWorkerPlan(WorkerPlan workerPlan, String conversationContext, String userMessage) {
+    /** 按依赖分轮调度，每个节点完成后立即保存；超时只结束等待，不证明外部调用已取消。 */
+    private List<AgentWorkerTrace> executeWorkerPlan(WorkerPlan workerPlan, String conversationContext, String userMessage,
+                                                     MultiAgentJournal.Handle handle) {
         List<AgentWorkerTrace> traces = new ArrayList<>();
         if (workerPlan == null || workerPlan.calls().isEmpty()) {
             return traces;
         }
-
-        // traceById 是算法核心状态：key=callId, value=该 WorkerCall 的执行轨迹。
-        // 每轮循环后更新，用于下轮的依赖解析和就绪判断。
         Map<Integer, AgentWorkerTrace> traceById = new HashMap<>();
-        List<WorkerCall> pendingCalls = collectExecutableCalls(workerPlan.calls(), traces, traceById);
-        // knownCallIds 用于校验依赖引用的 ID 是否合法——引用不存在的 ID 视为依赖失败
-        Set<Integer> knownCallIds = collectKnownCallIds(pendingCalls);
-        int maxParallelism = resolveMaxParallelism(workerPlan);
-
-        // 固定大小线程池：限制真实并发 Worker 数，保护下游 LLM 服务不被过量请求冲击。
-        // try-with-resources 保证线程池在调度结束后正确关闭。
-        try (ExecutorService executorService = Executors.newFixedThreadPool(maxParallelism)) {
+        List<WorkerCall> pendingCalls;
+        if (handle == null) {
+            pendingCalls = collectExecutableCalls(workerPlan.calls(), traces, traceById);
+        } else {
+            pendingCalls = new ArrayList<>();
+            for (WorkerCall call : workerPlan.calls()) {
+                MultiAgentJournal.Node node = handle.snapshot().nodes().get(call.id());
+                if ("PENDING".equals(node.status())) pendingCalls.add(call);
+                else if (node.trace() != null) { traces.add(node.trace()); traceById.put(call.id(), node.trace()); }
+            }
+        }
+        Set<Integer> knownCallIds = collectKnownCallIds(workerPlan.calls());
+        List<RunningCall> active = new ArrayList<>();
+        try {
             while (!pendingCalls.isEmpty()) {
-                // 步骤1：标记”前置依赖失败”的 WorkerCall 为 SKIPPED
+                int before = traces.size();
                 int skippedCount = skipCallsWithFailedDependencies(pendingCalls, knownCallIds, traces, traceById);
-                // 步骤2：找出所有依赖都已 SUCCESS 的就绪 WorkerCall
+                saveNewTraces(handle, traces, before);
                 List<WorkerCall> readyCalls = findReadyCalls(pendingCalls, traceById);
                 if (readyCalls.isEmpty()) {
                     if (skippedCount == 0) {
-                        // 既无就绪也无跳过 → 存在无法解析的依赖（循环引用或引用缺失 ID）
+                        before = traces.size();
                         skipUnresolvableCalls(pendingCalls, traces, traceById);
+                        saveNewTraces(handle, traces, before);
                     }
-                    // 有跳过时继续循环：被跳过的调用可能解锁其他调用进入就绪
                     continue;
                 }
-                // 步骤3：将就绪调用从待处理集中移除（避免重复执行）
+                readyCalls = readyCalls.subList(0, Math.min(resolveMaxParallelism(workerPlan), readyCalls.size()));
                 pendingCalls.removeAll(readyCalls);
-                // 步骤3.5：在主线程里先把前置 Worker 的结论拼进 sharedContext，再交给线程池执行。
-                // 不把 traceById 交给 Worker 自己去查，原因有两个：
-                // 1）traceById 是普通 HashMap，主线程每轮 join 后会继续写入，工作线程同时读就是并发读写；
-                // 2）就绪集的定义保证这些依赖在本轮开始前就已经是 SUCCESS，所以在主线程一次性取好等价且更简单。
                 List<WorkerCall> dispatchCalls = readyCalls.stream()
                         .map(call -> withUpstreamResults(call, traceById))
                         .toList();
-                // 步骤4：并发提交所有就绪 WorkerCall，每个都用 exceptionally 保护防止崩溃
                 var assistantContext = com.link.linkagent.assistant.AssistantInvocationContext.current();
                 var usageContext = com.link.linkagent.llm.usage.LlmUsageContext.current();
-                List<CompletableFuture<AgentWorkerTrace>> futures = dispatchCalls.stream()
-                        .map(call -> CompletableFuture.supplyAsync(
-                                        () -> {
-                                            try (var scope = com.link.linkagent.assistant.AssistantInvocationContext.open(assistantContext);
-                                                 var usage = com.link.linkagent.llm.usage.LlmUsageContext.restore(usageContext)) {
-                                                return executeReadyCall(call, conversationContext, userMessage);
-                                            }
-                                        },
-                                        executorService
-                                )
-                                .exceptionally(exception -> failedTrace(call, rootMessage(exception))))
-                        .toList();
-                // 步骤5：等待本轮所有就绪 Worker 完成，收集轨迹
-                for (CompletableFuture<AgentWorkerTrace> future : futures) {
-                    AgentWorkerTrace trace = future.join();
+                BlockingQueue<AgentWorkerTrace> completed = new LinkedBlockingQueue<>();
+                for (WorkerCall call : dispatchCalls) {
+                    if (handle != null) {
+                        var node = handle.snapshot().nodes().get(call.id());
+                        handle.snapshot().nodes().put(call.id(), new MultiAgentJournal.Node("RUNNING", null, node.attempts() + 1));
+                        // 先保存开始状态，再允许节点发出外部请求；中断后只能按结果未知处理。
+                        handle.checkpoint();
+                    }
+                    active.add(dispatch(call, conversationContext, userMessage, assistantContext, usageContext, completed));
+                }
+                for (int i = 0; i < dispatchCalls.size(); i++) {
+                    AgentWorkerTrace trace;
+                    try { trace = completed.take(); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new MultiAgentJournalException("多 Agent 调度已中断", e); }
                     traces.add(trace);
                     traceById.put(trace.callId(), trace);
+                    saveNewTraces(handle, traces, traces.size() - 1);
                 }
+                active.clear();
+            }
+        } catch (RuntimeException failure) {
+            active.forEach(RunningCall::cancel);
+            if (handle != null && !(failure instanceof MultiAgentJournalException)) {
+                throw new MultiAgentJournalException("多 Agent 调度中断，已停止后续调度", failure);
+            }
+            throw failure;
+        }
+        return traces.stream().sorted(Comparator.comparingInt(AgentWorkerTrace::callId)).toList();
+    }
+
+    private record RunningCall(AtomicBoolean cancelled, AtomicReference<Future<?>> future) {
+        void cancel() { cancelled.set(true); Future<?> task = future.get(); if (task != null) task.cancel(true); }
+    }
+
+    private RunningCall dispatch(WorkerCall call, String conversationContext, String userMessage,
+                                 com.link.linkagent.assistant.AssistantInvocationContext.State assistantContext,
+                                 com.link.linkagent.llm.usage.LlmUsageContext usageContext,
+                                 BlockingQueue<AgentWorkerTrace> completed) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        AtomicBoolean settled = new AtomicBoolean();
+        AtomicReference<Future<?>> job = new AtomicReference<>();
+        RunningCall running = new RunningCall(cancelled, job);
+        try {
+            job.set(workerPool.submit(() -> {
+                AgentWorkerTrace trace;
+                try (var scope = com.link.linkagent.assistant.AssistantInvocationContext.open(assistantContext);
+                     var usage = com.link.linkagent.llm.usage.LlmUsageContext.restore(usageContext);
+                     var multi = MultiAgentExecutionContext.open(cancelled)) {
+                    MultiAgentExecutionContext.check();
+                    trace = executeReadyCall(call, conversationContext, userMessage);
+                } catch (Throwable exception) {
+                    trace = unknownTrace(call, "节点执行异常，外部操作或模型调用的结果尚未确认");
+                }
+                if (settled.compareAndSet(false, true)) completed.add(trace);
+            }));
+            deadlines.schedule(() -> {
+                if (settled.compareAndSet(false, true)) {
+                    running.cancel();
+                    completed.add(unknownTrace(call, "节点等待超时，外部操作或模型调用的结果尚未确认"));
+                }
+            }, timeoutSeconds, TimeUnit.SECONDS);
+        } catch (RejectedExecutionException rejected) {
+            if (settled.compareAndSet(false, true)) {
+                if (job.get() == null) completed.add(failedTrace(call, "执行队列已满，节点未开始"));
+                else { running.cancel(); completed.add(unknownTrace(call, "无法设置等待时限，节点结果未确认")); }
             }
         }
-        // 按 callId 升序排列输出，保证每次运行相同计划的轨迹顺序稳定
-        return traces.stream()
-                .sorted(Comparator.comparingInt(AgentWorkerTrace::callId))
-                .toList();
+        return running;
+    }
+
+    private void saveNewTraces(MultiAgentJournal.Handle handle, List<AgentWorkerTrace> traces, int from) {
+        if (handle == null) return;
+        for (int i = from; i < traces.size(); i++) {
+            AgentWorkerTrace trace = traces.get(i);
+            MultiAgentJournal.Node node = handle.snapshot().nodes().get(trace.callId());
+            handle.snapshot().nodes().put(trace.callId(), new MultiAgentJournal.Node(trace.status().name(), trace, node.attempts()));
+            handle.checkpoint();
+        }
+    }
+
+    private AgentWorkerTrace unknownTrace(WorkerCall call, String reason) {
+        return new AgentWorkerTrace(call.id(), TextUtil.trimToDefault(call.workerName(), "unknown_worker"),
+                "结果未确认", "外部调用可能仍在执行", WorkerStatus.OUTCOME_UNKNOWN, call.subTask(), call.sharedContext(),
+                null, WorkerBrief.fromSummary(reason, List.of(), WorkerStatus.OUTCOME_UNKNOWN), List.of(), reason, null, List.of());
     }
 
     /**
@@ -631,22 +704,7 @@ public class MultiAgentOrchestrator {
         return PlanStepStatus.FAILED;
     }
 
-    /**
-     * 构造一个 FAILED 状态的 Worker 执行轨迹——表示 Worker 在执行期间抛出了未捕获异常。
-     *
-     * <h3>调用时机</h3>
-     * 由 {@link CompletableFuture#exceptionally} 回调调用，当 {@link #executeReadyCall} 或
-     * Worker 内部的 {@code execute()} 方法抛出任何异常时触发。exceptionally 将异常"消化"为
-     * 一个带有错误信息的正常轨迹对象，让协同并发调度的 join() 不会收到异常。
-     *
-     * <h3>对依赖传播的影响</h3>
-     * FAILED 轨迹与 SKIPPED 轨迹在 traceById 中的区别：二者都不是 SUCCESS，
-     * 所以依赖它们的 WorkerCall 在下一轮会被 {@link #skipCallsWithFailedDependencies} 跳过。
-     *
-     * @param call         执行失败的 WorkerCall
-     * @param errorMessage 从异常中提取的可读错误信息
-     * @return FAILED 状态的执行轨迹
-     */
+    /** 节点未被线程池接纳时可以确定尚未执行。 */
     private AgentWorkerTrace failedTrace(WorkerCall call, String errorMessage) {
         return new AgentWorkerTrace(
                 call.id(),
@@ -664,30 +722,6 @@ public class MultiAgentOrchestrator {
                 List.of()
         );
     }
-
-    /**
-     * 从异常中提取根因的可读错误信息。
-     *
-     * <h3>为什么需要解包 CompletionException</h3>
-     * {@link CompletableFuture#exceptionally} 接收到的异常类型有两种可能：
-     * <ol>
-     *     <li>Worker 内部的 RuntimeException → 被包装在 {@link CompletionException} 中（getCause 是原始异常）。</li>
-     *     <li>Worker 内部的 Error 或 checked exception → 也被包装在 CompletionException 中。</li>
-     * </ol>
-     * 需要解包一层取根因，否则错误信息是"java.util.concurrent.CompletionException: ..."，
-     * 对用户和调试都不可读。
-     *
-     * @param throwable exceptionally 回调接收到的异常
-     * @return 从根因中提取的可读错误信息，极端情况下为类名
-     */
-    private String rootMessage(Throwable throwable) {
-        Throwable current = throwable;
-        if (current instanceof CompletionException && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current == null ? "Worker 执行异常" : TextUtil.trimToDefault(current.getMessage(), current.getClass().getSimpleName());
-    }
-
 
     /**
      * 将 Worker 执行轨迹转换为统一的 ReAct 风格步骤列表，供前端主流程展示。
@@ -731,9 +765,10 @@ public class MultiAgentOrchestrator {
     private String resolveStopReason(List<AgentWorkerTrace> traces) {
         long failed = traces.stream().filter(trace -> trace.status() == WorkerStatus.FAILED).count();
         long skipped = traces.stream().filter(trace -> trace.status() == WorkerStatus.SKIPPED).count();
-        if (failed == 0 && skipped == 0) {
+        long unknown = traces.stream().filter(trace -> trace.status() == WorkerStatus.OUTCOME_UNKNOWN).count();
+        if (failed == 0 && skipped == 0 && unknown == 0) {
             return null;
         }
-        return "多 Agent 执行未完全成功：失败 " + failed + " 个，跳过 " + skipped + " 个。";
+        return "多 Agent 执行未完全成功：失败 " + failed + " 个，跳过 " + skipped + " 个，结果未确认 " + unknown + " 个。";
     }
 }

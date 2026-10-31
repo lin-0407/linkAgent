@@ -65,9 +65,19 @@ public class PlanExecuteWorkerAgent implements WorkerAgent {
                     result.planTrace(),
                     result.steps()
             );
+        } catch (MultiAgentExecutionContext.OutcomeUnknownException exception) {
+            return unknownTrace(call, "工具或模型调用结果未确认，请先核对外部操作和使用记录");
         } catch (RuntimeException exception) {
-            return failedTrace(call, exception.getMessage());
+            return unknownTrace(call, "节点执行异常，工具或模型调用结果未确认");
         }
+    }
+
+    private AgentWorkerTrace unknownTrace(WorkerCall call, String errorMessage) {
+        AgentWorkerTrace failed = failedTrace(call, errorMessage);
+        return new AgentWorkerTrace(failed.callId(), failed.workerName(), failed.role(), failed.capability(),
+                WorkerStatus.OUTCOME_UNKNOWN, failed.subTask(), failed.sharedContext(), null,
+                WorkerBrief.fromSummary(errorMessage, List.of(), WorkerStatus.OUTCOME_UNKNOWN), List.of(),
+                errorMessage, null, List.of());
     }
 
     private String buildWorkerContext(String conversationContext, WorkerCall call) {

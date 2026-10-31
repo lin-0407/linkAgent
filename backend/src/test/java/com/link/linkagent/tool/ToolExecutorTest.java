@@ -8,8 +8,27 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ToolExecutorTest {
+
+    @Test
+    void multiAgentDoesNotRetryAnUncertainToolFailure() {
+        AtomicInteger calls = new AtomicInteger();
+        Tool tool = new Tool() {
+            public String getName() { return "uncertain"; }
+            public String getDescription() { return "测试工具"; }
+            public String execute(String input) { calls.incrementAndGet(); throw new IllegalStateException("结果未知"); }
+        };
+        ToolRegistry registry = new ToolRegistry(List.of(tool));
+        registry.init();
+        ToolExecutor executor = new ToolExecutor(registry, new ToolExecutionProperties(10, 2));
+        try (var ignored = com.link.linkagent.core.multi.MultiAgentExecutionContext.open(new java.util.concurrent.atomic.AtomicBoolean())) {
+            assertThatThrownBy(() -> executor.execute(new ToolCall("uncertain", "input")))
+                    .isInstanceOf(com.link.linkagent.core.multi.MultiAgentExecutionContext.OutcomeUnknownException.class);
+        }
+        assertThat(calls).hasValue(1);
+    }
 
     @Test
     void shouldExecuteRegisteredTool() {

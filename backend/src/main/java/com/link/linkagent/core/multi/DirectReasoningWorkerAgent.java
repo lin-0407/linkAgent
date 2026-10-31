@@ -42,11 +42,21 @@ public class DirectReasoningWorkerAgent implements WorkerAgent {
 
     @Override
     public AgentWorkerTrace execute(WorkerCall call, String conversationContext, String userMessage) {
+        boolean dispatched = false;
         try {
+            String prompt = promptService.get("agent_multi_direct_worker.system");
+            MultiAgentExecutionContext.check();
+            dispatched = true;
             String summary = llmService.chat(
-                    promptService.get("agent_multi_direct_worker.system"),
+                    prompt,
                     buildWorkerUserMessage(call, conversationContext, userMessage)
             );
+            if (TextUtil.isBlank(summary)) {
+                String reason = "模型已返回，但结果为空，可以手动重试";
+                return new AgentWorkerTrace(call.id(), name(), role(), capability(), WorkerStatus.FAILED,
+                        call.subTask(), call.sharedContext(), null, WorkerBrief.fromSummary(reason, List.of(), WorkerStatus.FAILED),
+                        List.of(), reason, null, List.of());
+            }
             List<AgentEvidence> evidences = List.of(AgentEvidence.fromWorkerSummary(call.id(), name(), summary));
             return new AgentWorkerTrace(
                     call.id(),
@@ -64,22 +74,37 @@ public class DirectReasoningWorkerAgent implements WorkerAgent {
                     List.of()
             );
         } catch (RuntimeException exception) {
+            // 调用发出后的网络异常不证明服务端没有处理，只有发出前的失败或明确拒绝可以重试。
+            WorkerStatus status = !dispatched || isExplicitRejection(exception)
+                    ? WorkerStatus.FAILED : WorkerStatus.OUTCOME_UNKNOWN;
+            String reason = status == WorkerStatus.FAILED ? "模型请求未能执行，请检查模型配置后重试"
+                    : "模型请求结果未确认，请先查看模型使用记录";
             return new AgentWorkerTrace(
                     call.id(),
                     name(),
                     role(),
                     capability(),
-                    WorkerStatus.FAILED,
+                    status,
                     call.subTask(),
                     call.sharedContext(),
                     null,
-                    WorkerBrief.fromSummary(exception.getMessage(), List.of(), WorkerStatus.FAILED),
+                    WorkerBrief.fromSummary(reason, List.of(), status),
                     List.of(),
-                    TextUtil.trimToDefault(exception.getMessage(), "Direct Worker 执行异常"),
+                    reason,
                     null,
                     List.of()
             );
         }
+    }
+
+    private boolean isExplicitRejection(Throwable exception) {
+        for (Throwable current = exception; current != null; current = current.getCause()) {
+            if (current instanceof org.springframework.web.client.HttpClientErrorException error) {
+                int status = error.getStatusCode().value();
+                return status == 400 || status == 401 || status == 403 || status == 404 || status == 422;
+            }
+        }
+        return false;
     }
 
     private String buildWorkerUserMessage(WorkerCall call, String conversationContext, String userMessage) {

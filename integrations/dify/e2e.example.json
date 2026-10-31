@@ -1,0 +1,5 @@
+{
+  "dify_url": "http://localhost:18180",
+  "app_api_key": "填写测试用 Dify 应用的 API Key",
+  "bridge_port": 18089
+}

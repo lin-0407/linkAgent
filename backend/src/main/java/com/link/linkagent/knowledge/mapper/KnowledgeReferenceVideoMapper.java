@@ -528,9 +528,30 @@ public interface KnowledgeReferenceVideoMapper {
         return listIndexableVideos(limit, true);
     }
 
-    /**
-     * 标记某案例已成功写入向量库：embedding_id 复用 video_id，让向量文档与父表案例一一对应、回查免映射。
-     */
+    // 时间戳只有秒级精度，按所有文档输入做原子比较，避免同秒刷新被旧索引吞掉。
+    String EMBEDDING_SNAPSHOT_FENCE = """
+              AND BINARY bv_id <=> BINARY #{snapshot.bvId}
+              AND BINARY tier <=> BINARY #{snapshot.tier}
+              AND BINARY category <=> BINARY #{snapshot.category}
+              AND BINARY title <=> BINARY #{snapshot.title}
+              AND BINARY description <=> BINARY #{snapshot.description}
+              AND BINARY tags <=> BINARY #{snapshot.tags}
+              AND BINARY highlight_summary <=> BINARY #{snapshot.highlightSummary}
+              AND BINARY source <=> BINARY #{snapshot.source}
+              AND BINARY publish_time_text <=> BINARY #{snapshot.publishTimeText}
+              AND view_count <=> #{snapshot.viewCount}
+              AND like_count <=> #{snapshot.likeCount}
+              AND coin_count <=> #{snapshot.coinCount}
+              AND favorite_count <=> #{snapshot.favoriteCount}
+              AND danmaku_count <=> #{snapshot.danmakuCount}
+              AND reply_count <=> #{snapshot.replyCount}
+              AND raw_quality_score <=> #{snapshot.rawQualityScore}
+              AND quality_score <=> #{snapshot.qualityScore}
+              AND quality_sample_count = #{snapshot.qualitySampleCount}
+              AND quality_score_reliable = #{snapshot.qualityScoreReliable}
+            """;
+
+    /** 只确认仍与已写入向量一致的案例，刷新后的 PENDING 必须留给下一轮。 */
     @Update("""
             UPDATE creator_reference_video
             SET embedding_id = #{embeddingId},
@@ -539,9 +560,10 @@ public interface KnowledgeReferenceVideoMapper {
                 embedding_update_time = CURRENT_TIMESTAMP
             WHERE video_id = #{videoId}
               AND is_deleted = 0
-            """)
+            """ + EMBEDDING_SNAPSHOT_FENCE)
     int updateVideoEmbeddingIndexed(@Param("videoId") String videoId,
-                                    @Param("embeddingId") String embeddingId);
+                                    @Param("embeddingId") String embeddingId,
+                                    @Param("snapshot") ReferenceVideoRecord snapshot);
 
     /**
      * 标记某案例索引失败，保存截断后的失败原因摘要，便于排查 Embedding / Milvus 异常。
@@ -553,9 +575,10 @@ public interface KnowledgeReferenceVideoMapper {
                 embedding_update_time = CURRENT_TIMESTAMP
             WHERE video_id = #{videoId}
               AND is_deleted = 0
-            """)
+            """ + EMBEDDING_SNAPSHOT_FENCE)
     int updateVideoEmbeddingFailed(@Param("videoId") String videoId,
-                                   @Param("errorMessage") String errorMessage);
+                                   @Param("errorMessage") String errorMessage,
+                                   @Param("snapshot") ReferenceVideoRecord snapshot);
 
     /**
      * 按向量索引状态分组计数，供 index/status 汇总各状态数量。

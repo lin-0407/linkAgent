@@ -29,6 +29,8 @@ class KnowledgeReferenceAutomaticIndexTest {
         properties.setEnabled(true);
         when(stores.isReady()).thenReturn(true);
         when(stores.getVectorStore()).thenReturn(Optional.of(vectorStore));
+        when(mapper.updateVideoEmbeddingIndexed(anyString(), anyString(), any())).thenReturn(1);
+        when(mapper.updateVideoEmbeddingFailed(anyString(), anyString(), any())).thenReturn(1);
         return new KnowledgeReferenceIndexService(properties, mapper, stores);
     }
 
@@ -41,7 +43,7 @@ class KnowledgeReferenceAutomaticIndexTest {
         assertThat(service.indexPending().indexedCount()).isEqualTo(200);
         assertThat(service.indexPending().indexedCount()).isEqualTo(37);
         assertThat(service.indexPending().requestedCount()).isZero();
-        verify(mapper, times(237)).updateVideoEmbeddingIndexed(anyString(), anyString());
+        verify(mapper, times(237)).updateVideoEmbeddingIndexed(anyString(), anyString(), any());
         verify(mapper, never()).listIndexableVideos(anyInt());
     }
 
@@ -70,7 +72,7 @@ class KnowledgeReferenceAutomaticIndexTest {
         doThrow(new IllegalStateException("向量化失败")).when(vectorStore).add(anyList());
         assertThat(service.indexPending().failedCount()).isEqualTo(1);
         assertThat(service.indexPending().requestedCount()).isZero();
-        verify(mapper).updateVideoEmbeddingFailed(eq("video-1"), anyString());
+        verify(mapper).updateVideoEmbeddingFailed(eq("video-1"), anyString(), any());
         verify(vectorStore, times(1)).add(anyList());
         verify(mapper, never()).listIndexableVideos(anyInt());
     }

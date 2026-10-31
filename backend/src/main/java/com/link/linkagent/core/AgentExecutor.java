@@ -352,13 +352,15 @@ public class AgentExecutor {
             AgentExecutionMode selectedMode = executionModeRouter.route(requestedMode, userMessage);
             // 平台快照只在非 REACT 模式前置；它属于真实请求文本的一部分，压缩重放时由信封 + preamble 带上。
             if (selectedMode != AgentExecutionMode.REACT) conversation.insert(0, requestContext + "\n");
-            AgentRunResult plannedResult = tryRunPlannedMode(selectedMode, requestedMode, conversation.toString(), userMessage);
+            AgentRunResult plannedResult = tryRunPlannedMode(selectedMode, requestedMode, conversation.toString(), userMessage, resolvedSessionId);
             if (plannedResult != null) {
                 if (TextUtil.hasText(plannedResult.finalAnswer())) {
                     persistChatTurn(resolvedSessionId, resolvedUserId, userMessage, plannedResult.finalAnswer(),
                             persistenceContext.totalTokens, plannedResult.steps());
                 }
-                completeAgentTrace(persistenceContext, 1, plannedResult.finalAnswer(), plannedResult.totalSteps(), null);
+                boolean partialMulti = plannedResult.executionMode() == AgentExecutionMode.MULTI_AGENT && plannedResult.stopReason() != null;
+                completeAgentTrace(persistenceContext, partialMulti ? 2 : 1,
+                        plannedResult.finalAnswer(), plannedResult.totalSteps(), partialMulti ? plannedResult.stopReason() : null);
                 return toChatResponse(resolvedSessionId, plannedResult);
             }
 
@@ -658,11 +660,16 @@ public class AgentExecutor {
      */
     private AgentRunResult tryRunPlannedMode(AgentExecutionMode selectedMode, AgentExecutionMode requestedMode,
                                              String conversationContext, String userMessage) {
+        return tryRunPlannedMode(selectedMode, requestedMode, conversationContext, userMessage, null);
+    }
+
+    private AgentRunResult tryRunPlannedMode(AgentExecutionMode selectedMode, AgentExecutionMode requestedMode,
+                                             String conversationContext, String userMessage, String sessionId) {
         if (selectedMode == AgentExecutionMode.PLAN_EXECUTE && planAndExecuteAgent != null) {
             return runPlannedSafely(requestedMode, () -> planAndExecuteAgent.run(conversationContext, userMessage));
         }
         if (selectedMode == AgentExecutionMode.MULTI_AGENT && multiAgentOrchestrator != null) {
-            return runPlannedSafely(requestedMode, () -> multiAgentOrchestrator.run(conversationContext, userMessage));
+            return runPlannedSafely(requestedMode, () -> multiAgentOrchestrator.run(conversationContext, userMessage, sessionId));
         }
         return null;
     }
@@ -690,6 +697,8 @@ public class AgentExecutor {
             }
             return result;
         } catch (RuntimeException exception) {
+            // 检查点异常可能发生在外部调用之后，不能再回退到另一条链重复执行。
+            if (exception instanceof com.link.linkagent.core.multi.MultiAgentJournalException) throw exception;
             // AUTO 是体验优先：规划链路异常时回退 ReAct，避免用户只是问复杂问题就直接 500；显式指定模式时保留响亮失败，便于排障。
             if (AgentExecutionMode.normalize(requestedMode) == AgentExecutionMode.AUTO) {
                 log.warn("自动规划模式执行失败，回退 ReAct。error={}", exception.getMessage(), exception);
@@ -1939,7 +1948,7 @@ public class AgentExecutor {
             // 路由到正确的执行模式
             AgentExecutionMode selectedMode = executionModeRouter.route(requestedMode, userMessage);
             if (selectedMode != AgentExecutionMode.REACT) conversation.insert(0,requestContext + "\n");
-            AgentRunResult plannedResult = tryRunPlannedMode(selectedMode, requestedMode, conversation.toString(), userMessage);
+            AgentRunResult plannedResult = tryRunPlannedMode(selectedMode, requestedMode, conversation.toString(), userMessage, resolvedSessionId);
             if (plannedResult != null) {
                 if (TextUtil.hasText(plannedResult.finalAnswer())) {
                     persistChatTurn(resolvedSessionId, resolvedUserId, userMessage, plannedResult.finalAnswer(),
@@ -1949,7 +1958,9 @@ public class AgentExecutor {
                     // 流式发送最终答案
                     streamTokens(emitter, plannedResult.finalAnswer());
                 }
-                completeAgentTrace(persistenceContext, 1, plannedResult.finalAnswer(), plannedResult.totalSteps(), null);
+                boolean partialMulti = plannedResult.executionMode() == AgentExecutionMode.MULTI_AGENT && plannedResult.stopReason() != null;
+                completeAgentTrace(persistenceContext, partialMulti ? 2 : 1,
+                        plannedResult.finalAnswer(), plannedResult.totalSteps(), partialMulti ? plannedResult.stopReason() : null);
                 sendSseEvent(emitter, "done", Map.of("sessionId", resolvedSessionId));
                 emitter.complete();
                 return;

@@ -56,6 +56,35 @@ export function sendAgentMessage(
   })
 }
 
+export type MultiAgentNode = {
+  id: number
+  subTask: string
+  workerName: string
+  status: string
+  attempts: number
+  summary: string | null
+  error: string | null
+  retryable: boolean
+}
+
+export type MultiAgentRun = {
+  runId: string
+  status: string
+  userMessage: string
+  finalAnswer: string | null
+  stopReason: string | null
+  nodes: MultiAgentNode[]
+  canRetry: boolean
+}
+
+export function loadMultiAgentRuns(sessionId: string) {
+  return get<MultiAgentRun[]>('/agent/multi-runs', { params: { sessionId } })
+}
+
+export function retryMultiAgentRun(sessionId: string, runId: string) {
+  return post<{ run: MultiAgentRun; historyRecorded: boolean }>(`/agent/multi-runs/${encodeURIComponent(runId)}/retry`, { sessionId })
+}
+
 /** SSE 流式事件类型，与后端 AgentController.chatStream 的 SSE 事件一一对应 */
 export type AgentStreamEvent =
   | { type: 'session'; sessionId: string }

@@ -71,8 +71,20 @@ public class LlmApiUsageService {
                                   String reasoningEffort,
                                   Long elapsedMs,
                                   Exception exception) {
-        recordWithException(LlmApiModelCategory.TEXT, modelName, null, null, null,
-                null, reasoningEffort, elapsedMs, LlmApiCallStatus.FAILED, exception, null);
+        recordTextFailure(modelName, null, null, null, null, reasoningEffort, elapsedMs, exception);
+    }
+
+    /** 内容不可用不代表计量未知，解析失败也要保留供应商已经返回的用量。 */
+    public void recordTextFailure(String modelName,
+                                  Integer promptTokens,
+                                  Integer completionTokens,
+                                  Integer totalTokens,
+                                  Integer cachedPromptTokens,
+                                  String reasoningEffort,
+                                  Long elapsedMs,
+                                  Exception exception) {
+        recordWithException(LlmApiModelCategory.TEXT, modelName, promptTokens, completionTokens, totalTokens,
+                cachedPromptTokens, reasoningEffort, elapsedMs, LlmApiCallStatus.FAILED, exception, null);
     }
 
     public void recordEmbeddingSuccess(String modelName,

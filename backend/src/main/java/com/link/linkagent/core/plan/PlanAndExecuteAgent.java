@@ -80,12 +80,15 @@ public class PlanAndExecuteAgent {
      * @return 最终答案 + 停止原因 + 步骤追踪 + 计划执行轨迹
      */
     public AgentRunResult run(String conversationContext, String userMessage) {
+        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
         AgentPlan plan = agentPlanner.plan(conversationContext, userMessage);
+        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
         PlanExecutionResult executionResult = executePlan(plan, conversationContext, userMessage);
         List<PlanStepExecution> executions = executionResult.executions();
         List<AgentStep> steps = toAgentSteps(executions);
         AgentPlanTrace trace = AgentPlanTrace.from(plan, executions);
         String stopReason = resolveStopReason(plan, executionResult);
+        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
         String finalAnswer = answerSynthesizer.synthesizePlanResult(conversationContext, userMessage, plan, executions);
         return AgentRunResult.planExecute(finalAnswer, stopReason, steps, trace);
     }
@@ -130,6 +133,7 @@ public class PlanAndExecuteAgent {
         // 用可变的副本作为待执行队列，方便重规划时整体替换
         List<AgentPlanStep> remainingSteps = new ArrayList<>(plan.steps());
         while (!remainingSteps.isEmpty()) {
+            com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
             // 每次从队头取出下一步——保证步骤按原始顺序执行，重规划后也是从头开始
             AgentPlanStep step = remainingSteps.remove(0);
             PlanStepExecution execution = executeStep(step, successStepIds, failedFingerprints);
@@ -141,7 +145,8 @@ public class PlanAndExecuteAgent {
             }
 
             // 不满足重规划条件（非失败、已达上限）→ 跳过当前失败，不阻塞剩余步骤执行
-            if (!shouldReplan(execution) || replanAttempts >= MAX_REPLAN_ATTEMPTS) {
+            if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()
+                    || !shouldReplan(execution) || replanAttempts >= MAX_REPLAN_ATTEMPTS) {
                 continue;
             }
 

@@ -1,0 +1,602 @@
+# 按 Dify 1.18.0 的 DSL 0.7.0 导入，导入后填写 LinkAgent 地址。
+app:
+  description: Dify 最小接入：调用 LinkAgent 已有视频初稿服务。start 只受理异步任务；后续用 status 查询，WAITING_USER 需用户处理，COMPLETED 才代表初稿制作完成。原有内部制作链路继续由 LinkAgent 推进。
+  icon: 🎬
+  icon_background: "#FFEAD5"
+  icon_type: emoji
+  mode: workflow
+  name: LinkAgent 视频初稿服务
+  use_icon_as_answer_icon: false
+dependencies: []
+kind: app
+version: 0.7.0
+workflow:
+  conversation_variables: []
+  environment_variables:
+    - id: bb9d2112-d5b6-46aa-8760-e7a2cab6ba81
+      name: LINKAGENT_BASE_URL
+      value: ""
+      value_type: string
+      description: Dify 容器可访问的 LinkAgent 地址，不带末尾斜杠；不要填 localhost
+  features:
+    file_upload:
+      enabled: false
+    opening_statement: ""
+    retriever_resource:
+      enabled: false
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions: []
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+      language: ""
+      voice: ""
+  graph:
+    nodes:
+      - id: entry
+        type: custom
+        position:
+          x: 0
+          y: 240
+        positionAbsolute:
+          x: 0
+          y: 240
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: start
+          title: 输入操作与制作参数
+          desc: ""
+          selected: false
+          variables:
+            - variable: action
+              label: 操作（workspace 为只读检查）
+              type: select
+              required: true
+              options:
+                - workspace
+                - start
+                - status
+                - cancel
+              max_length: 64
+            - variable: task_id
+              label: LinkAgent 任务 ID
+              type: text-input
+              required: true
+              options: []
+              max_length: 64
+            - variable: draft_id
+              label: 初稿 ID（status/cancel 必填）
+              type: text-input
+              required: false
+              options: []
+              max_length: 64
+            - variable: request_key
+              label: 请求键（start 必填，重试复用）
+              type: text-input
+              required: false
+              options: []
+              max_length: 128
+            - variable: start_json
+              label: 初稿参数 JSON（start 必填）
+              type: paragraph
+              required: false
+              options: []
+              max_length: 16000
+      - id: prepare
+        type: custom
+        position:
+          x: 300
+          y: 240
+        positionAbsolute:
+          x: 300
+          y: 240
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: code
+          title: 校验请求并保留幂等键
+          desc: ""
+          selected: false
+          code_language: python3
+          code: |-
+            import json
+            import re
+
+            def main(action: str, task_id: str, draft_id: str = "", request_key: str = "", start_json: str = "") -> dict:
+                # 只把明确指定的操作交给服务，查询和取消不会自动启动新版本。
+                if action not in ("workspace", "start", "status", "cancel"):
+                    raise ValueError("action 必须为 workspace、start、status 或 cancel")
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", task_id or ""):
+                    raise ValueError("task_id 格式无效，请先在 LinkAgent 创建视频想法任务")
+                if action in ("status", "cancel") and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", draft_id or ""):
+                    raise ValueError("查询或取消必须指定 draft_id")
+                body = ""
+                if action == "start":
+                    # 请求结果未知时仍使用原请求键和原参数，不能用新工作流运行 ID 替代。
+                    if not re.fullmatch(r"[!-~]{1,128}", request_key or ""):
+                        raise ValueError("start 必须提供稳定的 request_key（1 至 128 个非空格 ASCII 字符）")
+                    payload = json.loads(start_json or "{}")
+                    if not isinstance(payload, dict) or not all(k in payload for k in ("expectedWorkspaceRevision", "instruction", "budgetLimitCny", "targetDurationMs", "assetIds")):
+                        raise ValueError("start_json 缺少工作区版本、文稿、授权预算、时长或素材列表")
+                    # 保留 JSON 原文，避免浮点转换改变用户授权金额或重试参数。
+                    body = start_json
+                return {"task_id": task_id, "draft_id": draft_id or "", "request_key": request_key or "", "body": body}
+          variables:
+            - variable: action
+              value_selector:
+                - entry
+                - action
+            - variable: task_id
+              value_selector:
+                - entry
+                - task_id
+            - variable: draft_id
+              value_selector:
+                - entry
+                - draft_id
+            - variable: request_key
+              value_selector:
+                - entry
+                - request_key
+            - variable: start_json
+              value_selector:
+                - entry
+                - start_json
+          outputs:
+            task_id:
+              type: string
+              children: null
+            draft_id:
+              type: string
+              children: null
+            request_key:
+              type: string
+              children: null
+            body:
+              type: string
+              children: null
+      - id: route
+        type: custom
+        position:
+          x: 600
+          y: 240
+        positionAbsolute:
+          x: 600
+          y: 240
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: if-else
+          title: 选择一次服务调用
+          desc: ""
+          selected: false
+          cases:
+            - id: start
+              case_id: start
+              logical_operator: and
+              conditions:
+                - id: is-start
+                  variable_selector:
+                    - entry
+                    - action
+                  comparison_operator: is
+                  value: start
+                  varType: string
+            - id: status
+              case_id: status
+              logical_operator: and
+              conditions:
+                - id: is-status
+                  variable_selector:
+                    - entry
+                    - action
+                  comparison_operator: is
+                  value: status
+                  varType: string
+            - id: cancel
+              case_id: cancel
+              logical_operator: and
+              conditions:
+                - id: is-cancel
+                  variable_selector:
+                    - entry
+                    - action
+                  comparison_operator: is
+                  value: cancel
+                  varType: string
+      - id: http_start
+        type: custom
+        position:
+          x: 920
+          y: 0
+        positionAbsolute:
+          x: 920
+          y: 0
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: http-request
+          title: 发起初稿（仅受理）
+          desc: ""
+          selected: false
+          authorization:
+            type: no-auth
+          method: post
+          url: "{{#env.LINKAGENT_BASE_URL#}}/api/integrations/dify/tasks/{{#prepare.task_id#}}/drafts"
+          headers: |-
+            Content-Type:application/json
+            Idempotency-Key:{{#prepare.request_key#}}
+          params: ""
+          body:
+            type: raw-text
+            data:
+              - key: ""
+                type: text
+                value: "{{#prepare.body#}}"
+          timeout:
+            connect: 5
+            read: 60
+            write: 30
+          ssl_verify: true
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 1000
+      - id: http_status
+        type: custom
+        position:
+          x: 920
+          y: 200
+        positionAbsolute:
+          x: 920
+          y: 200
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: http-request
+          title: 查询指定初稿
+          desc: ""
+          selected: false
+          authorization:
+            type: no-auth
+          method: get
+          url: "{{#env.LINKAGENT_BASE_URL#}}/api/integrations/dify/tasks/{{#prepare.task_id#}}/drafts/{{#prepare.draft_id#}}"
+          headers: |-
+            Content-Type:application/json
+          params: ""
+          body:
+            type: none
+            data: []
+          timeout:
+            connect: 5
+            read: 60
+            write: 30
+          ssl_verify: true
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 1000
+      - id: http_cancel
+        type: custom
+        position:
+          x: 920
+          y: 400
+        positionAbsolute:
+          x: 920
+          y: 400
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: http-request
+          title: 请求取消初稿
+          desc: ""
+          selected: false
+          authorization:
+            type: no-auth
+          method: post
+          url: "{{#env.LINKAGENT_BASE_URL#}}/api/integrations/dify/tasks/{{#prepare.task_id#}}/drafts/{{#prepare.draft_id#}}:cancel"
+          headers: |-
+            Content-Type:application/json
+          params: ""
+          body:
+            type: none
+            data: []
+          timeout:
+            connect: 5
+            read: 60
+            write: 30
+          ssl_verify: true
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 1000
+      - id: http_workspace
+        type: custom
+        position:
+          x: 920
+          y: 600
+        positionAbsolute:
+          x: 920
+          y: 600
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: http-request
+          title: 读取版本和当前预算
+          desc: ""
+          selected: false
+          authorization:
+            type: no-auth
+          method: get
+          url: "{{#env.LINKAGENT_BASE_URL#}}/api/integrations/dify/tasks/{{#prepare.task_id#}}/drafts"
+          headers: |-
+            Content-Type:application/json
+          params: ""
+          body:
+            type: none
+            data: []
+          timeout:
+            connect: 5
+            read: 60
+            write: 30
+          ssl_verify: true
+          retry_config:
+            retry_enabled: false
+            max_retries: 0
+            retry_interval: 1000
+      - id: merge_body
+        type: custom
+        position:
+          x: 1230
+          y: 270
+        positionAbsolute:
+          x: 1230
+          y: 270
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: variable-aggregator
+          title: 合并当前分支响应
+          desc: ""
+          selected: false
+          output_type: string
+          variables:
+            - - http_start
+              - body
+            - - http_status
+              - body
+            - - http_cancel
+              - body
+            - - http_workspace
+              - body
+          advanced_settings:
+            group_enabled: false
+            groups: []
+      - id: merge_status
+        type: custom
+        position:
+          x: 1530
+          y: 270
+        positionAbsolute:
+          x: 1530
+          y: 270
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: variable-aggregator
+          title: 合并当前分支状态码
+          desc: ""
+          selected: false
+          output_type: number
+          variables:
+            - - http_start
+              - status_code
+            - - http_status
+              - status_code
+            - - http_cancel
+              - status_code
+            - - http_workspace
+              - status_code
+          advanced_settings:
+            group_enabled: false
+            groups: []
+      - id: result
+        type: custom
+        position:
+          x: 1830
+          y: 270
+        positionAbsolute:
+          x: 1830
+          y: 270
+        width: 244
+        height: 100
+        sourcePosition: right
+        targetPosition: left
+        data:
+          type: end
+          title: 返回实际 HTTP 状态和结果
+          desc: ""
+          selected: false
+          outputs:
+            - variable: http_status
+              value_type: number
+              value_selector:
+                - merge_status
+                - output
+            - variable: response
+              value_type: string
+              value_selector:
+                - merge_body
+                - output
+    edges:
+      - id: entry-source-prepare
+        type: custom
+        source: entry
+        target: prepare
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: start
+          targetType: code
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: prepare-source-route
+        type: custom
+        source: prepare
+        target: route
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: code
+          targetType: if-else
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: route-start-http_start
+        type: custom
+        source: route
+        target: http_start
+        sourceHandle: start
+        targetHandle: target
+        data:
+          sourceType: if-else
+          targetType: http-request
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: route-status-http_status
+        type: custom
+        source: route
+        target: http_status
+        sourceHandle: status
+        targetHandle: target
+        data:
+          sourceType: if-else
+          targetType: http-request
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: route-cancel-http_cancel
+        type: custom
+        source: route
+        target: http_cancel
+        sourceHandle: cancel
+        targetHandle: target
+        data:
+          sourceType: if-else
+          targetType: http-request
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: route-false-http_workspace
+        type: custom
+        source: route
+        target: http_workspace
+        sourceHandle: "false"
+        targetHandle: target
+        data:
+          sourceType: if-else
+          targetType: http-request
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: http_start-source-merge_body
+        type: custom
+        source: http_start
+        target: merge_body
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: http-request
+          targetType: variable-aggregator
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: http_status-source-merge_body
+        type: custom
+        source: http_status
+        target: merge_body
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: http-request
+          targetType: variable-aggregator
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: http_cancel-source-merge_body
+        type: custom
+        source: http_cancel
+        target: merge_body
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: http-request
+          targetType: variable-aggregator
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: http_workspace-source-merge_body
+        type: custom
+        source: http_workspace
+        target: merge_body
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: http-request
+          targetType: variable-aggregator
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: merge_body-source-merge_status
+        type: custom
+        source: merge_body
+        target: merge_status
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: variable-aggregator
+          targetType: variable-aggregator
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+      - id: merge_status-source-result
+        type: custom
+        source: merge_status
+        target: result
+        sourceHandle: source
+        targetHandle: target
+        data:
+          sourceType: variable-aggregator
+          targetType: end
+          isInIteration: false
+          isInLoop: false
+        zIndex: 0
+    viewport:
+      x: 0
+      y: 0
+      zoom: 0.5

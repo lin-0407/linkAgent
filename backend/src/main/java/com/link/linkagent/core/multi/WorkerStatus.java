@@ -6,5 +6,6 @@ package com.link.linkagent.core.multi;
 public enum WorkerStatus {
     SUCCESS,
     FAILED,
-    SKIPPED
+    SKIPPED,
+    OUTCOME_UNKNOWN
 }

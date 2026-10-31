@@ -152,12 +152,16 @@ public class KnowledgeVectorStore {
         ConnectParam.Builder builder = ConnectParam.newBuilder()
                 .withHost(milvus.getHost())
                 .withPort(milvus.getPort())
+                // 运行中断连或无响应也必须及时抛错，检索服务才能在页面超时前退回 SQL。
+                .withConnectTimeout(2, java.util.concurrent.TimeUnit.SECONDS)
+                .withRpcDeadline(2, java.util.concurrent.TimeUnit.SECONDS)
                 .withDatabaseName(milvus.getDatabaseName());
         // 用户名为空表示免认证的本地 Milvus；只有配了用户名才带认证，避免空账号触发认证失败。
         if (StringUtils.hasText(milvus.getUsername())) {
             builder.withAuthorization(milvus.getUsername(), milvus.getPassword());
         }
-        return new MilvusServiceClient(builder.build());
+        // SDK 默认多次重试会把单次 deadline 放大；保留一次尝试，由现有 SQL 降级承接。
+        return (MilvusServiceClient) new MilvusServiceClient(builder.build()).withRetry(1);
     }
 
     /**

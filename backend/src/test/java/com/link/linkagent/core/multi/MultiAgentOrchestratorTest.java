@@ -1,6 +1,8 @@
 package com.link.linkagent.core.multi;
 
 import com.link.linkagent.core.plan.AgentAnswerSynthesizer;
+import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.prompt.service.PromptService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -9,12 +11,41 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class MultiAgentOrchestratorTest {
+
+    @Test
+    void unavailableJournalStopsBeforeCallingPlanner() {
+        MultiAgentPlanner planner = mock(MultiAgentPlanner.class);
+        MultiAgentJournal journal = mock(MultiAgentJournal.class);
+        doThrow(new MultiAgentJournalException("检查点不可用")).when(journal).ensureAvailable();
+        MultiAgentOrchestrator orchestrator = new MultiAgentOrchestrator(planner, mock(AgentAnswerSynthesizer.class),
+                List.of(), journal, 1);
+        try {
+            assertThatThrownBy(() -> orchestrator.run("上下文", "请求", "session"))
+                    .isInstanceOf(MultiAgentJournalException.class);
+            verifyNoInteractions(planner);
+        } finally { orchestrator.shutdown(); }
+    }
+
+    @Test
+    void directWorkerDistinguishesEmptyResponseFromUnknownNetworkFailure() {
+        LLMService llm = mock(LLMService.class);
+        PromptService prompts = mock(PromptService.class);
+        when(prompts.get(anyString())).thenReturn("系统提示");
+        when(llm.chat(anyString(), anyString())).thenReturn("").thenThrow(new IllegalStateException("网络断开"));
+        var worker = new DirectReasoningWorkerAgent(llm, prompts);
+        var call = new WorkerCall(1, worker.name(), "推理", "", List.of());
+        assertThat(worker.execute(call, "上下文", "请求").status()).isEqualTo(WorkerStatus.FAILED);
+        assertThat(worker.execute(call, "上下文", "请求").status()).isEqualTo(WorkerStatus.OUTCOME_UNKNOWN);
+    }
 
     @Test
     void shouldExecuteIndependentWorkersAndKeepTraceOrder() {

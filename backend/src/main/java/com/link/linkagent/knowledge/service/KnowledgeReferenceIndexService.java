@@ -173,14 +173,13 @@ public class KnowledgeReferenceIndexService {
                 }
                 for (ReferenceVideoRecord video : chunk) {
                     // embedding_id 复用 video_id，让向量文档与父表案例天然一一对应，5.2 回查时无需额外映射
-                    knowledgeReferenceVideoMapper.updateVideoEmbeddingIndexed(video.getVideoId(), video.getVideoId());
-                    indexed++;
+                    indexed += knowledgeReferenceVideoMapper.updateVideoEmbeddingIndexed(
+                            video.getVideoId(), video.getVideoId(), video);
                 }
             } catch (Exception exception) {
                 String reason = TextUtil.normalizeExceptionMessage(exception, ERROR_MESSAGE_MAX_LENGTH);
                 for (ReferenceVideoRecord video : chunk) {
-                    knowledgeReferenceVideoMapper.updateVideoEmbeddingFailed(video.getVideoId(), reason);
-                    failed++;
+                    failed += knowledgeReferenceVideoMapper.updateVideoEmbeddingFailed(video.getVideoId(), reason, video);
                 }
                 if (warnings.size() < MAX_WARNINGS) {
                     warnings.add("第 " + (start + 1) + "-" + end + " 条索引失败：" + reason);

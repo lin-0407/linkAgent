@@ -213,9 +213,9 @@ public class KnowledgeQueryEnhancer {
 
     private ChatClient.Builder configuredBuilder() {
         if (runtimeTextModel != null) {
-            var selected = runtimeTextModel.model(false, false, false);
-            if (selected.isPresent()) {
-                return ChatClient.builder(selected.get()).defaultOptions(runtimeTextModel.adaptOptions(null));
+            var selected = runtimeTextModel.request(null, false, false);
+            if (!selected.environment()) {
+                return ChatClient.builder(selected.model()).defaultOptions(selected.options());
             }
         }
         return deepSeekThinkingOptionsFactory.configureDefaultBuilder(chatClientBuilder);

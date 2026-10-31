@@ -17,6 +17,7 @@ import SettingsSectionReadonly from '@/components/settings/SettingsSectionReadon
 import SettingsSectionConnectivity from '@/components/settings/SettingsSectionConnectivity.vue'
 import SettingsSectionLlmConfig from '@/components/settings/SettingsSectionLlmConfig.vue'
 import SettingsSectionPrompts from '@/components/settings/SettingsSectionPrompts.vue'
+import CreationProviderSettings from '@/components/creator/CreationProviderSettings.vue'
 import { useModalDialog } from '@/composables/useModalDialog'
 import { useAssistantBusinessRefresh } from '@/composables/useAssistantBusinessRefresh'
 
@@ -213,6 +214,8 @@ const { dialogRef, handleDialogKeydown } = useModalDialog(open, closeDrawer)
               @load="loadSettings"
               @toggle-section="toggleSection('production')"
             />
+
+            <CreationProviderSettings @changed="loadSettings" />
 
             <template v-if="developerMode">
               <SettingsSectionRuntime

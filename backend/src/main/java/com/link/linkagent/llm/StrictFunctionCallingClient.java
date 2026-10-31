@@ -83,12 +83,30 @@ public class StrictFunctionCallingClient {
                              boolean disableThinking,
                              Integer maxTokens) {
         com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
-        if (!isEnabled()) {
+        if (!properties.isEnabled() || System.nanoTime() < disabledUntilNanos) {
             throw new IllegalStateException("严格 Function Calling 未完成配置");
         }
-        OpenAiChatOptions options = buildOptions(tools, toolChoice, disableThinking, maxTokens);
+        OpenAiChatOptions options = buildOptions(properties.getModel(), tools, toolChoice, disableThinking, maxTokens);
+        ChatClient selectedClient = null;
+        if (runtimeTextModel != null) {
+            var selected = runtimeTextModel.request(options,
+                    com.link.linkagent.core.multi.MultiAgentExecutionContext.active(), true);
+            options = selected.options();
+            if (!selected.environment()) selectedClient = ChatClient.create(selected.model());
+        }
+        if (selectedClient == null) {
+            if (!properties.isConfigured()) throw new IllegalStateException("严格 Function Calling 未完成配置");
+            selectedClient = client();
+        }
+        if (disableThinking) {
+            options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
+            options.setReasoningEffort(null);
+        } else if (options.getToolChoice() != null && thinkingOptionsFactory.isThinkingEnabled(options.getModel())) {
+            // 热切换后按本次快照决定工具选择，思考模型不能接收旧模型的强制函数选项。
+            options.setToolChoice("auto");
+        }
         try {
-            ChatResponse response = client().prompt()
+            ChatResponse response = selectedClient.prompt()
                     .system(systemPrompt == null ? "" : systemPrompt)
                     .messages(messages)
                     .options(options)
@@ -96,7 +114,7 @@ public class StrictFunctionCallingClient {
                     .chatResponse();
             // 记录真实请求形状与消息：下一轮摘要压缩要原样重放它（tools/thinking/tool_choice/消息任何一处不同，
             // 供应商端的 prompt 前缀都会在正文之前分叉，25 万 token 就命中不了缓存）。
-            ChatReplayContext.record(ChatRequestEnvelope.strict(systemPrompt, messages, tools, toolChoice,
+            ChatReplayContext.record(ChatRequestEnvelope.strict(systemPrompt, messages, tools, options.getToolChoice(),
                     disableThinking, maxTokens));
             return response;
         } catch (RuntimeException exception) {
@@ -116,7 +134,12 @@ public class StrictFunctionCallingClient {
                                    Object toolChoice,
                                    boolean disableThinking,
                                    Integer maxTokens) {
-        OpenAiChatOptions options = thinkingOptionsFactory.optionsForModel(currentModelName());
+        return buildOptions(currentModelName(), tools, toolChoice, disableThinking, maxTokens);
+    }
+
+    private OpenAiChatOptions buildOptions(String modelName, List<OpenAiApi.FunctionTool> tools,
+                                           Object toolChoice, boolean disableThinking, Integer maxTokens) {
+        OpenAiChatOptions options = thinkingOptionsFactory.optionsForModel(modelName);
         if (disableThinking) {
             // Spring AI 1.1.4 不会把 AssistantMessage 中的 reasoning_content 写回下一轮请求，
             // 多轮工具调用若继续开启思考会违反 DeepSeek 协议，因此该场景显式关闭；
@@ -135,11 +158,6 @@ public class StrictFunctionCallingClient {
     }
 
     private ChatClient client() {
-        if (runtimeTextModel != null) {
-            var selected = runtimeTextModel.client(false,
-                    com.link.linkagent.core.multi.MultiAgentExecutionContext.active(), true);
-            if (selected.isPresent()) return selected.get();
-        }
         if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) return multiAgentClient();
         ChatClient current = chatClient;
         if (current != null) {

@@ -107,17 +107,30 @@ public class LLMService {
         multiAgentClient = ChatClient.create(singleModel);
     }
 
-    private ChatClient currentClient() {
+    private TextRequest textRequest(OpenAiChatOptions options, boolean disableThinking) {
         com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+        boolean multiAgent = com.link.linkagent.core.multi.MultiAgentExecutionContext.active();
+        ChatClient selectedClient = null;
+        boolean environment = true;
         if (runtimeTextModel != null) {
-            var selected = runtimeTextModel.client(false,
-                    com.link.linkagent.core.multi.MultiAgentExecutionContext.active(), false);
-            if (selected.isPresent()) return selected.get();
+            var selected = runtimeTextModel.request(options, multiAgent, false);
+            environment = selected.environment();
+            options = selected.options();
+            if (!environment) selectedClient = ChatClient.create(selected.model());
         }
-        if (!com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) return chatClient;
-        if (multiAgentClient == null) throw new IllegalStateException("多 Agent 模型客户端未初始化");
-        return multiAgentClient;
+        if (selectedClient == null) {
+            selectedClient = multiAgent ? multiAgentClient : chatClient;
+            if (selectedClient == null) throw new IllegalStateException("模型客户端未初始化");
+        }
+        if (disableThinking && options != null
+                && (environment || DeepSeekThinkingProperties.isDeepSeekFlashModel(options.getModel()))) {
+            options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
+            options.setReasoningEffort(null);
+        }
+        return new TextRequest(selectedClient, options);
     }
+
+    private record TextRequest(ChatClient client, OpenAiChatOptions options) { }
 
     /** Prompt 长度限制配置：在调用模型前短路超限请求，避免产生无效 Token 消耗。 */
     private final LlmCallGuardProperties guardProperties;
@@ -274,9 +287,11 @@ public class LLMService {
         com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
         validatePromptLength(systemPrompt, userMessage);
         long startNanos = System.nanoTime();
+        TextRequest request = null;
         try {
-            OpenAiChatOptions options = defaultThinkingOptions();
-            ChatResponse chatResponse = currentClient()
+            request = textRequest(defaultThinkingOptions(), false);
+            OpenAiChatOptions options = request.options();
+            ChatResponse chatResponse = request.client()
                     .prompt()
                     .system(systemPrompt)
                     .user(userMessage)
@@ -292,7 +307,7 @@ public class LLMService {
             return result;
         } catch (RuntimeException exception) {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-            recordTextFailure(null, elapsedMs, exception);
+            recordTextFailure(request == null ? null : request.options().getModel(), elapsedMs, exception);
             // 节点失败可能只是响应丢失，不能在多 Agent 内隐式切到备用供应商再次付费。
             if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw exception;
             // 方案四：主 Provider 失败时尝试备用 Provider 回退链
@@ -330,14 +345,15 @@ public class LLMService {
      */
     public String chatWithModel(String modelName, String systemPrompt, String userMessage) {
         validatePromptLength(systemPrompt, userMessage);
-        String selectedModelName = effectiveModelName(modelName);
+        TextRequest request = textRequest(thinkingOptions(modelName), false);
+        String selectedModelName = request.options().getModel();
         long startNanos = System.nanoTime();
         try {
-            ChatResponse chatResponse = currentClient()
+            ChatResponse chatResponse = request.client()
                     .prompt()
                     .system(systemPrompt)
                     .user(userMessage)
-                    .options(thinkingOptions(selectedModelName))
+                    .options(request.options())
                     .call()
                     .chatResponse();
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
@@ -558,7 +574,7 @@ public class LLMService {
                             callResult.promptTokens(), callResult.completionTokens(),
                             callResult.totalTokens(), elapsedMs);
                 }
-                recordTextFailure(callResult.modelName(), elapsedMs, validationException);
+                recordTextFailure(callResult.modelName(), elapsedMs, validationException, callResult);
                 if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw validationException;
                 lastError = validationException;
                 log.warn("严格结构化输出第 {}/{} 次业务校验失败：{}",
@@ -576,27 +592,29 @@ public class LLMService {
                                                                        Integer maxTokens) {
         // 保留 DeepSeek Flash 思考参数，再叠加结构化输出要求，避免 options 覆盖掉思考字段；
         // 显式关闭和输出上限必须在回退链路同样生效；记忆打分的 low 则沿用场景强度。
-        OpenAiChatOptions options = thinkingOptions(disableThinking);
+        OpenAiChatOptions options = defaultThinkingOptions();
         if (maxTokens != null) {
             options.setMaxTokens(maxTokens);
         }
         options.setResponseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null));
+        TextRequest request = textRequest(options, disableThinking);
         BeanOutputConverter<T> outputConverter = new BeanOutputConverter<>(type);
         String structuredUserMessage = appendStructuredFormat(userMessage, outputConverter.getFormat());
         RuntimeException lastError = null;
         for (int attempt = 1; attempt <= STRUCTURED_MAX_ATTEMPTS; attempt++) {
             com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
             long startNanos = System.nanoTime();
+            LlmCallResult callResult = null;
             try {
-                ChatResponse chatResponse = currentClient()
+                ChatResponse chatResponse = request.client()
                         .prompt()
                         .system(systemPrompt)
                         .user(structuredUserMessage)
-                        .options(options)
+                        .options(request.options())
                         .call()
                         .chatResponse();
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-                LlmCallResult callResult = toCallResult(chatResponse, elapsedMs);
+                callResult = toCallResult(chatResponse, elapsedMs);
                 T entity = parseStructuredEntity(callResult.content(), type);
                 recordTextSuccess(callResult);
                 return new StructuredCallResult<>(
@@ -608,7 +626,7 @@ public class LLMService {
                 );
             } catch (RuntimeException ex) {
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-                recordTextFailure(null, elapsedMs, ex);
+                recordTextFailure(request.options().getModel(), elapsedMs, ex, callResult);
                 if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw ex;
                 // json_object 只保证语法、不保证字段，偶发字段不符或空内容时重试；保留最后一次异常向上抛
                 lastError = ex;
@@ -632,13 +650,14 @@ public class LLMService {
                                                                        boolean disableThinking,
                                                                        Integer maxTokens,
                                                                        boolean jsonObjectMode) {
-        OpenAiChatOptions options = thinkingOptions(disableThinking);
+        OpenAiChatOptions options = defaultThinkingOptions();
         if (maxTokens != null) {
             options.setMaxTokens(maxTokens);
         }
         if (jsonObjectMode) {
             options.setResponseFormat(new ResponseFormat(ResponseFormat.Type.JSON_OBJECT, null));
         }
+        TextRequest request = textRequest(options, disableThinking);
         BeanOutputConverter<T> outputConverter = new BeanOutputConverter<>(type);
         List<Message> requestMessages = new ArrayList<>(messages == null ? List.of() : messages);
         requestMessages.add(new UserMessage(outputConverter.getFormat()));
@@ -646,16 +665,17 @@ public class LLMService {
         for (int attempt = 1; attempt <= STRUCTURED_MAX_ATTEMPTS; attempt++) {
             com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
             long startNanos = System.nanoTime();
+            LlmCallResult callResult = null;
             try {
-                ChatResponse chatResponse = currentClient()
+                ChatResponse chatResponse = request.client()
                         .prompt()
                         .system(systemPrompt)
                         .messages(requestMessages)
-                        .options(options)
+                        .options(request.options())
                         .call()
                         .chatResponse();
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-                LlmCallResult callResult = toCallResult(chatResponse, elapsedMs);
+                callResult = toCallResult(chatResponse, elapsedMs);
                 T entity = parseStructuredEntity(callResult.content(), type);
                 recordTextSuccess(callResult);
                 return new StructuredCallResult<>(
@@ -667,7 +687,7 @@ public class LLMService {
                 );
             } catch (RuntimeException ex) {
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-                recordTextFailure(null, elapsedMs, ex);
+                recordTextFailure(request.options().getModel(), elapsedMs, ex, callResult);
                 if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw ex;
                 lastError = ex;
                 log.warn("结构化输出第 {}/{} 次解析失败：{}", attempt, STRUCTURED_MAX_ATTEMPTS, ex.getMessage());
@@ -789,9 +809,6 @@ public class LLMService {
             );
         }
         // options 为 null 表示真实请求没显式覆盖选项（走 ChatClient 默认），重放时同样不传 options。
-        ChatClient.ChatClientRequestSpec spec = currentClient().prompt()
-                .system(envelope.systemPrompt())
-                .messages(messages == null ? List.of() : messages);
         OpenAiChatOptions replayOptions = envelope.options() == null ? null : envelope.options().copy();
         if (envelope.strictTransport()) {
             // 切换到普通兼容供应商后，旧 strict 信封仍走当前端点，不能再次使用旧 Beta 密钥。
@@ -801,7 +818,11 @@ public class LLMService {
             replayOptions.setInternalToolExecutionEnabled(false);
             replayOptions.setParallelToolCalls(false);
         }
-        if (runtimeTextModel != null) replayOptions = runtimeTextModel.adaptOptions(replayOptions);
+        TextRequest request = textRequest(replayOptions, envelope.disableThinking());
+        replayOptions = request.options();
+        ChatClient.ChatClientRequestSpec spec = request.client().prompt()
+                .system(envelope.systemPrompt())
+                .messages(messages == null ? List.of() : messages);
         if (replayOptions != null) {
             if (maxOutputTokens != null) {
                 replayOptions.setMaxTokens(maxOutputTokens);
@@ -925,7 +946,9 @@ public class LLMService {
                 .map(String::trim)
                 .collect(Collectors.toUnmodifiableSet());
 
-        OpenAiChatOptions options = thinkingOptions(disableThinking);
+        OpenAiChatOptions options = defaultThinkingOptions();
+        TextRequest request = textRequest(options, disableThinking);
+        options = request.options();
         if (!allowedToolNames.isEmpty()) {
             // 非 strict 工具：schema 与严格模式完全一致，只是不要求服务端做 strict 校验，
             // 这样才能在普通 /chat/completions 上流式返回。
@@ -945,7 +968,7 @@ public class LLMService {
 
         long startNanos = System.nanoTime();
         try {
-            Flux<ChatResponse> flux = currentClient().prompt()
+            Flux<ChatResponse> flux = request.client().prompt()
                     .system(systemPrompt == null ? "" : systemPrompt)
                     .messages(messages == null ? List.of() : messages)
                     .options(options)
@@ -1007,17 +1030,6 @@ public class LLMService {
             recordTextFailure(null, elapsedMs, exception);
             throw exception;
         }
-    }
-
-    /** 组装思考选项：disableThinking 为真时显式关闭，与严格链路保持同一套写法。 */
-    private OpenAiChatOptions thinkingOptions(boolean disableThinking) {
-        OpenAiChatOptions options = defaultThinkingOptions();
-        if (disableThinking && (runtimeTextModel == null || runtimeTextModel.active().isEmpty()
-                || DeepSeekThinkingProperties.isDeepSeekFlashModel(effectiveModelName(null)))) {
-            options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
-            options.setReasoningEffort(null);
-        }
-        return options;
     }
 
     /** 从流式分片里取助手消息，分片可能没有结果（例如只有 usage 的收尾帧），此时返回 null。 */
@@ -1471,17 +1483,23 @@ public class LLMService {
      * 只在 llmApiUsageService 已注入时执行——测试场景可选择性注入 mock 用量服务来验证失败记录逻辑。
      */
     private void recordTextFailure(String modelName, long elapsedMs, RuntimeException exception) {
+        recordTextFailure(modelName, elapsedMs, exception, null);
+    }
+
+    private void recordTextFailure(String modelName, long elapsedMs, RuntimeException exception,
+                                   LlmCallResult result) {
         if (llmApiUsageService == null) {
             return;
         }
-        String resolvedModelName = effectiveModelName(modelName);
-        String reasoningEffort = reasoningEffortForLog(modelName);
-        llmApiUsageService.recordTextFailure(
-                resolvedModelName,
-                reasoningEffort,
-                elapsedMs,
-                exception
-        );
+        String resolvedModelName = result != null && TextUtil.hasText(result.modelName())
+                ? result.modelName() : effectiveModelName(modelName);
+        String reasoningEffort = reasoningEffortForLog(resolvedModelName);
+        if (result == null) {
+            llmApiUsageService.recordTextFailure(resolvedModelName, reasoningEffort, elapsedMs, exception);
+        } else {
+            llmApiUsageService.recordTextFailure(resolvedModelName, result.promptTokens(), result.completionTokens(),
+                    result.totalTokens(), result.cachedPromptTokens(), reasoningEffort, elapsedMs, exception);
+        }
         log.warn("LLM 调用失败：model={}, reasoningEffort={}, elapsedMs={}, errorType={}, error={}",
                 resolvedModelName,
                 reasoningEffort,
@@ -1494,18 +1512,18 @@ public class LLMService {
         OpenAiChatOptions options = deepSeekThinkingOptionsFactory == null
                 ? OpenAiChatOptions.builder().build()
                 : deepSeekThinkingOptionsFactory.optionsForDefaultModel();
-        return runtimeTextModel == null ? options : runtimeTextModel.adaptOptions(options);
+        return options;
     }
 
     private OpenAiChatOptions thinkingOptions(String modelName) {
         OpenAiChatOptions options = deepSeekThinkingOptionsFactory == null
                 ? OpenAiChatOptions.builder().model(modelName).build()
                 : deepSeekThinkingOptionsFactory.optionsForModel(modelName);
-        return runtimeTextModel == null ? options : runtimeTextModel.adaptOptions(options);
+        return options;
     }
 
     private String effectiveModelName(String modelName) {
-        if (runtimeTextModel != null) {
+        if (TextUtil.isBlank(modelName) && runtimeTextModel != null) {
             var selected = runtimeTextModel.active();
             if (selected.isPresent()) return selected.get().modelName();
         }

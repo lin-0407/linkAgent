@@ -17,6 +17,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -307,6 +309,59 @@ class RuntimeTextModelClientTest {
         assertThat(requests.get(first + 1).body().path("max_tokens").asInt()).isEqualTo(256);
         assertThat(requests.get(first + 1).body().path("n").asInt()).isEqualTo(1);
         assertThat(requests.get(first + 1).body().has("tools")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"TEXT", "MODEL", "STRUCTURED", "MESSAGES", "REPLAY", "STREAM", "STRICT"})
+    void switchAfterReadingSelectionCannotMixModelOptionsAndEndpoint(String mode) throws Exception {
+        try (Endpoint environment = new Endpoint(200, 11);
+             Endpoint first = new Endpoint(200, 21);
+             Endpoint second = new Endpoint(200, 31)) {
+            Fixture fixture = new Fixture(environment);
+            String firstId = fixture.save("DEEPSEEK", first, SAVED_KEY, "deepseek-v4-flash-first");
+            String secondId = fixture.save("OPENAI", second, EDITED_KEY, "compatible-second");
+            fixture.runtime.activate("default", firstId);
+            var switchOnce = new AtomicBoolean(true);
+            when(fixture.settings.findByKey(RuntimeTextModelClient.ACTIVE_CONFIG_KEY)).thenAnswer(call -> {
+                var snapshot = fixture.selection.get();
+                if (switchOnce.compareAndSet(true, false)) fixture.runtime.activate("default", secondId);
+                return Optional.ofNullable(snapshot);
+            });
+            var messages = List.<org.springframework.ai.chat.messages.Message>of(new UserMessage("输入"));
+            switch (mode) {
+                case "TEXT" -> fixture.llm.chatWithUsage("系统", "输入");
+                case "MODEL" -> fixture.llm.chatWithModel("old-override", "系统", "输入");
+                case "STRUCTURED" -> fixture.llm.chatStructuredWithUsage("系统", "输入", Answer.class);
+                case "MESSAGES" -> fixture.llm.chatStructuredWithUsage("系统", messages, Answer.class, true, 200);
+                case "REPLAY" -> fixture.llm.replayChat(ChatRequestEnvelope.main("系统", messages,
+                        OpenAiChatOptions.builder().model("old-replay-model").build()), messages);
+                case "STREAM" -> fixture.llm.streamWithToolsWithUsage("系统", messages, List.of(), text -> {}, text -> {}, true);
+                case "STRICT" -> fixture.strict.call("系统", messages, List.of(), null, true);
+                default -> throw new AssertionError(mode);
+            }
+            if (List.of("STRUCTURED", "MESSAGES").contains(mode)) {
+                // strict 可用性检查发生在真正请求前，切换可让请求整体选 B，但不能带 A 的参数。
+                assertThat(first.requests.size() + second.requests.size()).isEqualTo(1);
+            } else {
+                assertThat(first.requests).hasSize(1);
+                assertThat(second.requests).isEmpty();
+            }
+            assertThat(first.requests).allSatisfy(request -> {
+                assertThat(request.body().path("model").asText()).isEqualTo("deepseek-v4-flash-first");
+                assertThat(request.authorization()).isEqualTo("Bearer " + SAVED_KEY);
+                if (List.of("STREAM", "STRICT").contains(mode))
+                    assertThat(request.body().path("thinking").path("type").asText()).isEqualTo("disabled");
+            });
+            assertThat(second.requests).allSatisfy(request -> {
+                assertThat(request.body().path("model").asText()).isEqualTo("compatible-second");
+                assertThat(request.authorization()).isEqualTo("Bearer " + EDITED_KEY);
+                assertThat(request.body().has("thinking")).isFalse();
+            });
+            fixture.llm.chatWithUsage("系统", "下一次请求");
+            assertThat(second.requests).isNotEmpty();
+            assertThat(second.requests.getLast().body().path("model").asText()).isEqualTo("compatible-second");
+            assertThat(environment.requests).isEmpty();
+        }
     }
 
     private static void assertRequest(Request request, String path, String model, String key) {

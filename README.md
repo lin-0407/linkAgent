@@ -1,84 +1,53 @@
-# LinkAgent
+<h1 align="center">LinkAgent</h1>
 
-一个面向 B 站创作者的自托管 AI 工作台。它把一期视频从选题、发布方案、制作蓝图、成片试映，到发布后的评论分析和复盘，放进同一个创作任务里。
+<p align="center"><strong>面向 B 站创作者的 AI 视频创作工作台</strong></p>
+<p align="center">用对话完成视频创作，从第一版初稿，到下一期的灵感。</p>
 
-[快速开始](#快速开始) · [系统架构](#系统架构) · [本地开发](#本地开发)
+<p align="center">
+  <a href="#功能特性">功能特性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#dify-集成">Dify 集成</a> ·
+  <a href="#开发">开发</a> ·
+  <a href="https://github.com/lin-0407/linkAgent/issues">问题反馈</a>
+</p>
 
-> 项目默认给一位创作者自托管使用，不是公开多用户 SaaS。
+---
 
-<table>
-<tr>
-<td width="50%"><img src="assets/readme/screenshots/creator-publishing-plan.png" alt="创作台：发布前优化与发布方案"/><br/><sub>创作台：材料、历史偏好、发布方案和风险判断放在同一页</sub></td>
-<td width="50%"><img src="assets/readme/screenshots/media-preflight.png" alt="成片试映与修改清单"/><br/><sub>成片试映：转写、分段审查和可追踪的修改清单</sub></td>
-</tr>
-</table>
+LinkAgent 是一个支持个人自托管的 AI 视频创作项目。输入想法，AI 组织文稿、分镜和素材，生成可以观看的视频初稿；提出修改意见后，继续制作新版本。已有成片也可以直接导入，进行发布前试映和发布后的评论、弹幕分析。
 
-## 为什么做这个
+素材、修改意见、视频版本和观众反馈都保存在同一个创作任务中，让创作过程可以持续积累。
 
-做一期 B 站视频，真正麻烦的不是写脚本，而是中间那些断点：选题在脑子里、材料在文件夹里、发布方案和实际成片对不上、评论区的反馈过两周就找不到了。每个环节都有工具，但它们不共享同一个任务上下文。
+![LinkAgent 对话创作与视频预览](assets/readme/screenshots/creator-workspace.png)
 
-LinkAgent 用“创作任务”把这些串起来：一个任务里保存材料、AI 建议、人工决策、成片版本和发布后数据。AI 不替创作者拍板，只在几个明确的节点干活：理解意图、生成方案、拆制作步骤、做试映分析；发布方案、制作蓝图、成片试映这些关键动作必须由人确认后才继续。
+<p align="center"><sub>对话创作与视频版本预览 · 演示任务</sub></p>
 
-## 一条视频怎么走
+## 功能特性
 
-![创作流水线](assets/readme/creator-workflow.svg)
+### 🎬 从想法生成视频
 
-流程里有两个硬约束：
+描述主题、风格和目标时长，AI 完成文稿组织、分镜编排与视频合成，并给出这一版的创作说明。支持上传图片、视频、音频和参考文档，也支持接入配音与视频生成服务，导出 MP4 视频和 SRT 字幕。
 
-1. **发布方案必须人工确认**。AI 只在想法对齐之后、由创作者主动触发生成方案；生成过程中有独立审查，发现偏离会重答一次。确认之后才进入制作蓝图。
-2. **成片必须完成试映才能进入发布后分析**。上传、媒体处理、ASR 转写、全片粗审和重点片段复核都完成之后，才允许绑定 BV、拉取评论弹幕和生成复盘。
+### 💬 通过对话反复打磨
 
-复盘结果会写回创作偏好和项目事实，下一期选题时继续用。
+“开头短一点”“把这一段换成我上传的素材”——观看初稿后，直接用自然语言提出修改意见。每次制作保留独立版本，可以回看历史结果、继续补充素材，在同一个任务中完成多轮创作。
 
-## 功能
+### 🔎 发布前试映，发布后复盘
 
-### 发布前：理解、对齐、出方案
+通过语音转写、全片分析和重点片段复核，检查成片内容、字幕与表达问题。发布到 B 站后绑定 BV，采集或导入评论和弹幕，分析高频观点、争议与误解，并围绕具体反馈继续追问。
 
-任务里可以保存选题、标题草稿、简介、字幕、文稿和补充材料。主 Agent 先复述理解、提关键问题，不急着给结论；创作者确认方向后再生成发布方案，内容包括标题、简介、标签、分区和风险提示。执行过程通过 SSE 实时展示。
+### 📚 为创作积累参考
 
-### 制作与试映
+参考案例库支持同类视频采集、主题检索和语义检索，帮助查找选题、标题与内容结构。创作助手可以查询作品状态、协助执行操作；长期记忆保存创作偏好与历史反馈，为后续创作提供上下文。
 
-已确认的发布方案会拆成制作步骤、素材清单、工具建议、预期产物和验收标准。成片用 MP4 分片直传私有对象存储，后端跑 FFprobe 探测和 FFmpeg 预览、音轨、关键画面处理；之后用 DashScope ASR 建立字幕时间轴，再用 Qwen3-VL 做全片粗审和最多 5 个重点片段复核，最后生成路人、目标观众和核心粉丝三类试映反馈。
-
-媒体处理和试映由数据库 Worker 推进，关掉页面不会中断，失败可以重试。
-
-### 发布后：反馈与复盘
-
-绑定 B 站 UID 后同步公开投稿并校验任务和 BV 的归属关系。评论弹幕可以手动粘贴、文件导入或按单 BV 限量采集，分析后提炼高频观点、情绪、争议、误解和下一期内容机会。复盘汇总视频指标、观众反馈和竞品分析，结果可以导出 Markdown。
-
-### 平台操作助手
-
-工作台右侧的助手可以查询当前页面和任务的真实状态，也可以把“帮我把这一期从想法到发布方案走一遍”这类请求拆成待确认计划。
-
-助手的安全边界是刻意做窄的：模型只能读取操作目录、执行只读查询、提出操作建议，不能直接修改业务数据；写操作必须生成一份带具体参数的计划，由用户在面板里确认后连续执行，执行中间可以取消，文件上传会停下来等用户选择。计划执行有指纹校验和数据库抢占，重复确认不会重复调用收费模型；密钥只能通过专用输入框提交，不出现在聊天记录或计划参数里。
-
-### 长期记忆与偏好
-
-会话历史存在 Redis，超过 token 预算后先压缩摘要再裁剪；创作偏好和项目事实异步提取进 MySQL，经过去重和冲突判断后写入。需要跨会话回忆时，按相关性、时效和重要性取回一小批记忆放进上下文，而不是把全部历史重新塞给模型。
-
-### 知识库与 Agent 内核
-
-Agent 基于 Spring AI，支持 ReAct、规划和 Multi-Agent 编排、工具调用、MCP 和失败重试。参考案例库支持主题检索和向量检索，可单独开启重排序。模型调用会记录模型名、token、耗时和关联业务步骤，方便查成本和效果。
-
-## 系统架构
-
-![系统架构](assets/readme/architecture.svg)
-
-前端是 Vue 3 + TypeScript，通过 REST 调用后端、通过 SSE 接收执行过程；后端是 Spring Boot，内部拆成创作工作流、Agent 编排、媒体与试映三块；数据落在 MySQL、Redis 和私有对象存储，向量检索可选 Milvus；模型侧走 DeepSeek 兼容接口，媒体分析走 DashScope。
-
-| 层 | 技术 |
-|---|---|
-| 前端 | Vue 3.5、TypeScript、Vite、Pinia、SSE |
-| 后端 | Spring Boot 3.5.11、Spring AI 1.1.4、JDK 21 |
-| 模型 | DeepSeek 或其他 OpenAI 兼容接口 |
-| 数据 | MySQL 8.4、Redis 7.4、Milvus（可选） |
-| Agent | ReAct、Planning、Multi-Agent、Tool Calling、MCP |
-| 媒体 | S3 兼容对象存储、FFmpeg/FFprobe、DashScope ASR、Qwen3-VL |
-| 部署 | Docker Compose、Nginx |
+| 开始一次创作 | 浏览参考案例 |
+|:---:|:---:|
+| ![输入想法与素材，开始视频制作](assets/readme/screenshots/creator-start.png) | ![参考视频案例库](assets/readme/screenshots/knowledge-current.png) |
 
 ## 快速开始
 
-需要 Docker、Docker Compose、一个模型 API Key。完整试映还需要 DashScope Key 和私有 OSS Bucket；只跑发布前流程可以先不填媒体配置。
+推荐使用 Docker Compose 部署。需要准备文本模型 API Key、DashScope API Key 和私有 S3 兼容对象存储；默认配置使用 DeepSeek、阿里云百炼和 OSS。Python 渲染器、FFmpeg 和中文字体已包含在后端镜像中。
+
+**1. 克隆项目并创建配置文件**
 
 ```bash
 git clone https://github.com/lin-0407/linkAgent.git
@@ -86,120 +55,208 @@ cd linkAgent
 cp .env.example .env
 ```
 
-至少填好模型配置：
+Windows PowerShell 使用 `Copy-Item .env.example .env`。
+
+**2. 配置模型与存储**
+
+编辑 `.env`，填写以下凭据。模型地址、对象存储地域和访问地址请按所用服务调整，完整参数见 [.env.example](.env.example)。
 
 ```dotenv
-LLM_API_KEY=your-api-key
-LLM_BASE_URL=https://api.deepseek.com
-LLM_MODEL=deepseek-chat
-LLM_STRICT_FUNCTION_CALLING_ENABLED=true
+LLM_API_KEY=your-model-api-key
+DASHSCOPE_API_KEY=your-dashscope-api-key
+
+MEDIA_S3_ACCESS_KEY=your-storage-access-key
+MEDIA_S3_SECRET_KEY=your-storage-secret-key
+MEDIA_S3_BUCKET=your-private-bucket
+
+LINKAGENT_AES_KEY=your-base64-encryption-key
 ```
 
-然后启动：
+使用 `openssl rand -base64 32` 生成 `LINKAGENT_AES_KEY`，用于加密保存的 API Key。同时修改示例中的 `MYSQL_ROOT_PASSWORD` 和 `MYSQL_PASSWORD`。
+
+<details>
+<summary>对象存储配置</summary>
+
+Bucket 保持私有，按访问方配置地址：
+
+| 配置项 | 访问方 |
+|---|---|
+| `MEDIA_S3_INTERNAL_ENDPOINT` | LinkAgent 后端 |
+| `MEDIA_S3_BROWSER_ENDPOINT` | 浏览器上传和播放 |
+| `MEDIA_S3_PROVIDER_ENDPOINT` | 语音转写、视频分析等模型服务 |
+| `MEDIA_S3_REGION` | 对象存储地域 |
+
+Bucket 的 CORS 需允许前端地址执行 `PUT`、`GET`、`HEAD`，允许请求头 `*`，并暴露 `ETag` 响应头。
+
+</details>
+
+**3. 启动服务**
 
 ```bash
 docker compose up -d --build
 ```
 
-首次启动会创建 MySQL、Redis、Milvus、etcd、后端和前端容器，并执行 `backend/src/main/resources/sql/init.sql`。打开 <http://localhost:8088>，用 `docker compose ps` 和 `docker compose logs -f backend` 看状态。
+打开 **[http://localhost:8088](http://localhost:8088)**，即可进入创作台。入口端口可通过 `FRONTEND_PORT` 修改。
 
-对象存储要保持私有，并给浏览器直传配置 CORS（允许 `PUT`、`GET`、`HEAD`，暴露 `ETag`）。媒体开关打开后，缺少 OSS 必填配置会让后端拒绝启动，这是故意的：宁可启动失败，也不要静默降级成“看起来能传、实际传不上去”。详见下面的媒体配置。
+输入想法，设置目标时长和任务预算，即可开始制作。自动配音与 AI 视频素材生成按需启用：在设置页填写供应商参数，保存后重启后端，再开启对应能力。
 
-## 关键配置
+<details>
+<summary>仅使用策划与文本功能</summary>
 
-### 模型
-
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `LLM_API_KEY` | 空 | 模型服务密钥 |
-| `LLM_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容接口地址 |
-| `LLM_MODEL` | `deepseek-chat` | 默认对话模型 |
-| `DEEPSEEK_THINKING_ENABLED` | `true` | 是否发送 `thinking.type=enabled` |
-| `DEEPSEEK_REASONING_EFFORT` | `max` | 思考强度，支持 `low`、`high`、`max` |
-| `LINKAGENT_AES_KEY` | 空 | 加密设置页保存的模型密钥 |
-| `LLM_GUARD_MAX_PROMPT_TOKENS` | `768000` | 单次模型输入 token 上限 |
-
-### 记忆与压缩
-
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `SUMMARY_MEMORY_ENABLED` | `true` | 是否启用摘要压缩 |
-| `SUMMARY_MEMORY_TRIGGER_TOKEN_THRESHOLD` | `256000` | 超过该 token 数先摘要再裁剪短期记忆 |
-| `TOOL_RESULT_COMPRESSION_ENABLED` | `true` | 超长工具结果先摘要再进上下文 |
-
-### RAG 与媒体
+只体验选题讨论、发布方案等文本功能时，可以先不配置 DashScope 和对象存储。在 `.env` 中设置：
 
 ```dotenv
-# 向量检索（Docker Compose 默认开启）
-VECTOR_STORE_TYPE=milvus
-EMBEDDING_MODEL_TYPE=openai
-CREATOR_FEEDBACK_RAG_ENABLED=true
-KNOWLEDGE_RAG_ENABLED=true
-
-# 成片媒体（Docker Compose 默认开启）
-CREATOR_MEDIA_ENABLED=true
+CREATOR_MEDIA_ENABLED=false
+CREATOR_CREATION_WORKER_ENABLED=false
+CREATOR_CREATION_RENDERER_ENABLED=false
+CREATOR_CREATION_MEDIA_ENABLED=false
+VECTOR_STORE_TYPE=none
+EMBEDDING_MODEL_TYPE=none
+CREATOR_FEEDBACK_RAG_ENABLED=false
+KNOWLEDGE_RAG_ENABLED=false
 ```
 
-Embedding 默认走 DashScope 的 `text-embedding-v4`，维度 1024；Embedding Key 留空时会复用 `DASHSCOPE_API_KEY`。当前 Compose 使用 Milvus 2.4.17，原生 dense+BM25 混合检索要求 2.5 以上，因此混合模式默认关闭。
+此模式关闭视频制作、媒体上传、试映和向量检索。默认 Compose 仍会启动 Milvus 容器。
 
-媒体能力还要求：私有 S3 Bucket、可在后端容器内执行的 `ffmpeg`/`ffprobe`、可写的媒体工作目录，以及一个能访问 Provider Endpoint 的 DashScope Key。原片、代理视频和音轨只通过短时签名地址提供给浏览器或 DashScope，数据库不保存访问密钥和短签 URL。
+</details>
 
-## 本地开发
-
-后端：
+<details>
+<summary>查看日志与更新部署</summary>
 
 ```bash
-cd backend
-mvn test
-mvn spring-boot:run
+docker compose ps -a
+docker compose logs -f backend
 ```
 
-前端：
+`db-init` 是一次性数据库初始化任务，退出码为 `0` 表示执行成功。
+
+更新前先备份数据库，保留 `.env` 并对照新版本的示例补齐配置。更新代码后执行数据库初始化：
 
 ```bash
-cd frontend
-npm install
-npm run dev
+docker compose up -d --wait mysql redis milvus
+docker compose run --rm db-init
 ```
 
-生产构建：
+确认初始化成功，再构建并启动新版服务：
 
 ```bash
-cd frontend
-npm run build
+docker compose up -d --build backend frontend
 ```
 
-本地开发需要 JDK 21、Maven，以及 Node.js `^20.19.0 || >=22.12.0`。
+</details>
 
 ## 常见问题
 
-**页面打不开**
+**需要本地 GPU 吗？**
 
-先看 `docker compose ps`，确认 frontend 和 backend 都起来了，再看对应容器日志。
+默认通过 API 调用模型，视频在本地使用 FFmpeg 合成，不要求本机部署模型或配备 GPU。
 
-**模型调用失败**
+**支持多长的视频？**
 
-检查 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。如果用了代理网关，确认它兼容 OpenAI Chat Completions 和 JSON mode。
+对话制作入口支持 1–180 秒的目标时长。已有视频可直接上传进入成片试映。
 
-**没法确认发布方案，或者进不了发布后流程**
+**如何控制制作费用？**
 
-确认 `CREATOR_MEDIA_ENABLED=true`，并按顺序完成制作蓝图、成片上传与探测、媒体预处理、成片试映。发布后入口还要求当前试映对应最新的媒体处理结果。
+模型与素材生成费用由所接入的服务商收取。每个任务设置累计预算上限，内容准备和多轮制作共用这一额度；预算不足或费用待核实时会暂停。自动配音与 AI 视频素材生成默认关闭。
 
-**拉到了评论弹幕，但报告是空的**
+**可以自动投稿到 B 站吗？**
 
-检查数据库里的 `feedback_analyze.system` 和 `report.system`，不要要求模型输出 Markdown。历史 `parse_status=RAW_ONLY` 的报告不会自动转换，需要重新跑一次分析。
+投稿由创作者自行完成。生成初稿后，仍需经过完整试映；发布后绑定 BV，即可继续收集观众反馈和复盘。
 
-**想重置本地数据**
+## Dify 集成
 
-```bash
-docker compose down -v
-docker compose up -d --build
+提供可直接导入的 [视频初稿工作流](integrations/dify/video-draft.yml)，支持从 Dify 发起、查询和取消制作。视频制作由 LinkAgent 后台执行，Dify 可作为外部工作流入口。工作流使用 Dify 1.18.0 / DSL 0.7.0 格式。
+
+<details>
+<summary>配置与调用</summary>
+
+在 LinkAgent 的 `.env` 中启用集成，重启后端：
+
+```dotenv
+LINKAGENT_DIFY_ENABLED=true
 ```
 
-这会删掉 MySQL、Redis 和 Milvus 的本地数据卷，只在确认不需要旧数据时执行。
+导入工作流后，将 `LINKAGENT_BASE_URL` 设置为 Dify 容器可访问的 LinkAgent 地址，不带末尾斜杠。
 
-## 边界
+Docker Desktop 可通过 `host.docker.internal` 访问宿主机服务；同一 Docker 网络可使用服务名。访问内部地址时，还需配置 Dify SSRF 代理的 `SSRF_PROXY_ALLOW_PRIVATE_DOMAINS` 或 `SSRF_PROXY_ALLOW_PRIVATE_IPS` 白名单。
 
-- 不做自动投稿，也不绕过 B 站限制抓数据。
-- 不提供注册登录和多租户；默认一套部署只服务一位创作者。
-- 开发文档和阶段记录只保留在本地 `docs/`，不随仓库发布。
+先在 LinkAgent 创建任务，再使用工作流的 `task_id` 选择操作：
+
+| `action` | 用途 |
+|---|---|
+| `workspace` | 获取版本列表与 `runtime.workspaceRevision` |
+| `start` | 按指定时长与预算发起初稿或修改版 |
+| `status` | 通过 `draft_id` 查询制作状态 |
+| `cancel` | 请求取消指定版本的制作 |
+
+`start` 需要唯一的 `request_key` 和 `start_json`。参数示例：
+
+```json
+{
+  "expectedWorkspaceRevision": -1,
+  "baseDraftId": null,
+  "instruction": "",
+  "budgetLimitCny": 5,
+  "targetDurationMs": 30000,
+  "assetIds": []
+}
+```
+
+`expectedWorkspaceRevision` 使用 `workspace` 的查询结果，预算填写实际授权的任务累计金额。制作修改版时，将 `baseDraftId` 设为最新版本 ID，并在 `instruction` 中填写修改意见。
+
+工作流返回 `http_status` 和 JSON 字符串 `response`。`202` 表示已受理，后续通过 `status` 查询；`COMPLETED` 表示初稿完成，`WAITING_USER` 表示需要处理返回的问题后继续。取消请求不代表供应商立即停止或退费。
+
+请求结果不确定时，使用相同的 `request_key` 和原始 `start_json` 重试。每次工作流只执行一次操作。接口定义见 [DifyDraftController](backend/src/main/java/com/link/linkagent/integration/dify/DifyDraftController.java)。
+
+</details>
+
+## 开发
+
+前后端分离：Vue 提供创作界面，Spring Boot 负责 API、Agent 编排和后台任务，Python 与 FFmpeg 负责视频合成。
+
+| 模块 | 技术 |
+|---|---|
+| [前端](frontend/) | Vue 3、TypeScript、Vite、Pinia |
+| [后端](backend/) | Java 21、Spring Boot 3.5、Spring AI |
+| [视频渲染](renderer/) | Python 3.12、FFmpeg / FFprobe |
+| 数据存储 | MySQL、Redis、Milvus、S3 兼容对象存储 |
+| [部署](docker-compose.yml) | Docker Compose、Nginx |
+
+<details>
+<summary>本地运行</summary>
+
+准备 JDK 21、Maven 和 Node.js `^20.19.0 || >=22.12.0`，在仓库根目录启动依赖服务：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait mysql redis milvus
+docker compose -f docker-compose.yml -f docker-compose.local.yml run --rm db-init
+```
+
+通过环境变量或本机 `backend/src/main/resources/application-dev.yml` 配置数据库、Redis 和模型。Maven 不会自动读取根目录 `.env`；数据库密码与 Compose 的 `MYSQL_PASSWORD` 保持一致，MySQL、Redis、Milvus 的本地端口分别为 `3306`、`6380`、`19530`。
+
+启动后端：
+
+```bash
+cd backend
+mvn spring-boot:run
+```
+
+后端默认端口为 `8081`。在 `frontend/.env.local` 中设置 `VITE_API_PROXY_TARGET=http://localhost:8081`，另开终端启动前端：
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+本机运行视频制作还需安装 [渲染依赖](renderer/requirements.txt)、FFmpeg/FFprobe 和中文字体，并配置 `CREATOR_CREATION_RENDERER_*` 对应的解释器、模块、工作目录和字体路径。
+
+后端测试：在 `backend` 目录执行 `mvn test`，部分集成测试需要 Docker/Testcontainers。前端构建：在 `frontend` 目录执行 `npm run build-only`。
+
+</details>
+
+## 参与项目
+
+欢迎通过 [Issues](https://github.com/lin-0407/linkAgent/issues) 反馈问题、提出功能建议，或提交 Pull Request。
+
+报告问题时，请附上复现步骤、运行环境和相关日志，并移除 API Key、存储凭据等敏感信息。

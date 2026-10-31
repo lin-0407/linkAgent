@@ -429,6 +429,10 @@ llm:
 
 # ========== 应用密钥（P1-4：API Key 加密存储） ==========
 linkagent:
+  integrations:
+    dify:
+      # 仅开放独立的服务调用入口，原有前端和后台执行方式保持兼容。
+      enabled: ${LINKAGENT_DIFY_ENABLED:false}
   secret:
     # AES-256-GCM 加密密钥（Base64 编码的 32 字节密钥）。
     # 生产环境必须通过 LINKAGENT_AES_KEY 环境变量注入，默认值为空表示未配置。

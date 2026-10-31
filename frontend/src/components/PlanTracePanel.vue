@@ -20,6 +20,8 @@ function statusLabel(status: PlanStepStatus | WorkerStatus) {
       return '失败'
     case 'SKIPPED':
       return '跳过'
+    case 'OUTCOME_UNKNOWN':
+      return '结果未确认'
     default:
       return status
   }

@@ -10,7 +10,7 @@ export type AgentExecutionMode = 'AUTO' | 'REACT' | 'PLAN_EXECUTE' | 'MULTI_AGEN
 
 export type PlanStepStatus = 'SUCCESS' | 'FAILED' | 'SKIPPED'
 
-export type WorkerStatus = 'SUCCESS' | 'FAILED' | 'SKIPPED'
+export type WorkerStatus = 'SUCCESS' | 'FAILED' | 'SKIPPED' | 'OUTCOME_UNKNOWN'
 
 export type EvidenceSourceType =
   | 'TOOL_OBSERVATION'
