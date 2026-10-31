@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""
-Skill Packager - Creates a distributable .skill file of a skill folder
+"""把技能目录打包成可分发的 .skill 文件（zip）。
 
-Usage:
-    python utils/package_skill.py <path/to/skill-folder> [output-directory]
+用法：
+    package_skill.py <path/to/skill-folder> [output-directory]
 
-Example:
-    python utils/package_skill.py skills/public/my-skill
-    python utils/package_skill.py skills/public/my-skill ./dist
+例：
+    package_skill.py skills/api-conventions
+    package_skill.py skills/api-conventions ./dist
 """
 
 import sys
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from quick_validate import validate_skill
+
+SKIP_PARTS = {"__pycache__", ".DS_Store", ".git", "node_modules"}
 
 
 def package_skill(skill_path, output_dir=None):
@@ -45,13 +48,16 @@ def package_skill(skill_path, output_dir=None):
         return None
 
     # Run validation before packaging
-    print("🔍 Validating skill...")
-    valid, message = validate_skill(skill_path)
-    if not valid:
-        print(f"❌ Validation failed: {message}")
-        print("   Please fix the validation errors before packaging.")
+    print("校验中...")
+    errors, warnings = validate_skill(skill_path)
+    for warning in warnings:
+        print(f"  提示: {warning}")
+    if errors:
+        for error in errors:
+            print(f"  错误: {error}")
+        print("校验未通过，先修好再打包。")
         return None
-    print(f"✅ {message}\n")
+    print("校验通过\n")
 
     # Determine output location
     skill_name = skill_path.name
@@ -66,44 +72,37 @@ def package_skill(skill_path, output_dir=None):
     # Create the .skill file (zip format)
     try:
         with zipfile.ZipFile(skill_filename, 'w', zipfile.ZIP_DEFLATED) as zipf:
-            # Walk through the skill directory
-            for file_path in skill_path.rglob('*'):
-                if file_path.is_file():
-                    # Calculate the relative path within the zip
-                    arcname = file_path.relative_to(skill_path.parent)
-                    zipf.write(file_path, arcname)
-                    print(f"  Added: {arcname}")
+            for file_path in sorted(skill_path.rglob('*')):
+                if not file_path.is_file():
+                    continue
+                if SKIP_PARTS & set(file_path.parts):
+                    continue
+                arcname = file_path.relative_to(skill_path.parent)
+                zipf.write(file_path, arcname)
+                print(f"  加入: {arcname}")
 
-        print(f"\n✅ Successfully packaged skill to: {skill_filename}")
+        print(f"\n已打包: {skill_filename}")
         return skill_filename
 
-    except Exception as e:
-        print(f"❌ Error creating .skill file: {e}")
+    except OSError as error:
+        print(f"打包失败: {error}")
         return None
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: python utils/package_skill.py <path/to/skill-folder> [output-directory]")
-        print("\nExample:")
-        print("  python utils/package_skill.py skills/public/my-skill")
-        print("  python utils/package_skill.py skills/public/my-skill ./dist")
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print("用法: package_skill.py <path/to/skill-folder> [output-directory]")
         sys.exit(1)
 
     skill_path = sys.argv[1]
     output_dir = sys.argv[2] if len(sys.argv) > 2 else None
 
-    print(f"📦 Packaging skill: {skill_path}")
+    print(f"打包: {skill_path}")
     if output_dir:
-        print(f"   Output directory: {output_dir}")
-    print()
+        print(f"输出目录: {output_dir}")
 
     result = package_skill(skill_path, output_dir)
-
-    if result:
-        sys.exit(0)
-    else:
-        sys.exit(1)
+    sys.exit(0 if result else 1)
 
 
 if __name__ == "__main__":
