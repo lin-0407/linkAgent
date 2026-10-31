@@ -394,7 +394,7 @@ public class StoryboardCompiler {
     private static final String[] SCENE_TONES =
             {"#102030", "#0e2431", "#141a2d", "#0f222a", "#121d2c", "#171c2f"};
 
-    static String background(String layout, int position) {
+    public static String background(String layout, int position) {
         if ("COMPARE_CARD".equals(layout)) return "#161a2e";
         if ("IMAGE_CARD".equals(layout) || "SPLIT_CARD".equals(layout)) return "#0e2430";
         return SCENE_TONES[Math.floorMod(position, SCENE_TONES.length)];
