@@ -55,6 +55,23 @@ class FactGuardTest {
     }
 
     @Test
+    void 旁白里的数字同样要校验() throws Exception {
+        var report = check("接口幂等", "重复请求会造成重复下单", "83% 的重复请求由此产生",
+                "如何识别重复请求", List.of("客户端携带请求编号"));
+        assertEquals(1, report.violations().size());
+        assertTrue(report.violations().get(0).startsWith("第1幕旁白"), report.violations()::toString);
+    }
+
+    @Test
+    void 目标时长里的秒数不算编造() throws Exception {
+        var document = JSON.readTree("{\"topic\":\"\",\"targetDurationMs\":60000}");
+        var source = JSON.readTree("{\"materials\":[]}");
+        var report = FactGuard.check(document, source,
+                List.of(new FactGuard.SceneText("s1", "标题", List.of(), "60 秒讲完幂等")));
+        assertTrue(report.passed(), report.violations()::toString);
+    }
+
+    @Test
     void 全角数字归一后同一事实() {
         var tokens = FactGuard.extract("占比 ８３％", "测试");
         assertEquals(List.of("83%"), tokens.stream().map(FactGuard.Token::normalized).toList());

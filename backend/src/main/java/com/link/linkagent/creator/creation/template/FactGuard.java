@@ -47,17 +47,18 @@ public final class FactGuard {
     /**
      * @param briefDocument 简报正文（topic/coreMessage/constraints 等）
      * @param briefSource   简报来源（materials 原文）
-     * @param scenes        已保存的候选场景；title/body 是待校验对象，cues 是白名单来源
+     * @param scenes        已保存的候选场景；title/body/旁白都是待校验对象
      */
     public static Report check(JsonNode briefDocument, JsonNode briefSource, List<SceneText> scenes) {
         Set<String> allowed = new LinkedHashSet<>();
         collectBrief(briefDocument, allowed);
         collectMaterials(briefSource, allowed);
-        for (var scene : scenes) collect(scene.narration(), "旁白", allowed);
 
+        // 旁白一样由模型起草，不能既当选手又当裁判——它也被校验，只有简报与素材才算出处。
         List<String> violations = new ArrayList<>();
         for (int index = 0; index < scenes.size(); index++) {
             var scene = scenes.get(index);
+            collectViolations(scene.narration(), index, "旁白", allowed, violations);
             collectViolations(scene.title(), index, "标题", allowed, violations);
             var body = scene.body() == null ? List.<String>of() : scene.body();
             for (var line : body) collectViolations(line, index, "正文", allowed, violations);
@@ -74,7 +75,9 @@ public final class FactGuard {
         var scenes = new ArrayList<SceneText>();
         if (candidate != null && candidate.scenes() != null) {
             for (var scene : candidate.scenes()) {
+                // 文稿与字幕都要扫：用户改的是 narration，字幕可能还停在上一版。
                 var narration = new StringBuilder();
+                if (scene.narration() != null) narration.append(scene.narration()).append('\n');
                 if (scene.cues() != null) {
                     for (var cue : scene.cues()) {
                         if (cue != null && cue.text() != null) narration.append(cue.text()).append('\n');
@@ -93,6 +96,9 @@ public final class FactGuard {
             var value = document.path(field);
             if (value.isTextual()) collect(value.asText(), "简报", into);
         }
+        // 视频自身参数（目标时长）不算编造：旁白说「60 秒」与简报的 60 秒是同一个事实。
+        var target = document.path("targetDurationMs").asLong(0);
+        if (target >= 1000) into.add(Math.round(target / 1000.0) + "秒");
     }
 
     private static void collectMaterials(JsonNode source, Set<String> into) {
@@ -113,7 +119,8 @@ public final class FactGuard {
         if (text == null || text.isBlank()) return;
         for (var token : extract(text, where)) {
             if (allowed.contains(token.normalized())) continue;
-            violations.add("第" + (index + 1) + "幕" + where + "含「" + token.raw() + "」，简报、素材与旁白里都没有");
+            var origin = "旁白".equals(where) ? "简报与素材里都没有" : "简报、素材与旁白里都没有";
+            violations.add("第" + (index + 1) + "幕" + where + "含「" + token.raw() + "」，" + origin);
         }
     }
 
