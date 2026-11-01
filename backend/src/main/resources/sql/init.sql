@@ -1666,6 +1666,8 @@ SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TA
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='subtitle_size')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN subtitle_size INT NOT NULL DEFAULT 30 COMMENT ''字幕字号（渲染设置），不进简报版本''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_run' AND COLUMN_NAME='quality_json')=0, 'ALTER TABLE creator_creation_run ADD COLUMN quality_json LONGTEXT DEFAULT NULL COMMENT ''成片质量门结论（渲染现场判定），旧执行没有这一段''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_execution' AND COLUMN_NAME='hidden')=0, 'ALTER TABLE creator_creation_execution ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0 COMMENT ''作者删除后从列表隐藏，产物已回收但费用与台账保留''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 
@@ -1707,6 +1709,7 @@ CREATE TABLE IF NOT EXISTS creator_creation_run
     dependency_id VARCHAR(64) DEFAULT NULL COMMENT '等待中的精确依赖标识',
     attempt_count INT NOT NULL DEFAULT 0 COMMENT '实际领取次数',
     result_json LONGTEXT DEFAULT NULL COMMENT '可验证的准备结果，不等同于视频产物',
+    quality_json LONGTEXT DEFAULT NULL COMMENT '成片质量门结论（渲染现场判定），旧执行没有这一段',
     error_code VARCHAR(64) DEFAULT NULL COMMENT '受控失败原因，不持久化供应商敏感异常正文',
     started_at DATETIME(6) DEFAULT NULL COMMENT '首次开始时间',
     completed_at DATETIME(6) DEFAULT NULL COMMENT '真实终态时间',

@@ -65,6 +65,9 @@ public class ExecutionSampleRenderer implements AutoCloseable {
                     "sample-"+UUID.randomUUID(),runtime.subtitleSize(run.taskId(),run.ownerId()));
             request=files.materialize(project,assets,cancelled);
             var output=renderer.render(request,cancelled);
+            // 质量结论在渲染现场产生，跟着 run 落库，前端不必再去对象存储取清单。
+            runtime.recordQuality(run.runId(),run.ownerId(),
+                    com.link.linkagent.creator.creation.render.RenderQuality.read(output));
             var planned=new ArrayList<Output>();
             for(var entry:output.files().entrySet()) {
                 var artifact=entry.getValue();

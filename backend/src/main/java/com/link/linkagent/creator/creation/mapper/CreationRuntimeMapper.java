@@ -170,6 +170,13 @@ public interface CreationRuntimeMapper {
      * 依赖已落库但无法继续自动推进时，保留活动运行和已登记成片，只把阶段标成待用户处理。
      * 不写成 FAILED，避免把“需要作者决定重试或取消”误报成制作失败。
      */
+    /** 质量门结论随运行落库：一个 run 一次渲染，前端不必再从对象存储取清单。 */
+    @Update("UPDATE creator_creation_run SET quality_json=#{json} WHERE run_id=#{runId} AND owner_id=#{ownerId}")
+    int saveQuality(@Param("runId") String runId, @Param("ownerId") String ownerId, @Param("json") String json);
+
+    @Select("SELECT quality_json FROM creator_creation_run WHERE run_id=#{runId} AND owner_id=#{ownerId}")
+    Optional<String> quality(@Param("runId") String runId, @Param("ownerId") String ownerId);
+
     @Update("""
             UPDATE creator_creation_run SET status='WAITING_DEPENDENCY', stage='MEDIA_BLOCKED',
                 dependency_id=#{dependency}, error_code=#{code}, lease_owner=NULL, lease_expires_at=NULL,

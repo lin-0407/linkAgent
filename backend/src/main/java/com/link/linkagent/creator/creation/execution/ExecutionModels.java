@@ -26,10 +26,12 @@ public final class ExecutionModels {
             List<String> sceneIds, long durationMs, List<String> voiceSceneIds, List<String> videoSceneIds,
             BigDecimal preparationEstimateCny, BigDecimal reviewEstimateCny, BigDecimal estimatedMaxAdditionalCostCny,
             String priceBasis, String providerFingerprint, List<String> blockers) { }
+    /** 质量门问题：判定发生在渲染现场，这里只呈现。 */
+    public record QualityIssue(String code, String severity, String message) { }
     public record View(String executionId, String kind, String status, String stage, String storyboardId,
             List<String> sceneIds, BigDecimal maxAdditionalCostCny, Totals costs, RunView run,
             String versionId, boolean previewAvailable, boolean packageAvailable, String errorCode,
-            String message, LocalDateTime createTime) { }
+            String message, LocalDateTime createTime, boolean qualityPassed, List<QualityIssue> quality) { }
     public record Output(String executionId, long generation, String fileName, String bucketName,
             String objectKey, long bytes, String sha256, String contentType, boolean adopted, boolean deleted) { }
 }

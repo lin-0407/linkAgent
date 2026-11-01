@@ -19,6 +19,7 @@ from .contract import RenderError, contained, digest, load_project, require
 from .visuals import Visuals
 from .clips import ClipFrames, inspect_clips, original_audio
 from .craft import review
+from .quality import review_project as review_quality
 from .music import Ambience, BackgroundMusic
 
 
@@ -276,7 +277,7 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
             control.check()
             if child.returncode:
                 raise RenderError("ENCODING_FAILED", "视频编码失败，详见渲染日志", 4)
-            quality = inspect_output(project, output / "_video.partial.mp4", ffmpeg, ffprobe, control)
+            media_quality = inspect_output(project, output / "_video.partial.mp4", ffmpeg, ffprobe, control)
         for asset in project.document["assets"]:
             require(digest(project.assets[asset["id"]]) == asset["sha256"], "渲染期间源资产发生变化", "ASSET_CHANGED")
         (output / "_video.partial.mp4").rename(output / "video.mp4")
@@ -284,11 +285,18 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
         for name in ("video.mp4", "subtitles.srt", "cover.png", "frame-start.png", "frame-middle.png", "frame-end.png", "render.log"):
             file = output / name
             files[name] = {"name": name, "bytes": file.stat().st_size, "sha256": digest(file)}
+        # 质量门在渲染现场跑一次，结果进产物清单：判定与成片同一份输入，不会口径漂移。
+        try:
+            quality = review_quality(project, output / "video.mp4", ffmpeg)
+        except Exception as error:  # 评审本身失败不能让一条已经渲染好的片子作废
+            quality = {"passed": False, "skipped": True,
+                       "issues": [{"code": "quality_unavailable", "severity": "warn",
+                                   "message": f"成片质量检查未能完成：{error}"}]}
         result = {"schemaVersion": 1, "rendererVersion": VERSION, "runId": project.document["runId"],
                   "attemptId": project.document["attemptId"], "storyboardId": project.document["storyboardId"],
                   "inputHash": project.document["inputHash"], "fontSha256": digest(Path(font_path)),
                   "durationMs": round(project.duration_ms), "elapsedMs": round((time.monotonic() - started) * 1000),
-                  "media": quality | levels, "files": files,
+                  "media": media_quality | levels, "files": files, "quality": quality,
                   "warnings": review(project) + ["字幕文意由输入提供；本地检查不等同于 ASR 对齐或发布前完整试映"]}
         if project.document["schemaVersion"] == 2:
             result["inputSchemaVersion"] = 2

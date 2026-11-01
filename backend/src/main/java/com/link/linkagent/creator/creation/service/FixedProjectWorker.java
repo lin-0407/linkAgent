@@ -90,7 +90,9 @@ public class FixedProjectWorker implements AutoCloseable {
                 persistence.validateBeforeRender(lease);
                 var request = files.prepare(job, run, cancelled);
                 persistence.checkLive(lease);
-                renderer.render(request, cancelled);
+                var artifacts = renderer.render(request, cancelled);
+                runtime.recordQuality(run.runId(), run.ownerId(),
+                        com.link.linkagent.creator.creation.render.RenderQuality.read(artifacts));
                 draft = drafts.registerGeneratedDraft(lease, request, cancelled);
             }
             if (cancelled.getAsBoolean()) throw new RenderExecutionException("CANCELLED", "本次执行已停止");

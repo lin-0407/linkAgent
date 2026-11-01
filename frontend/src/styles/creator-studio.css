@@ -5487,3 +5487,37 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
   color: #7b8598;
   line-height: 1.6;
 }
+
+/* 成片质量门：渲染时就判好了，这里只呈现结论，避免"看起来完成了"却没法发。 */
+.auto-quality {
+  margin: 12px 0 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #bfe3cd;
+  background: #f2fbf6;
+  font-size: 12px;
+  color: #245c40;
+}
+.auto-quality strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.auto-quality ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.7;
+}
+.auto-quality p {
+  margin: 6px 0 0;
+  color: #5f7a6c;
+  line-height: 1.6;
+}
+.auto-quality--warn {
+  border-color: #e8d3a3;
+  background: #fdf8ee;
+  color: #6b4d16;
+}
+.auto-quality--warn p {
+  color: #8a7442;
+}

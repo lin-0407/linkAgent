@@ -125,6 +125,9 @@ export type Execution = {
   errorCode: string | null
   message: string | null
   createTime: string
+  /** 质量门结论由渲染现场判定，旧执行没有这一段。 */
+  qualityPassed?: boolean
+  quality?: { code: string; severity: string; message: string }[]
 }
 export type SignedRead = { url: string; expiresAt: string }
 export type Timing = {

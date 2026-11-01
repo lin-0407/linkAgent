@@ -70,7 +70,7 @@ def review_contract(contract: dict) -> list[Issue]:
     return issues
 
 
-def review_video(video: Path, ffmpeg: str = "ffmpeg") -> list[Issue]:
+def review_video(video: Path, ffmpeg: str = "ffmpeg", contract: dict | None = None) -> list[Issue]:
     """只看画面就能判定的问题：长时间静止、开头没有变化。"""
     diffs = _frame_diffs(Path(video), ffmpeg)
     if not diffs:
@@ -80,26 +80,78 @@ def review_video(video: Path, ffmpeg: str = "ffmpeg") -> list[Issue]:
     if diffs[0] < STATIC_DIFF:
         issues.append(Issue("first_frame_static", "开头半秒画面没有变化，观众第一眼会以为没播", "warn"))
 
-    longest = run = 0
-    for value in diffs:
-        run = run + 1 if value < STATIC_DIFF else 0
-        longest = max(longest, run)
+    longest = run = start = longest_start = 0
+    for index, value in enumerate(diffs):
+        if value < STATIC_DIFF:
+            if run == 0:
+                start = index
+            run += 1
+            if run > longest:
+                longest, longest_start = run, start
+        else:
+            run = 0
     static_ms = longest * _sample_interval_ms()
     if static_ms > MAX_STATIC_MS:
+        begin = longest_start * _sample_interval_ms()
+        where = _scene_of(contract, begin + static_ms / 2)
         issues.append(Issue(
             "dead_stretch",
-            f"有 {static_ms / 1000:.1f} 秒画面几乎没有变化，超过 {MAX_STATIC_MS / 1000:.0f} 秒",
+            f"{where}有 {static_ms / 1000:.1f} 秒画面几乎没有变化"
+            f"（第 {begin / 1000:.1f}–{(begin + static_ms) / 1000:.1f} 秒），超过 {MAX_STATIC_MS / 1000:.0f} 秒",
             "error"))
     return issues
 
 
+def _scene_of(contract: dict | None, moment_ms: float) -> str:
+    """把静止窗口定位到具体一幕，否则用户只知道「某处停了 6 秒」，没法改。"""
+    for index, scene in enumerate((contract or {}).get("scenes") or []):
+        begin, end = scene.get("startMs"), scene.get("endMs")
+        if begin is None or end is None:
+            continue
+        if begin <= moment_ms < end:
+            return f"第 {index + 1} 幕"
+    return ""
+
+
 def review(video: Path, contract: dict, ffmpeg: str = "ffmpeg") -> dict:
-    issues = review_contract(contract) + review_video(video, ffmpeg)
+    issues = review_contract(contract) + review_video(video, ffmpeg, contract)
     return {
         "video": str(video),
         "passed": not any(issue.severity == "error" for issue in issues),
         "issues": [issue.as_dict() for issue in issues],
     }
+
+
+def contract_of(project) -> dict:
+    """把渲染工程折成质量门需要的契约形状，避免渲染期另建一套口径。"""
+    video = project.document.get("video") or {}
+    size = video.get("subtitleFontSize")
+    cues = project.document.get("subtitles") or []
+    scenes = []
+    for scene in project.document.get("scenes") or []:
+        sentences = [
+            {"text": cue["text"], "startMs": cue["startMs"], "endMs": cue["endMs"],
+             "chars": len(cue["text"].strip())}
+            for cue in cues if cue["sceneId"] == scene["id"]
+        ]
+        scenes.append({
+            "id": scene["id"],
+            "startMs": round(scene.get("startFrame", 0) * 1000 / project.fps),
+            "endMs": round(scene.get("endFrame", 0) * 1000 / project.fps),
+            "sentences": sentences,
+        })
+    return {
+        "video": {"height": project.height, "subtitleFontSize": size},
+        "tokens": {"fonts": {"subtitle": size}},
+        "scenes": scenes,
+    }
+
+
+def review_project(project, video: Path, ffmpeg: str = "ffmpeg") -> dict:
+    """渲染完成后立刻评审，结果随产物清单一起落库，前端不必再跑一次解码。"""
+    result = review(Path(video), contract_of(project), ffmpeg)
+    result.pop("video", None)
+    return result
 
 
 def _sample_interval_ms() -> float:

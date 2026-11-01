@@ -39,6 +39,7 @@ public class ExecutionService {
     private final CreationPackageMapper packages;
     private final com.link.linkagent.creator.media.storage.ObjectStorageService storage;
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(ExecutionService.class);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
     public ExecutionService(ExecutionMapper executions,ExecutionPlanner planner,MediaUploadMapper media,
             CreationRuntimeMapper runs,CreationRuntimeService runtime,StoryboardMapper boards,StoryboardCodec codec,
             CreationVoiceService voice,CreationVideoService video,AutomaticProductionPlanService automatic,
@@ -237,11 +238,29 @@ public class ExecutionService {
         var link=e.currentRunId()==null?null:links.find(e.currentRunId()).orElse(null);
         var pkg=e.currentRunId()==null?null:packages.find(e.currentRunId()).orElse(null);
         boolean preview=Set.of("SAMPLE","DRAFT").contains(e.kind())?!executions.outputs(e.executionId()).isEmpty():link!=null;
+        var quality=quality(e.currentRunId(),e.ownerId());
         return new View(e.executionId(),e.kind(),e.status(),e.stage(),e.storyboardId(),sceneIds(e),e.maxAdditionalCostCny(),
                 executions.costs(e.executionId()),run,link==null?null:link.versionId(),preview,
                 pkg!=null && "READY".equals(pkg.status()) && link!=null && link.versionId().equals(pkg.versionId()),e.errorCode(),
-                message(e.errorCode()),e.createTime());
+                message(e.errorCode()),e.createTime(),quality.passed(),quality.issues());
     }
+    /** 质量结论随 run 落库；老执行没有这一段，按「未检查」处理而不是假定通过。 */
+    private Quality quality(String runId,String owner) {
+        var json=runtime.quality(runId,owner);
+        if(json==null||json.isBlank())return new Quality(false,List.of());
+        try {
+            var node=JSON.readTree(json);
+            var issues=new ArrayList<QualityIssue>();
+            for(var item:node.path("issues"))
+                issues.add(new QualityIssue(item.path("code").asText(),item.path("severity").asText("warn"),
+                        item.path("message").asText()));
+            return new Quality(node.path("passed").asBoolean(false),List.copyOf(issues));
+        } catch (java.io.IOException error) {
+            log.info("质量结论解析失败，运行={}",runId);
+            return new Quality(false,List.of());
+        }
+    }
+    private record Quality(boolean passed,List<QualityIssue> issues) { }
     public static String message(String code) {
         if(code==null)return null;
         return switch(code) {

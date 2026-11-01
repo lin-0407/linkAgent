@@ -87,6 +87,17 @@ public class CreationRuntimeService {
         return snapshot(taskId, ownerId);
     }
 
+    /** 质量门结论由渲染现场（渲染器）判定，这里只落库，不在后端重算。 */
+    public void recordQuality(String runId, String ownerId, String json) {
+        if (runId == null || json == null || json.isBlank()) return;
+        mapper.saveQuality(runId, ownerId, json);
+    }
+
+    @Transactional(readOnly = true)
+    public String quality(String runId, String ownerId) {
+        return runId == null ? null : mapper.quality(runId, ownerId).orElse(null);
+    }
+
     /** 字幕字号是渲染设置，不进简报，避免改字号就把故事板判成过期。 */
     public Snapshot updateSubtitleSize(String taskId, String ownerId, long expectedRevision, int size) {
         lock(taskId, ownerId); initialized(taskId, ownerId); revision(mapper.workspace(taskId, ownerId).orElseThrow(), expectedRevision);

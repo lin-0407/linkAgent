@@ -89,6 +89,19 @@ const briefComplete = computed(() =>
   Boolean(form.topic.trim() && form.coreMessage.trim() && form.audience.trim()),
 )
 const latestExecution = computed(() => executions.value[0] ?? null)
+/** 质量门结果：成片渲染时算好，这里只负责说清楚「哪里需要修」。 */
+const latestQuality = computed(() => {
+  const execution = latestExecution.value
+  if (!execution || execution.status !== 'COMPLETED') return null
+  const issues = execution.quality ?? []
+  // 旧执行没有这一段：既没有通过标记也没有问题，视为「未检查」而不显示。
+  if (!execution.qualityPassed && !issues.length) return null
+  return {
+    passed: execution.qualityPassed === true,
+    issues,
+    errors: issues.filter((issue) => issue.severity === 'error'),
+  }
+})
 // 停在“需要处理”的那次制作会锁住整页；采纳时长建议前必须先把它收尾。
 const waitingExecution = computed(
   () => executions.value.find((e) => e.status === 'WAITING_USER') ?? null,
@@ -1172,6 +1185,24 @@ function refresh() {
                 </div>
               </li>
             </ol>
+            <div
+              v-if="latestQuality"
+              class="auto-quality"
+              :class="{ 'auto-quality--warn': !latestQuality.passed }"
+            >
+              <strong v-if="latestQuality.passed">成片检查通过</strong>
+              <strong v-else
+                >{{ latestQuality.errors.length || latestQuality.issues.length }} 处待修</strong
+              >
+              <ul>
+                <li v-for="(issue, index) in latestQuality.issues" :key="index">
+                  {{ issue.message }}
+                </li>
+              </ul>
+              <p v-if="latestQuality.passed" class="muted">
+                字幕可读、画面没有长时间静止。发布前仍需自己看一遍内容。
+              </p>
+            </div>
             <div v-if="preview" class="auto-player">
               <video
                 :key="preview.url"
