@@ -41,6 +41,21 @@ const sourceText: Record<string, string> = {
   CACHED: '上次获取',
   CONFIG_FALLBACK: '配置回退',
 }
+
+/** 后端给的是 ISO instant，直接显示会带 Z 和 T；这里转成本地时间，解析失败则原样显示。 */
+function formatTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+// 「更新于 从未成功获取」读起来是病句，从未取到值时直接换一句。
+const updatedText = computed(() => {
+  const value = props.billing?.fetchedAt
+  if (!value || value === '尚未获取') return '尚未成功获取'
+  return `更新于 ${formatTime(value)}`
+})
 </script>
 
 <template>
@@ -138,8 +153,20 @@ const sourceText: Record<string, string> = {
             <span class="st-badge" :class="billing.stale ? 'st-badge--warn' : 'st-badge--on'">
               {{ sourceText[billing.source] ?? billing.source }}
             </span>
-            <span class="st-note">更新于 {{ billing.fetchedAt }}</span>
+            <span class="st-note">{{ updatedText }}</span>
           </div>
+
+          <div v-if="billing.lastError" class="st-alert st-alert--error st-mt-3">
+            <strong>汇率刷新失败</strong>
+            <span>
+              {{ billing.lastError }}<template v-if="billing.lastFailureAt">
+                · 上次尝试 {{ formatTime(billing.lastFailureAt) }}</template>
+            </span>
+            <span class="st-note">失败后系统会静默 60 秒再自动重试；点右上角「刷新汇率」可立即重试。</span>
+          </div>
+          <p v-else class="st-alert st-mt-3" :class="{ 'st-alert--error': billing.stale }">
+            {{ billing.note }}
+          </p>
         </div>
 
         <table class="st-table">
@@ -160,8 +187,7 @@ const sourceText: Record<string, string> = {
         </table>
 
         <div class="st-card-body">
-          <p class="st-alert" :class="{ 'st-alert--error': billing.stale }">{{ billing.note }}</p>
-          <p class="st-note" style="margin-top: 10px">
+          <p class="st-note">
             区间按配置单价 × 当前汇率估算，上限为 1.5 倍；实际金额以供应商结算为准。
           </p>
         </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { KeyRound, RefreshCw, Save } from '@lucide/vue'
+import { RefreshCw, Save } from '@lucide/vue'
 import { get, post } from '@/api/http'
 import { errorText } from '@/utils/error'
 
@@ -295,17 +295,9 @@ onMounted(() => {
           </div>
         </article>
 
-        <div class="st-form-foot">
-          <p class="st-note">
-            价格是预算记账估值，真实费用以供应商账单为准。密钥使用项目现有加密方式保存。
-          </p>
-          <div class="st-form-foot-actions">
-            <button type="submit" class="st-btn st-btn--primary" :disabled="busy">
-              <KeyRound :size="14" :stroke-width="1.8" aria-hidden="true" />
-              {{ busy ? '保存中…' : '保存（重启后生效）' }}
-            </button>
-          </div>
-        </div>
+        <p class="st-note">
+          价格是预算记账估值，真实费用以供应商账单为准。密钥使用项目现有加密方式保存，保存后需重启后端才能生效。
+        </p>
       </form>
     </div>
   </section>

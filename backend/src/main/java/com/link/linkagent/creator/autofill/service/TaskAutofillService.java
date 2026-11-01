@@ -10,6 +10,7 @@ import com.link.linkagent.creator.task.model.CreatorMaterialRecord;
 import com.link.linkagent.creator.task.model.CreatorMaterialType;
 import com.link.linkagent.creator.task.model.CreatorTaskRecord;
 import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.prompt.service.PromptService;
 import com.link.linkagent.util.TextUtil;
 import org.slf4j.Logger;
@@ -169,7 +170,10 @@ public class TaskAutofillService {
         try {
             // 用独立的轻量模型（如 dpv4flash），与主分析模型（如 deepseek-chat）区分。
             // 补全任务只需要填空/续写能力，不需要复杂推理——用轻量模型降低延迟和 token 成本。
-            String result = llmService.chatWithModel(autofillModel, systemPrompt, userPrompt);
+            String result;
+            try (var usage = LlmUsageContext.scene("任务字段自动填充")) {
+                result = llmService.chatWithModel(autofillModel, systemPrompt, userPrompt);
+            }
             return cleanResult(result);
         } catch (Exception e) {
             log.warn("字段自动补全失败：taskId={}, fieldType={}", taskId, fieldType, e);

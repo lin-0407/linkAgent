@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { CircleCheck, CircleX, Eye, EyeOff, Plus, RefreshCw } from '@lucide/vue'
+import { CircleCheck, CircleX, Eye, EyeOff, KeyRound, Plus, RefreshCw } from '@lucide/vue'
 import { errorText } from '@/utils/error'
 import { useAssistantBusinessRefresh } from '@/composables/useAssistantBusinessRefresh'
 import {
@@ -286,7 +286,7 @@ async function testConfigConnectivity(configId: string) {
         </div>
         <div class="st-card-body">
           <template v-if="currentTextModel">
-            <div class="st-row-controls" style="flex-wrap: wrap; gap: 8px">
+            <div class="st-chip-row">
               <span class="st-badge st-badge--on">
                 {{ currentTextModel.source === 'ENVIRONMENT'
                   ? '环境配置'
@@ -294,7 +294,7 @@ async function testConfigConnectivity(configId: string) {
               </span>
               <span class="st-code">{{ currentTextModel.modelName }}</span>
             </div>
-            <p class="st-note" style="margin-top: 8px; overflow-wrap: anywhere">{{ currentTextModel.baseUrl }}</p>
+            <p class="st-note st-mt-2 st-wrap">{{ currentTextModel.baseUrl }}</p>
           </template>
           <p v-else class="st-note">
             {{ llmConfigLoading ? '正在读取当前文本模型…' : '当前文本模型信息未加载，请刷新。' }}
@@ -427,7 +427,11 @@ async function testConfigConnectivity(configId: string) {
       <div v-if="llmConfigs.length === 0 && !llmConfigLoading && !editingLlmConfig" class="st-card">
         <div class="st-card-body">
           <div class="st-empty">
-            <p>暂无已保存的 API 配置。点击右上角“新增配置”添加供应商，或“刷新”重新读取。</p>
+            <span class="st-empty-icon">
+              <KeyRound :size="18" :stroke-width="1.7" aria-hidden="true" />
+            </span>
+            <strong>暂无已保存的 API 配置</strong>
+            <p>点击右上角“新增配置”添加供应商，或“刷新”重新读取。</p>
           </div>
         </div>
       </div>
@@ -439,14 +443,19 @@ async function testConfigConnectivity(configId: string) {
             <span>{{ cfg.activeForText ? '当前文本模型，后续文本调用使用这份配置。' : '已保存，未启用。' }}</span>
           </div>
           <div class="st-card-actions">
+            <span v-if="cfg.activeForText" class="st-badge st-badge--on">
+              <CircleCheck :size="12" :stroke-width="2" aria-hidden="true" />
+              当前文本模型
+            </span>
             <button
+              v-else
               type="button"
-              class="st-btn st-btn--sm st-btn--primary"
-              :disabled="busy() || !!editingLlmConfig || cfg.activeForText || !cfg.llmApiKeyMasked"
+              class="st-btn st-btn--sm"
+              :disabled="busy() || !!editingLlmConfig || !cfg.llmApiKeyMasked"
               :title="!cfg.llmApiKeyMasked ? '请先保存 LLM API Key；仅有 Embedding 配置不能设为文本模型' : undefined"
               @click="activateConfig(cfg)"
             >
-              {{ cfg.activeForText ? '当前文本模型' : llmConfigActivating === cfg.configId ? '切换中…' : '设为当前文本模型' }}
+              {{ llmConfigActivating === cfg.configId ? '切换中…' : '设为当前文本模型' }}
             </button>
             <button
               type="button"
@@ -498,7 +507,7 @@ async function testConfigConnectivity(configId: string) {
             <div class="st-row-main">
               <span class="st-row-name">LLM URL</span>
             </div>
-            <span class="st-note" style="overflow-wrap: anywhere">{{ cfg.llmBaseUrl }}</span>
+            <span class="st-note st-wrap">{{ cfg.llmBaseUrl }}</span>
           </div>
           <div v-if="cfg.llmModelName" class="st-row">
             <div class="st-row-main">
@@ -516,7 +525,7 @@ async function testConfigConnectivity(configId: string) {
             <div class="st-row-main">
               <span class="st-row-name">Embedding URL</span>
             </div>
-            <span class="st-note" style="overflow-wrap: anywhere">{{ cfg.embeddingBaseUrl }}</span>
+            <span class="st-note st-wrap">{{ cfg.embeddingBaseUrl }}</span>
           </div>
           <div v-if="cfg.embeddingModelName" class="st-row">
             <div class="st-row-main">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RefreshCw } from '@lucide/vue'
+import { AlertTriangle, RefreshCw } from '@lucide/vue'
 import type { RuntimeToggle, RuntimeValue } from '@/types/settings'
 
 const props = defineProps<{
@@ -70,11 +70,15 @@ function handleValueChange(key: string, event: Event) {
               <div class="st-row-name">
                 {{ toggle.name }}
                 <span class="st-row-key">{{ toggle.key }}</span>
-                <span class="st-badge" :class="toggle.enabled ? 'st-badge--on' : ''">
-                  {{ toggle.enabled ? '已开启' : '已关闭' }}
+                <span class="st-badge" :class="toggle.locked ? 'st-badge--warn' : toggle.enabled ? 'st-badge--on' : ''">
+                  {{ toggle.locked ? '不可用' : toggle.enabled ? '已开启' : '已关闭' }}
                 </span>
               </div>
               <p class="st-row-desc">{{ toggle.description }}</p>
+              <p v-if="toggle.locked" class="st-row-note">
+                <AlertTriangle :size="12" :stroke-width="2" aria-hidden="true" />
+                {{ toggle.lockedReason }}
+              </p>
             </div>
             <div class="st-row-controls">
               <span v-if="savingKey === toggle.key" class="st-note">保存中</span>
@@ -83,8 +87,8 @@ function handleValueChange(key: string, event: Event) {
                 class="st-switch"
                 role="switch"
                 :aria-checked="toggle.enabled"
-                :disabled="savingKey === toggle.key"
-                :aria-label="toggle.name"
+                :disabled="savingKey === toggle.key || toggle.locked"
+                :aria-label="toggle.locked ? toggle.lockedReason : toggle.name"
                 @click="emit('toggle', toggle.key, !toggle.enabled)"
               >
                 <i aria-hidden="true"></i>

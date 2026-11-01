@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Database } from '@lucide/vue'
 import type { ReadonlySetting } from '@/types/settings'
 
 defineProps<{
@@ -21,7 +22,11 @@ defineProps<{
       <div v-if="settings.length === 0" class="st-card">
         <div class="st-card-body">
           <div class="st-empty">
-            <p>没有读取到只读状态项。请刷新设置，或确认后端已暴露对应配置。</p>
+            <span class="st-empty-icon">
+              <Database :size="18" :stroke-width="1.7" aria-hidden="true" />
+            </span>
+            <strong>没有读取到只读状态项</strong>
+            <p>请刷新设置，或确认后端已暴露对应配置。</p>
           </div>
         </div>
       </div>
@@ -29,8 +34,8 @@ defineProps<{
       <div v-else class="st-stats">
         <article v-for="item in settings" :key="item.key" class="st-stat">
           <span class="st-stat-label">
-            {{ item.name }}
-            <span class="st-stat-key">{{ item.key }}</span>
+            <span class="st-stat-name">{{ item.name }}</span>
+            <span class="st-stat-key" :title="item.key">{{ item.key }}</span>
           </span>
           <b class="st-stat-value">{{ item.value }}</b>
           <p class="st-stat-desc">{{ item.description }}</p>

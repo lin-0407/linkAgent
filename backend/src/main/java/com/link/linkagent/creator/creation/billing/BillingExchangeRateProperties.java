@@ -17,8 +17,14 @@ public class BillingExchangeRateProperties {
     private boolean enabled = true;
     private String url = "https://open.er-api.com/v6/latest/USD";
     private Duration refreshInterval = Duration.ofMinutes(30);
-    private Duration connectTimeout = Duration.ofSeconds(2);
-    private Duration readTimeout = Duration.ofSeconds(3);
+    /**
+     * 连接 / 读取超时。公开汇率站在国内链路上抖动很大，实测 connect 0.5~5s、首包 3~6s，
+     * 2s/3s 会让大多数请求直接超时并长期停在配置回退值，因此默认放到 5s/8s。
+     */
+    private Duration connectTimeout = Duration.ofSeconds(5);
+    private Duration readTimeout = Duration.ofSeconds(8);
+    /** 自动刷新失败后的静默期；避免设置页每次读状态都重打一次外部接口。手动刷新不受限制。 */
+    private Duration retryAfterFailure = Duration.ofSeconds(60);
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -30,4 +36,6 @@ public class BillingExchangeRateProperties {
     public void setConnectTimeout(Duration connectTimeout) { this.connectTimeout = connectTimeout; }
     public Duration getReadTimeout() { return readTimeout; }
     public void setReadTimeout(Duration readTimeout) { this.readTimeout = readTimeout; }
+    public Duration getRetryAfterFailure() { return retryAfterFailure; }
+    public void setRetryAfterFailure(Duration retryAfterFailure) { this.retryAfterFailure = retryAfterFailure; }
 }

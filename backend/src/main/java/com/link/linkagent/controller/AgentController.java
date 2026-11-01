@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import com.link.linkagent.dto.SessionListItem;
 import com.link.linkagent.dto.SessionMessageItem;
 import com.link.linkagent.core.AgentExecutor;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.memory.ConversationSessionMapper;
 import com.link.linkagent.memory.ConversationHistory;
 import com.link.linkagent.memory.MemoryMessage;
@@ -55,6 +56,9 @@ import java.util.concurrent.CompletableFuture;
 public class AgentController {
 
     private static final Logger log = LoggerFactory.getLogger(AgentController.class);
+
+    /** 主对话场景名：页面按场景聚合时，Agent 循环内所有模型调用（含工具压缩）都归到这一项。 */
+    private static final String SCENE_AGENT_CHAT = "Agent 对话";
 
     private final AgentExecutor agentExecutor;
     /** 短期记忆服务，用于会话列表和消息历史查询。 */
@@ -117,13 +121,16 @@ public class AgentController {
      */
     @PostMapping("/chat")
     public AgentChatResponse chat(@Valid @RequestBody AgentChatRequest request) {
-        if (request.context()==null) {
-            return agentExecutor.run(request.sessionId(),request.userId(),request.message(),request.executionMode());
-        }
-        String context=assistantContext.prompt(request.context());
-        try (var scope=AssistantInvocationContext.open(new AssistantInvocationContext.State(request.context().taskId(),true))) {
-            return agentExecutor.run(assistantContext.sessionId(request.sessionId(),request.context().taskId()),
-                    request.userId(),request.message(),assistantMode(request),context);
+        // 场景由入口声明：请求过滤器只带 task/trace，业务语义（对话、优化、试映）必须在这里或更内层标注。
+        try (var usage = LlmUsageContext.scene(SCENE_AGENT_CHAT)) {
+            if (request.context()==null) {
+                return agentExecutor.run(request.sessionId(),request.userId(),request.message(),request.executionMode());
+            }
+            String context=assistantContext.prompt(request.context());
+            try (var scope=AssistantInvocationContext.open(new AssistantInvocationContext.State(request.context().taskId(),true))) {
+                return agentExecutor.run(assistantContext.sessionId(request.sessionId(),request.context().taskId()),
+                        request.userId(),request.message(),assistantMode(request),context);
+            }
         }
     }
 
@@ -161,10 +168,15 @@ public class AgentController {
                 : assistantContext.sessionId(request.sessionId(),request.context().taskId());
         // 5 分钟超时：覆盖大多数 ReAct 推理场景（通常 30s-2min），也保护前端不无限等待
         SseEmitter emitter = new SseEmitter(300_000L);
+        // LlmUsageContext 是 ThreadLocal：异步分支跑在 commonPool 上，必须先把上下文取出来带过去，
+        // 否则整条流式对话的模型调用都没有归属（这正是之前 41% 调用缺场景的主因之一）。
+        LlmUsageContext usageContext = LlmUsageContext.current();
         // 异步执行 Agent 推理：让 Controller 立即返回 emitter 建立 SSE 连接，
         // Agent 推理在独立线程中逐步推送事件；不阻塞 HTTP 响应发送
         CompletableFuture.runAsync(() -> {
-            try (var scope=AssistantInvocationContext.open(request.context()==null ? null
+            try (var usage = LlmUsageContext.restore(usageContext);
+                 var scene = LlmUsageContext.scene(SCENE_AGENT_CHAT);
+                 var scope=AssistantInvocationContext.open(request.context()==null ? null
                     : new AssistantInvocationContext.State(request.context().taskId(),true))) {
                 agentExecutor.runStreaming(
                         sessionId, request.userId(), request.message(),

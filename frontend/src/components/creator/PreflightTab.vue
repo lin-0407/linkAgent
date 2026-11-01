@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { errorText } from '@/utils/error'
 import {
   Check,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   LoaderCircle,
@@ -33,6 +34,8 @@ import {
   updatePreflightIssue,
 } from '@/api/media'
 import { useCreatorWorkspaceShell } from '@/composables/creator/useCreatorWorkspaceContext'
+import { useModalDialog } from '@/composables/useModalDialog'
+import type { PreflightReview } from '@/types/media'
 import { useMediaUpload } from '@/composables/creator/useMediaUpload'
 import VideoVersionHistory from './VideoVersionHistory.vue'
 
@@ -113,6 +116,14 @@ const openIssueIgnoreId = ref('')
 const openEditIgnoreId = ref('')
 const issueIgnoreReasons = reactive<Record<string, string>>({})
 const editIgnoreReasons = reactive<Record<string, string>>({})
+
+// 右栏只有 34% 宽，塞两列详情卡等于把正文压成小数点：列表留在栏里，完整内容走弹窗。
+const reportModal = ref<'issue' | 'audience' | null>(null)
+const activeIssueId = ref('')
+const reportModalOpen = computed(() => reportModal.value !== null)
+const activeIssue = computed<PreflightReview['issues'][number] | null>(
+  () => preflightIssues.value.find((issue) => issue.issueId === activeIssueId.value) ?? null,
+)
 
 const taskId = computed(() => selectedTaskId.value ?? '')
 const mediaDeleted = computed(() => Boolean(completedDraft.value?.mediaDeletedAt))
@@ -1114,6 +1125,36 @@ async function completeAudienceScreening() {
   }
 }
 
+function openIssueDetail(issue: PreflightReview['issues'][number]) {
+  activeIssueId.value = issue.issueId
+  openIssueIgnoreId.value = ''
+  reportModal.value = 'issue'
+}
+
+function openAudienceDetail() {
+  reportModal.value = 'audience'
+}
+
+// 弹窗盖着播放器，先关掉再定位，否则用户点了「定位播放」只看到自己还在弹窗里。
+async function seekFromIssue(startMs: number) {
+  closeReportModal()
+  await nextTick()
+  await seekPreview(startMs)
+}
+
+function closeReportModal() {
+  reportModal.value = null
+  openIssueIgnoreId.value = ''
+}
+
+const { dialogRef: reportDialogRef, handleDialogKeydown: handleReportDialogKeydown } =
+  useModalDialog(reportModalOpen, closeReportModal)
+
+// 采纳 / 忽略后后端会回一份新快照，问题可能不再存在；弹窗要跟着关，不能停在空详情上。
+watch(activeIssue, (issue) => {
+  if (reportModal.value === 'issue' && !issue) closeReportModal()
+})
+
 async function acceptPreflightIssue(issueId: string) {
   const currentTaskId = taskId.value
   if (!currentTaskId || preflightBusy.value) return
@@ -1986,47 +2027,28 @@ function toMessage(error: unknown) {
                 </button>
               </div>
 
-              <details v-if="audienceScreeningCompleted" class="preflight-audience-section">
-                <summary>
-                  AI 模拟观众反馈
-                  <span>{{ audienceScreenings.length }} 类视角，不代表真实观众调研</span>
-                </summary>
+              <section v-if="audienceScreeningCompleted" class="preflight-audience-section">
                 <div class="preflight-section-title">
                   <div>
-                    <span>三类观众</span>
-                    <h6>同一份证据，不重复读取视频</h6>
+                    <span>AI 模拟观众反馈</span>
+                    <h6>{{ audienceScreenings.length }} 类视角，不代表真实观众调研</h6>
                   </div>
-                  <small>以下是试映假设，不代表真实用户调研</small>
+                  <button type="button" class="preflight-text-button" @click="openAudienceDetail">
+                    查看完整反馈
+                  </button>
                 </div>
-                <div class="preflight-audience-grid">
-                  <article
+                <ul class="preflight-audience-summary">
+                  <li
                     v-for="screening in audienceScreenings"
                     :key="screening.screeningId"
-                    class="preflight-audience-card"
                     :data-persona="screening.personaType"
                   >
-                    <header>
-                      <span>{{ personaLabel(screening.personaType) }}</span>
-                      <small>置信度 {{ Math.round(screening.confidence * 100) }}%</small>
-                    </header>
+                    <span class="preflight-persona">{{ personaLabel(screening.personaType) }}</span>
+                    <small>置信度 {{ Math.round(screening.confidence * 100) }}%</small>
                     <p>{{ screening.overallReaction }}</p>
-                    <dl>
-                      <div>
-                        <dt>可能感兴趣</dt>
-                        <dd>{{ screening.interestPoints.join('；') || '暂无明确兴趣点' }}</dd>
-                      </div>
-                      <div>
-                        <dt>可能困惑</dt>
-                        <dd>{{ screening.confusionPoints.join('；') || '暂无明显困惑' }}</dd>
-                      </div>
-                      <div>
-                        <dt>可能离开</dt>
-                        <dd>{{ screening.dropRisks.join('；') || '暂无明显流失点' }}</dd>
-                      </div>
-                    </dl>
-                  </article>
-                </div>
-              </details>
+                  </li>
+                </ul>
+              </section>
 
               <div class="preflight-section-title">
                 <div>
@@ -2038,111 +2060,39 @@ function toMessage(error: unknown) {
               <div
                 v-if="preflightIssues.length"
                 class="preflight-issue-list"
-                role="region"
+                role="group"
                 aria-label="试映问题清单"
-                tabindex="0"
               >
-                <article
+                <button
                   v-for="issue in preflightIssues"
                   :key="issue.issueId"
-                  class="preflight-issue-card"
+                  type="button"
+                  class="preflight-issue-row"
                   :data-severity="issue.severity"
+                  :data-disposition="issue.userDisposition"
+                  @click="openIssueDetail(issue)"
                 >
-                  <div class="preflight-issue-meta">
-                    <span>{{ severityLabel(issue.severity) }}</span>
-                    <time
-                      >{{ formatDuration(issue.startMs) }} - {{ formatDuration(issue.endMs) }}</time
-                    >
-                    <small
-                      >{{ issue.dimension }} · 置信度
-                      {{ Math.round(issue.confidence * 100) }}%</small
-                    >
-                  </div>
-                  <h6>{{ issue.title }}</h6>
-                  <p>{{ issue.description }}</p>
-                  <div class="preflight-issue-action">
-                    <span>建议动作</span>
-                    <p>{{ issue.suggestedAction }}</p>
-                  </div>
-                  <p v-if="issue.affectedPersonas.length" class="preflight-affected-personas">
-                    可能影响：{{ issue.affectedPersonas.map(personaLabel).join('、') }}
-                  </p>
-                  <button
-                    v-if="!mediaDeleted"
-                    type="button"
-                    class="preflight-issue-seek"
-                    @click="seekPreview(issue.startMs)"
-                  >
-                    定位到 {{ formatDuration(issue.startMs) }} 播放
-                  </button>
-                  <small v-if="issue.needsHumanReview" class="preflight-human-review"
-                    >需要作者人工确认</small
-                  >
-                  <div
-                    v-if="audienceScreeningCompleted && issue.userDisposition === 'IGNORED'"
-                    class="preflight-decision-note"
-                  >
-                    <span>已暂不采纳</span>
-                    <p>{{ issue.ignoreReason }}</p>
-                    <button
-                      type="button"
-                      class="preflight-text-button"
-                      :disabled="preflightBusy"
-                      @click="acceptPreflightIssue(issue.issueId)"
-                    >
-                      恢复到修改清单
-                    </button>
-                  </div>
-                  <div v-else-if="audienceScreeningCompleted" class="preflight-issue-decisions">
-                    <button
-                      type="button"
-                      class="preflight-compact-primary"
-                      :disabled="preflightBusy || issue.userDisposition === 'ACCEPTED'"
-                      @click="acceptPreflightIssue(issue.issueId)"
-                    >
-                      {{ issue.userDisposition === 'ACCEPTED' ? '已加入修改清单' : '加入修改清单' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="preflight-text-button"
-                      :disabled="preflightBusy"
-                      @click="
-                        openIssueIgnoreId = openIssueIgnoreId === issue.issueId ? '' : issue.issueId
-                      "
-                    >
-                      这条不适用
-                    </button>
-                  </div>
-                  <div
-                    v-if="audienceScreeningCompleted && openIssueIgnoreId === issue.issueId"
-                    class="preflight-inline-reason"
-                  >
-                    <textarea
-                      v-model="issueIgnoreReasons[issue.issueId]"
-                      maxlength="500"
-                      rows="2"
-                      placeholder="例如：这是我刻意保留的节奏，和频道风格一致"
-                      :disabled="preflightBusy"
-                    ></textarea>
-                    <div>
-                      <button
-                        type="button"
-                        class="preflight-text-button"
-                        @click="openIssueIgnoreId = ''"
-                      >
-                        取消
-                      </button>
-                      <button
-                        type="button"
-                        class="preflight-compact-primary"
-                        :disabled="preflightBusy"
-                        @click="ignorePreflightIssue(issue.issueId)"
-                      >
-                        确认暂不采纳
-                      </button>
-                    </div>
-                  </div>
-                </article>
+                  <span class="preflight-issue-row-main">
+                    <span class="preflight-issue-row-meta">
+                      <b>{{ severityLabel(issue.severity) }}</b>
+                      <time>{{ formatDuration(issue.startMs) }} - {{ formatDuration(issue.endMs) }}</time>
+                      <span>{{ issue.dimension }}</span>
+                      <span>置信度 {{ Math.round(issue.confidence * 100) }}%</span>
+                    </span>
+                    <strong>{{ issue.title }}</strong>
+                    <span class="preflight-issue-row-state">
+                      <template v-if="issue.userDisposition === 'ACCEPTED'">已加入修改清单</template>
+                      <template v-else-if="issue.userDisposition === 'IGNORED'">已暂不采纳</template>
+                      <template v-else>待你确认</template>
+                    </span>
+                  </span>
+                  <ChevronRight
+                    class="preflight-issue-row-arrow"
+                    :size="16"
+                    :stroke-width="1.8"
+                    aria-hidden="true"
+                  />
+                </button>
               </div>
               <p v-else class="preflight-report-empty">
                 当前粗审没有形成可验证的问题，仍建议发布前人工通看成片。
@@ -2412,6 +2362,208 @@ function toMessage(error: unknown) {
                 {{ probeButtonLabel }}
               </button>
               <button v-else type="button" class="preflight-primary" @click="closeResultModal()">
+                知道了
+              </button>
+            </footer>
+          </section>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <Teleport to="body">
+      <Transition name="preflight-modal">
+        <div
+          v-if="reportModal"
+          class="creator-modal-backdrop preflight-result-backdrop"
+          role="presentation"
+          @click.self="closeReportModal"
+        >
+          <section
+            ref="reportDialogRef"
+            class="creator-result-modal preflight-report-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preflight-report-modal-title"
+            tabindex="-1"
+            @keydown="handleReportDialogKeydown"
+          >
+            <header class="creator-result-modal-head">
+              <div>
+                <p class="preflight-modal-kicker">
+                  <template v-if="reportModal === 'issue' && activeIssue">
+                    {{ severityLabel(activeIssue.severity) }} · {{ activeIssue.dimension }}
+                  </template>
+                  <template v-else>AI 模拟观众反馈</template>
+                </p>
+                <h3 id="preflight-report-modal-title">
+                  <template v-if="reportModal === 'issue' && activeIssue">
+                    {{ activeIssue.title }}
+                  </template>
+                  <template v-else>三类观众怎么看这条片子</template>
+                </h3>
+              </div>
+              <button
+                type="button"
+                class="preflight-modal-close"
+                aria-label="关闭"
+                @click="closeReportModal"
+              >
+                <X :size="19" :stroke-width="1.8" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div class="creator-result-modal-body preflight-report-modal-body">
+              <template v-if="reportModal === 'issue' && activeIssue">
+                <dl class="preflight-report-facts">
+                  <div>
+                    <dt>时间范围</dt>
+                    <dd>
+                      {{ formatDuration(activeIssue.startMs) }} –
+                      {{ formatDuration(activeIssue.endMs) }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>置信度</dt>
+                    <dd>{{ Math.round(activeIssue.confidence * 100) }}%</dd>
+                  </div>
+                  <div>
+                    <dt>可能影响</dt>
+                    <dd>
+                      {{
+                        activeIssue.affectedPersonas.length
+                          ? activeIssue.affectedPersonas.map(personaLabel).join('、')
+                          : '暂不明确'
+                      }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>人工复核</dt>
+                    <dd>{{ activeIssue.needsHumanReview ? '需要作者确认' : '不强制' }}</dd>
+                  </div>
+                </dl>
+
+                <p class="preflight-report-desc">{{ activeIssue.description }}</p>
+
+                <section class="preflight-report-suggest">
+                  <span>建议动作</span>
+                  <p>{{ activeIssue.suggestedAction }}</p>
+                </section>
+
+                <div v-if="!mediaDeleted" class="preflight-report-seek">
+                  <button
+                    type="button"
+                    class="preflight-text-button"
+                    @click="seekFromIssue(activeIssue.startMs)"
+                  >
+                    定位到 {{ formatDuration(activeIssue.startMs) }} 播放
+                  </button>
+                </div>
+
+                <div
+                  v-if="activeIssue.userDisposition === 'IGNORED'"
+                  class="preflight-inline-reason preflight-ignored-note"
+                >
+                  <strong>已暂不采纳</strong>
+                  <p>{{ activeIssue.ignoreReason }}</p>
+                  <div>
+                    <button
+                      type="button"
+                      class="preflight-text-button"
+                      :disabled="preflightBusy"
+                      @click="acceptPreflightIssue(activeIssue.issueId)"
+                    >
+                      恢复到修改清单
+                    </button>
+                  </div>
+                </div>
+                <div
+                  v-else-if="openIssueIgnoreId === activeIssue.issueId"
+                  class="preflight-inline-reason"
+                >
+                  <textarea
+                    v-model="issueIgnoreReasons[activeIssue.issueId]"
+                    maxlength="500"
+                    rows="3"
+                    placeholder="例如：这是我刻意保留的节奏，和频道风格一致"
+                    :disabled="preflightBusy"
+                  ></textarea>
+                  <div>
+                    <button type="button" class="preflight-text-button" @click="openIssueIgnoreId = ''">
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      class="preflight-compact-primary"
+                      :disabled="preflightBusy"
+                      @click="ignorePreflightIssue(activeIssue.issueId)"
+                    >
+                      确认暂不采纳
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <template v-else>
+                <p class="preflight-report-desc">
+                  三类视角基于同一份证据模拟，用来暴露不同观众的困惑点和流失点，不代表真实用户调研。
+                </p>
+                <div class="preflight-audience-grid preflight-audience-grid--modal">
+                  <article
+                    v-for="screening in audienceScreenings"
+                    :key="screening.screeningId"
+                    class="preflight-audience-card"
+                    :data-persona="screening.personaType"
+                  >
+                    <header>
+                      <span>{{ personaLabel(screening.personaType) }}</span>
+                      <small>置信度 {{ Math.round(screening.confidence * 100) }}%</small>
+                    </header>
+                    <p>{{ screening.overallReaction }}</p>
+                    <dl>
+                      <div>
+                        <dt>可能感兴趣</dt>
+                        <dd>{{ screening.interestPoints.join('；') || '暂无明确兴趣点' }}</dd>
+                      </div>
+                      <div>
+                        <dt>可能困惑</dt>
+                        <dd>{{ screening.confusionPoints.join('；') || '暂无明显困惑' }}</dd>
+                      </div>
+                      <div>
+                        <dt>可能离开</dt>
+                        <dd>{{ screening.dropRisks.join('；') || '暂无明显流失点' }}</dd>
+                      </div>
+                    </dl>
+                  </article>
+                </div>
+              </template>
+            </div>
+
+            <footer class="preflight-modal-actions">
+              <template v-if="reportModal === 'issue' && activeIssue">
+                <button
+                  v-if="activeIssue.userDisposition !== 'IGNORED'"
+                  type="button"
+                  class="preflight-text-button"
+                  :disabled="preflightBusy"
+                  @click="
+                    openIssueIgnoreId =
+                      openIssueIgnoreId === activeIssue.issueId ? '' : activeIssue.issueId
+                  "
+                >
+                  这条不适用
+                </button>
+                <button
+                  type="button"
+                  class="preflight-primary"
+                  :disabled="preflightBusy || activeIssue.userDisposition === 'ACCEPTED'"
+                  @click="acceptPreflightIssue(activeIssue.issueId)"
+                >
+                  {{
+                    activeIssue.userDisposition === 'ACCEPTED' ? '已加入修改清单' : '加入修改清单'
+                  }}
+                </button>
+              </template>
+              <button v-else type="button" class="preflight-primary" @click="closeReportModal">
                 知道了
               </button>
             </footer>
@@ -2991,8 +3143,8 @@ button:disabled {
   transition: opacity var(--dur-fast) ease;
 }
 
-.preflight-modal-enter-active .preflight-result-modal,
-.preflight-modal-leave-active .preflight-result-modal {
+.preflight-modal-enter-active :is(.preflight-result-modal, .preflight-report-modal),
+.preflight-modal-leave-active :is(.preflight-result-modal, .preflight-report-modal) {
   transition:
     opacity var(--dur-fast) ease,
     transform var(--dur-fast) ease;
@@ -3000,13 +3152,13 @@ button:disabled {
 
 .preflight-modal-enter-from,
 .preflight-modal-leave-to,
-.preflight-modal-enter-from .preflight-result-modal,
-.preflight-modal-leave-to .preflight-result-modal {
+.preflight-modal-enter-from :is(.preflight-result-modal, .preflight-report-modal),
+.preflight-modal-leave-to :is(.preflight-result-modal, .preflight-report-modal) {
   opacity: 0;
 }
 
-.preflight-modal-enter-from .preflight-result-modal,
-.preflight-modal-leave-to .preflight-result-modal {
+.preflight-modal-enter-from :is(.preflight-result-modal, .preflight-report-modal),
+.preflight-modal-leave-to :is(.preflight-result-modal, .preflight-report-modal) {
   transform: translateY(12px) scale(0.985);
 }
 
@@ -3300,73 +3452,10 @@ button:disabled {
 
 .preflight-issue-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s3);
-}
-
-.preflight-issue-card {
-  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s2);
-  padding: var(--s4);
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-left: 3px solid #70d5fa;
-  border-radius: var(--r-sm);
 }
 
-.preflight-issue-card[data-severity='BLOCKER'],
-.preflight-issue-card[data-severity='HIGH'] {
-  border-left-color: var(--bili-pink);
-}
-
-.preflight-issue-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  color: #a9bacb;
-  font-family: var(--font-code);
-  font-size: var(--fs-2xs);
-}
-
-.preflight-issue-meta span {
-  color: #fff;
-  font-weight: var(--fw-bold);
-}
-
-.preflight-issue-meta small {
-  margin-left: auto;
-}
-
-.preflight-issue-card h6 {
-  margin: 0;
-  color: #fff;
-  font-size: var(--fs-md);
-}
-
-.preflight-issue-card > p,
-.preflight-issue-action p {
-  margin: 0;
-  color: #cbd6e0;
-  font-size: var(--fs-xs);
-  line-height: 1.65;
-}
-
-.preflight-issue-action {
-  padding-top: var(--s2);
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.preflight-issue-action span {
-  color: #70d5fa;
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-bold);
-}
-
-.preflight-affected-personas {
-  color: #ffcf78 !important;
-}
-
-.preflight-issue-decisions,
 .preflight-edit-actions {
   display: flex;
   align-items: center;
@@ -3415,13 +3504,12 @@ button:disabled {
   opacity: 0.55;
 }
 
-.preflight-inline-reason,
-.preflight-decision-note {
+.preflight-inline-reason {
   display: grid;
   gap: var(--s2);
   padding: var(--s3);
-  background: rgba(4, 13, 22, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
   border-radius: var(--r-sm);
 }
 
@@ -3431,9 +3519,9 @@ button:disabled {
   box-sizing: border-box;
   padding: 9px 10px;
   resize: vertical;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   font: inherit;
   font-size: var(--fs-xs);
@@ -3441,27 +3529,14 @@ button:disabled {
 }
 
 .preflight-inline-reason textarea:focus {
-  border-color: #70d5fa;
-  outline: 2px solid rgba(112, 213, 250, 0.16);
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-ring);
 }
 
 .preflight-inline-reason > div {
   display: flex;
   justify-content: flex-end;
   gap: var(--s2);
-}
-
-.preflight-decision-note span {
-  color: #ffcf78;
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-bold);
-}
-
-.preflight-decision-note p {
-  margin: 0;
-  color: #cbd6e0;
-  font-size: var(--fs-2xs);
-  line-height: 1.55;
 }
 
 .preflight-edit-list {
@@ -3836,7 +3911,6 @@ button:disabled {
   .preflight-signal-strip,
   .preflight-review-facts,
   .preflight-audience-grid,
-  .preflight-issue-list,
   .preflight-frame-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3928,8 +4002,8 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .preflight-modal-enter-active,
   .preflight-modal-leave-active,
-  .preflight-modal-enter-active .preflight-result-modal,
-  .preflight-modal-leave-active .preflight-result-modal {
+  .preflight-modal-enter-active :is(.preflight-result-modal, .preflight-report-modal),
+  .preflight-modal-leave-active :is(.preflight-result-modal, .preflight-report-modal) {
     transition: none;
   }
 }
@@ -4014,48 +4088,285 @@ button:disabled {
   background-image: none;
 }
 
+/* 右栏自己带内边距：全局重置把面板 padding 压成上下 22px，内容会贴着栏边。 */
+body .workbench-content .creator-workbench-shell .preflight-review-panel {
+  padding: var(--s5) var(--s5) var(--s7);
+}
+
+/* 观众反馈原来是个 details，全局规则给它加了 18px 外边距和上下边框；放进窄栏后
+   这组留白会把一屏切成两段，这里直接取消。 */
+body .workbench-content .creator-workbench-shell .preflight-audience-section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* ===== 试映报告：右栏浅色版 =====
+   原实现是深色海报底 + 浅色字。外层布局把底色清成透明后，浅色字直接落在白底上，
+   正文对比度只剩 1.4:1，这就是「字太淡」的来源。这里统一改回正文色板。 */
 .preflight-report {
-  color: #eef2f5;
-  background: #27323c;
-  background-image: none;
-  border-color: #3d4a55;
+  color: var(--text);
+  background: none;
+  border-color: var(--border);
 }
 
 .preflight-report-head span,
-.preflight-completion-card span,
-.preflight-section-title span,
-.preflight-audience-card dt,
-.preflight-issue-action span,
-.preflight-edit-card header span,
-.preflight-issue-seek {
-  color: #91d2e8;
+.preflight-section-title span {
+  color: var(--accent);
+}
+
+.preflight-report-head h5,
+.preflight-section-title h6 {
+  color: var(--ink);
 }
 
 .preflight-report-head > strong {
-  color: #ffd6a0;
-  background: rgba(180, 83, 9, 0.18);
-  border-color: rgba(255, 214, 160, 0.3);
+  color: var(--warn);
+  background: rgba(180, 83, 9, 0.08);
+  border-color: rgba(180, 83, 9, 0.24);
 }
 
 .preflight-completion-card {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--accent-tint);
+  border-color: rgba(53, 91, 219, 0.18);
 }
 
-.preflight-audience-card,
-.preflight-issue-card,
+.preflight-completion-card strong {
+  color: var(--ink);
+}
+
+.preflight-completion-card p {
+  color: var(--text);
+}
+
+.preflight-section-title small,
+.preflight-report-empty {
+  color: var(--muted);
+}
+
+/* ── 三类观众：右栏只留三行摘要，完整反馈进弹窗 ─────────────── */
+.preflight-audience-summary {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preflight-audience-summary li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 2px var(--s2);
+  padding: 9px var(--s3) 10px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-sm);
+}
+
+.preflight-audience-summary li[data-persona='TARGET'] {
+  border-left-color: var(--warn);
+}
+
+.preflight-audience-summary li[data-persona='CORE_FAN'] {
+  border-left-color: var(--ok);
+}
+
+.preflight-persona {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.preflight-audience-summary small {
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--fs-2xs);
+}
+
+.preflight-audience-summary p {
+  display: -webkit-box;
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ── 问题确认：单列可点行，详情与决策在弹窗里 ──────────────── */
+.preflight-issue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  width: 100%;
+  padding: var(--s3);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.preflight-issue-row:hover {
+  background: var(--surface-sub);
+  border-color: var(--border-strong);
+}
+
+.preflight-issue-row[data-severity='BLOCKER'],
+.preflight-issue-row[data-severity='HIGH'] {
+  border-left-color: var(--danger);
+}
+
+.preflight-issue-row[data-disposition='ACCEPTED'] {
+  border-left-color: var(--ok);
+}
+
+.preflight-issue-row[data-disposition='IGNORED'] {
+  border-left-color: var(--muted);
+}
+
+.preflight-issue-row-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.preflight-issue-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+  font-family: var(--font-code);
+  font-size: var(--fs-2xs);
+}
+
+.preflight-issue-row-meta b {
+  color: var(--danger);
+  font-family: var(--font-body);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+}
+
+.preflight-issue-row[data-severity='MEDIUM'] .preflight-issue-row-meta b,
+.preflight-issue-row[data-severity='LOW'] .preflight-issue-row-meta b {
+  color: var(--warn);
+}
+
+.preflight-issue-row strong {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.preflight-issue-row-state {
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+}
+
+.preflight-issue-row[data-disposition='ACCEPTED'] .preflight-issue-row-state {
+  color: var(--ok);
+}
+
+.preflight-issue-row[data-disposition='IGNORED'] .preflight-issue-row-state {
+  color: var(--muted);
+}
+
+.preflight-issue-row-arrow {
+  flex: none;
+  color: var(--faint);
+}
+
+/* 全局规则给这两个列表加了 520px 内部滚动，栏里再套一层滚动相当于两个滚动条抢鼠标；
+   在同一栏里滚动整栏就够了。 */
+body .workbench-content .creator-workbench-shell
+  :is(.preflight-issue-list, .preflight-edit-list) {
+  max-height: none;
+  overflow: visible;
+}
+
+/* ── 修改清单：浅色卡片，动作行贴底对齐 ────────────────────── */
+body .workbench-content .creator-workbench-shell .preflight-edit-card {
+  padding: var(--s3) var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
 .preflight-edit-card {
-  background: rgba(255, 255, 255, 0.045);
-  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
 }
 
-.preflight-audience-card[data-persona='CORE_FAN'] {
-  border-top-color: #68b984;
+.preflight-edit-card[data-status='IN_PROGRESS'] {
+  border-color: var(--accent);
 }
 
-.preflight-issue-card[data-severity='BLOCKER'],
-.preflight-issue-card[data-severity='HIGH'] {
-  border-left-color: #e07777;
+.preflight-edit-card h6 {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.preflight-edit-card p,
+.preflight-edit-card > small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.preflight-edit-card header span {
+  color: var(--accent);
+}
+
+.preflight-edit-card header time {
+  color: var(--faint);
+}
+
+.preflight-edit-note {
+  color: var(--warn) !important;
+}
+
+.preflight-issue-seek {
+  color: var(--accent);
+}
+
+.preflight-issue-seek:hover {
+  color: var(--accent-hover);
+}
+
+.preflight-issue-seek:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.preflight-human-review {
+  color: var(--warn);
+}
+
+/* 文字按钮原本是白底上的浅灰字（几乎不可见），改成正文色 + 实边 */
+.preflight-text-button {
+  color: var(--muted);
+  border-color: var(--border-strong);
+}
+
+.preflight-text-button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--muted);
 }
 
 .preflight-compact-primary {
@@ -4068,6 +4379,140 @@ button:disabled {
   color: #fff;
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+}
+
+/* ── 详情弹窗 ──────────────────────────────────────────────── */
+.preflight-report-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(84vh, 780px);
+  overflow: hidden;
+  outline: none;
+}
+
+.preflight-report-modal .creator-result-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 正文沿用弹窗自身的 18px 内边距：单独再加 24px 会让正文比标题多缩进一截。 */
+.preflight-report-modal-body {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s1) var(--s2) 0 0;
+}
+
+.preflight-report-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3) var(--s4);
+  margin: 0;
+  padding: var(--s3) var(--s4);
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.preflight-report-facts dt {
+  color: var(--faint);
+  font-size: var(--fs-2xs);
+}
+
+.preflight-report-facts dd {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.preflight-report-desc {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-base);
+  line-height: 1.72;
+}
+
+.preflight-report-suggest {
+  display: grid;
+  gap: 6px;
+  padding: var(--s3) var(--s4);
+  background: var(--accent-tint);
+  border: 1px solid rgba(53, 91, 219, 0.16);
+  border-radius: var(--r-sm);
+}
+
+.preflight-report-suggest span {
+  color: var(--accent-strong);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+}
+
+.preflight-report-suggest p {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+
+.preflight-report-seek {
+  display: flex;
+}
+
+.preflight-ignored-note strong {
+  color: var(--warn);
+  font-size: var(--fs-sm);
+}
+
+.preflight-ignored-note p {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+/* 弹窗里的三类观众卡片恢复成浅色，单列纵向排 */
+.preflight-audience-grid--modal {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.preflight-audience-card {
+  background: var(--surface);
+  border-color: var(--border);
+  border-top-color: var(--accent);
+}
+
+.preflight-audience-card[data-persona='TARGET'] {
+  border-top-color: var(--warn);
+}
+
+.preflight-audience-card[data-persona='CORE_FAN'] {
+  border-top-color: var(--ok);
+}
+
+.preflight-audience-card header span {
+  color: var(--ink);
+}
+
+.preflight-audience-card header small {
+  color: var(--muted);
+}
+
+.preflight-audience-card > p {
+  color: var(--text);
+}
+
+.preflight-audience-card dl div {
+  border-top-color: var(--border);
+}
+
+.preflight-audience-card dt {
+  color: var(--accent);
+}
+
+.preflight-audience-card dd {
+  color: var(--text);
 }
 
 .preflight-modal-status,

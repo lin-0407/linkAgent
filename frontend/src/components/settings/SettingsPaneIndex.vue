@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive } from 'vue'
 import { Database, RefreshCw } from '@lucide/vue'
 import { errorText } from '@/utils/error'
 import {
@@ -181,9 +181,10 @@ async function loadAll() {
 }
 
 let statusTimer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  void loadAll()
-  // 后台索引会分批补齐，面板每 30 秒静默对齐一次状态；页面不可见时不打请求。
+
+// 面板被 KeepAlive 缓存后，切走时定时器必须停：否则在别的设置页里还在每 30 秒打五个接口。
+function startPolling() {
+  if (statusTimer) return
   statusTimer = setInterval(() => {
     if (document.visibilityState === 'hidden') return
     for (const group of GROUPS) {
@@ -191,9 +192,26 @@ onMounted(() => {
       if (!panel.loading) void loadStatus(group)
     }
   }, 30_000)
+}
+
+function stopPolling() {
+  if (!statusTimer) return
+  clearInterval(statusTimer)
+  statusTimer = undefined
+}
+
+onMounted(() => {
+  void loadAll()
+  startPolling()
+})
+onActivated(() => {
+  startPolling()
+})
+onDeactivated(() => {
+  stopPolling()
 })
 onBeforeUnmount(() => {
-  if (statusTimer) clearInterval(statusTimer)
+  stopPolling()
 })
 </script>
 
@@ -221,25 +239,6 @@ onBeforeUnmount(() => {
             <strong>{{ group.title }}</strong>
             <span>{{ group.note }}</span>
           </div>
-          <div class="st-card-actions">
-            <button
-              type="button"
-              class="st-btn st-btn--sm"
-              :disabled="panelOf(group).loading"
-              @click="loadStatus(group)"
-            >
-              {{ panelOf(group).loading ? '刷新中…' : '刷新状态' }}
-            </button>
-            <button
-              type="button"
-              class="st-btn st-btn--sm st-btn--primary"
-              :disabled="panelOf(group).indexing || !panelOf(group).status?.vectorStoreReady"
-              @click="rebuild(group)"
-            >
-              <Database :size="13" :stroke-width="1.8" aria-hidden="true" />
-              {{ panelOf(group).indexing ? group.indexingLabel : group.rebuildLabel }}
-            </button>
-          </div>
         </div>
 
         <div class="st-card-body">
@@ -248,7 +247,7 @@ onBeforeUnmount(() => {
             <span>{{ panelOf(group).statusError }}</span>
           </div>
 
-          <div v-else-if="panelOf(group).status" class="st-row-controls" style="flex-wrap: wrap">
+          <div v-else-if="panelOf(group).status" class="st-chip-row">
             <span
               v-for="chip in group.chips(panelOf(group).status!)"
               :key="chip.text"
@@ -261,7 +260,7 @@ onBeforeUnmount(() => {
 
           <p v-else class="st-note">正在读取索引状态…</p>
 
-          <div v-if="panelOf(group).result" class="st-alert st-alert--success" style="margin-top: 12px">
+          <div v-if="panelOf(group).result" class="st-alert st-alert--success st-mt-3">
             <strong>本批处理完成</strong>
             <span>
               本次索引 {{ panelOf(group).result!.indexedCount }} 条<template
@@ -269,17 +268,36 @@ onBeforeUnmount(() => {
               >，失败 {{ panelOf(group).result!.failedCount }} 条</template>。
             </span>
           </div>
-          <div v-if="panelOf(group).error" class="st-alert st-alert--error" style="margin-top: 12px">
+          <div v-if="panelOf(group).error" class="st-alert st-alert--error st-mt-3">
             <strong>重建失败</strong>
             <span>{{ panelOf(group).error }}</span>
           </div>
           <ul
             v-if="panelOf(group).result && panelOf(group).result!.warnings.length"
-            class="st-note"
-            style="margin-top: 10px; padding-left: 18px"
+            class="st-note st-warning-list"
           >
             <li v-for="(warning, idx) in panelOf(group).result!.warnings" :key="idx">{{ warning }}</li>
           </ul>
+        </div>
+
+        <div class="st-card-foot">
+          <button
+            type="button"
+            class="st-btn st-btn--sm st-btn--quiet"
+            :disabled="panelOf(group).loading"
+            @click="loadStatus(group)"
+          >
+            {{ panelOf(group).loading ? '刷新中…' : '刷新状态' }}
+          </button>
+          <button
+            type="button"
+            class="st-btn st-btn--sm st-btn--primary"
+            :disabled="panelOf(group).indexing || !panelOf(group).status?.vectorStoreReady"
+            @click="rebuild(group)"
+          >
+            <Database :size="13" :stroke-width="1.8" aria-hidden="true" />
+            {{ panelOf(group).indexing ? group.indexingLabel : group.rebuildLabel }}
+          </button>
         </div>
       </article>
     </div>

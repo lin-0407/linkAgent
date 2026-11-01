@@ -11,8 +11,9 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-popover);
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: var(--s5);
   background: rgba(18, 22, 33, 0.38);
   backdrop-filter: blur(2px);
@@ -21,6 +22,8 @@
 .st-dialog {
   display: flex;
   flex-direction: column;
+  /* min-width: 0 让窄屏下能真正收缩，否则内部导航的 min-content 会把弹窗顶出视口 */
+  min-width: 0;
   width: min(1000px, calc(100vw - 48px));
   height: min(760px, calc(100vh - 56px));
   overflow: hidden;
@@ -105,6 +108,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s1);
+  min-width: 0;
   min-height: 0;
   padding: var(--s3) var(--s2) var(--s3) var(--s3);
   overflow-y: auto;
@@ -342,6 +346,22 @@
   padding: 0;
 }
 
+/* 卡片底部操作条：维护类操作（刷新 / 重建）放这里，避免挤占标题行 */
+.st-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: 10px var(--s4);
+  border-top: 1px solid var(--border);
+}
+
+.st-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .st-section-label {
   margin: 0 0 calc(var(--s1) * -1);
   color: var(--faint);
@@ -386,7 +406,7 @@
 }
 
 .st-row-key {
-  color: var(--faint);
+  color: var(--muted);
   font-family: var(--font-code);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-regular);
@@ -609,12 +629,14 @@
 
 .st-grid-2 {
   display: grid;
+  align-items: start;
   gap: var(--s3) var(--s4);
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .st-field {
   display: grid;
+  align-content: start;
   gap: 6px;
   min-width: 0;
 }
@@ -700,8 +722,8 @@
 
 .st-hint {
   margin: 0;
-  color: var(--faint);
-  font-size: var(--fs-2xs);
+  color: var(--muted);
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 
@@ -760,7 +782,8 @@
 .st-option.is-active {
   background: linear-gradient(180deg, rgba(53, 91, 219, 0.04), transparent 60%);
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  /* 用内阴影加粗描边，不改变盒子尺寸，避免选中态比未选中态高 1px */
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .st-option-head {
@@ -895,6 +918,26 @@
   line-height: 1.6;
 }
 
+/* 少量排版工具类：替代散落的行内样式，保证同一间距只有一个来源 */
+.st-mt-2 {
+  margin-top: var(--s2);
+}
+
+.st-mt-3 {
+  margin-top: var(--s3);
+}
+
+.st-wrap {
+  overflow-wrap: anywhere;
+}
+
+.st-warning-list {
+  display: grid;
+  gap: 4px;
+  margin: var(--s2) 0 0;
+  padding-left: 18px;
+}
+
 .st-empty {
   display: grid;
   gap: var(--s2);
@@ -902,6 +945,24 @@
   padding: var(--s6) var(--s4);
   color: var(--muted);
   text-align: center;
+}
+
+.st-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--s1);
+  color: var(--faint);
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+}
+
+.st-empty strong {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
 }
 
 .st-empty p {
@@ -948,15 +1009,30 @@
 
 .st-stat-desc {
   margin: 0;
-  color: var(--faint);
-  font-size: var(--fs-2xs);
+  color: var(--muted);
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 
+.st-stat-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .st-stat-key {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
   color: var(--faint);
   font-family: var(--font-code);
   font-size: var(--fs-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── 计费表 ────────────────────────────────────────────────── */
@@ -1058,16 +1134,18 @@
   transform: translateY(10px) scale(0.99);
 }
 
-/* 切页只做极轻的位移，避免每次点导航都像换了个应用 */
-.st-pane-enter-active {
-  transition:
-    opacity var(--dur-fast) ease,
-    transform var(--dur-fast) var(--ease);
+/* 切页只做一次极轻的入场动画。
+   刻意不用 <Transition> 也不用 fill-mode: both：整页替换不该依赖动画是否执行成功。
+   动画被浏览器跳过（后台标签页、减少动效）时，面板保持正常可见，不会停在 opacity:0。 */
+.st-pane {
+  animation: st-pane-in var(--dur-base) var(--ease);
 }
 
-.st-pane-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
+@keyframes st-pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 
 /* ── 窄屏 ──────────────────────────────────────────────────── */
@@ -1172,8 +1250,16 @@
   .st-fade-enter-active,
   .st-fade-leave-active,
   .st-fade-enter-active .st-dialog,
-  .st-fade-leave-active .st-dialog,
-  .st-pane-enter-active {
+  .st-fade-leave-active .st-dialog {
+    transition: none;
+  }
+
+  .st-pane {
+    animation: none;
+  }
+
+  .st-switch,
+  .st-switch i {
     transition: none;
   }
 }

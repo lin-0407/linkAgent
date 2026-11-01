@@ -54,17 +54,38 @@ public final class LlmUsageContext {
         return new UsageScope(previous);
     }
 
+    /**
+     * 请求级入口：只建立追踪字段，不声明场景。
+     * <p>
+     * 由 HTTP 过滤器在请求线程上调用，scene 仍交给业务层用 {@link #scene(String)} 声明，
+     * 避免把「哪个接口」误当成「哪段业务」。
+     */
+    public static UsageScope openRequest(String taskId, String traceId, String requestId) {
+        LlmUsageContext previous = CURRENT.get();
+        LlmUsageContext next = new LlmUsageContext(
+                firstNonBlank(taskId, previous == null ? null : previous.taskId),
+                resolveId(traceId, previous == null ? null : previous.traceId),
+                resolveId(requestId, previous == null ? null : previous.requestId),
+                previous == null ? null : previous.scene,
+                previous == null ? null : previous.workflowSessionId,
+                previous == null ? null : previous.workflowStepId,
+                previous == null ? null : previous.workflowStepName,
+                previous == null ? null : previous.workflowStage
+        );
+        CURRENT.set(next);
+        return new UsageScope(previous);
+    }
+
     public static UsageScope open(String taskId, String scene) {
         LlmUsageContext previous = CURRENT.get();
-        String traceId = previous == null || previous.traceId == null ? UUID.randomUUID().toString() : previous.traceId;
-        String requestId = previous == null || previous.requestId == null ? UUID.randomUUID().toString() : previous.requestId;
         String resolvedScene = previous != null && previous.workflowStepId != null && previous.scene != null
                 ? previous.scene
                 : scene;
         LlmUsageContext next = new LlmUsageContext(
-                taskId,
-                traceId,
-                requestId,
+                // taskId 为空时继承上层：业务方法普遍只传场景，覆盖成 null 会让整条链路丢掉任务归属。
+                firstNonBlank(taskId, previous == null ? null : previous.taskId),
+                resolveId(null, previous == null ? null : previous.traceId),
+                resolveId(null, previous == null ? null : previous.requestId),
                 resolvedScene,
                 previous == null ? null : previous.workflowSessionId,
                 previous == null ? null : previous.workflowStepId,
@@ -94,20 +115,29 @@ public final class LlmUsageContext {
                                               String workflowStage,
                                               String scene) {
         LlmUsageContext previous = CURRENT.get();
-        String traceId = previous == null || previous.traceId == null ? UUID.randomUUID().toString() : previous.traceId;
-        String requestId = previous == null || previous.requestId == null ? UUID.randomUUID().toString() : previous.requestId;
         LlmUsageContext next = new LlmUsageContext(
-                taskId,
-                traceId,
-                requestId,
+                firstNonBlank(taskId, previous == null ? null : previous.taskId),
+                resolveId(null, previous == null ? null : previous.traceId),
+                resolveId(null, previous == null ? null : previous.requestId),
                 scene,
-                workflowSessionId,
-                workflowStepId,
-                workflowStepName,
-                workflowStage
+                firstNonBlank(workflowSessionId, previous == null ? null : previous.workflowSessionId),
+                firstNonBlank(workflowStepId, previous == null ? null : previous.workflowStepId),
+                firstNonBlank(workflowStepName, previous == null ? null : previous.workflowStepName),
+                firstNonBlank(workflowStage, previous == null ? null : previous.workflowStage)
         );
         CURRENT.set(next);
         return new UsageScope(previous);
+    }
+
+    /** 优先取显式值，缺省沿用上层；两边都为空时生成新 ID。 */
+    private static String resolveId(String preferred, String fallback) {
+        String resolved = firstNonBlank(preferred, fallback);
+        return resolved == null ? UUID.randomUUID().toString() : resolved;
+    }
+
+    private static String firstNonBlank(String preferred, String fallback) {
+        String trimmed = TextUtil.trimToNull(preferred);
+        return trimmed != null ? trimmed : TextUtil.trimToNull(fallback);
     }
 
     public String taskId() {

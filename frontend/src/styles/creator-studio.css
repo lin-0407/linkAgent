@@ -3989,26 +3989,6 @@ body .scene-drawer .scene-text-preview strong {
   font-size: 12px;
 }
 
-/* 设置面板里的密钥配置 */
-.settings-body > .provider-settings {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-size: 13px;
-}
-.settings-body > .provider-settings > summary {
-  padding: 14px 0 10px;
-  color: var(--ink);
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 500;
-}
-.settings-body > .provider-settings form {
-  display: grid;
-  gap: 12px;
-  margin-top: 8px;
-}
-
 /* 侧栏折叠 */
 .creator-workbench-shell:has(.studio-sidebar.is-collapsed) {
   grid-template-columns: 56px minmax(0, 1fr);

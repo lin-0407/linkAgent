@@ -3,6 +3,7 @@ package com.link.linkagent.knowledge.service;
 import com.link.linkagent.knowledge.model.ReferenceVideoImportRequest;
 import com.link.linkagent.knowledge.model.ReferenceVideoItemRecord;
 import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.prompt.service.PromptService;
 import com.link.linkagent.util.TextUtil;
 import org.slf4j.Logger;
@@ -214,7 +215,10 @@ public class KnowledgeReferenceCleaningService {
         }
         try {
             String userPrompt = buildSummaryUserPrompt(title, quality);
-            String summary = llmService.chat(promptService.get("reference_cleaning.system"), userPrompt);
+            String summary;
+            try (var usage = LlmUsageContext.scene("案例亮点摘要")) {
+                summary = llmService.chat(promptService.get("reference_cleaning.system"), userPrompt);
+            }
             return TextUtil.trimToNull(summary);
         } catch (Exception exception) {
             log.warn("生成案例亮点摘要失败，highlight_summary 置空（不影响导入与子表落库）。title={}", title, exception);

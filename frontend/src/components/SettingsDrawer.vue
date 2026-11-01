@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue'
+import { computed, nextTick, ref, watch, type Component } from 'vue'
 import { errorText } from '@/utils/error'
 import {
   Activity,
@@ -10,7 +10,6 @@ import {
   KeyRound,
   Settings2,
   SlidersHorizontal,
-  Sparkles,
   Wallet,
   X,
 } from '@lucide/vue'
@@ -73,6 +72,7 @@ interface PaneItem {
 }
 
 const activePane = ref<PaneKey>('general')
+const scrollRef = ref<HTMLElement | null>(null)
 
 const dynamicToggles = computed(() => settings.value?.dynamicToggles ?? [])
 const dynamicValues = computed(() => settings.value?.dynamicValues ?? [])
@@ -124,9 +124,15 @@ const railGroups = computed<{ label: string; items: PaneItem[] }[]>(() => {
 })
 
 // 关掉开发者模式时，如果正停在一个工程页，必须回到通用页，否则右侧会渲染出空面板。
-watch(developerMode, (enabled) => {
+watch(developerMode, () => {
   const current = railGroups.value.flatMap((group) => group.items).find((item) => item.key === activePane.value)
   if (!current) activePane.value = 'general'
+})
+
+// 换页必须回到顶部：长页（索引 / 提示词）滚到底后切页，不重置会让新页直接停在半截。
+watch(activePane, async () => {
+  await nextTick()
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
 })
 
 // immediate：抽屉按需挂载（首次打开才加载组件），挂载瞬间 open 已经是 true，
@@ -289,7 +295,9 @@ const { dialogRef, handleDialogKeydown } = useModalDialog(open, closeDrawer)
             </nav>
 
             <main class="st-main">
-              <div class="st-scroll">
+              <div ref="scrollRef" class="st-scroll">
+                <!-- 缓存已打开过的设置页：切页回来不该丢掉没保存的表单输入 -->
+                <KeepAlive>
                   <SettingsPaneGeneral
                     v-if="activePane === 'general'"
                     key="general"
@@ -349,6 +357,7 @@ const { dialogRef, handleDialogKeydown } = useModalDialog(open, closeDrawer)
                   <SettingsPaneLlm v-else-if="activePane === 'llm'" key="llm" />
 
                   <SettingsPanePrompts v-else-if="activePane === 'prompts'" key="prompts" />
+                </KeepAlive>
               </div>
             </main>
           </div>

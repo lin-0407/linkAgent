@@ -94,6 +94,43 @@ class BillingExchangeRateTest {
     }
 
     @Test
+    void failedRefreshRecordsReadableReasonForSettingsPanel() {
+        status.set(503);
+        var rates = new LiveBillingExchangeRate(properties, fallback);
+
+        var rate = rates.refresh();
+
+        assertThat(rate.source()).isEqualTo(BillingExchangeRate.Source.CONFIG_FALLBACK);
+        // 只记异常类名等于没记：设置页要能直接显示「HTTP 503 / 连接超时（5s）」这类原因
+        assertThat(rates.lastError()).isEqualTo("HTTP 503");
+        assertThat(rates.lastFailureAt()).isNotNull();
+    }
+
+    @Test
+    void parseFailureKeepsItsOwnMessage() {
+        body.set("{\"result\":\"success\",\"rates\":{\"JPY\":150}}");
+        var rates = new LiveBillingExchangeRate(properties, fallback);
+
+        rates.refresh();
+
+        assertThat(rates.lastError()).isEqualTo("汇率响应缺少 CNY");
+    }
+
+    @Test
+    void successfulRefreshClearsRecordedFailure() {
+        var rates = new LiveBillingExchangeRate(properties, fallback);
+        status.set(500);
+        rates.refresh();
+
+        status.set(200);
+        var rate = rates.refresh();
+
+        assertThat(rate.source()).isEqualTo(BillingExchangeRate.Source.LIVE);
+        assertThat(rates.lastError()).isNull();
+        assertThat(rates.lastFailureAt()).isNull();
+    }
+
+    @Test
     void disabledSourceUsesConfiguredRateWithoutRequest() {
         properties.setEnabled(false);
         var rates = new LiveBillingExchangeRate(properties, fallback);

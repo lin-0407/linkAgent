@@ -240,6 +240,9 @@ public class RuntimeSettingService {
         return new BillingSettingsResponse(fx, rate.source().name(),
                 rate.fetchedAt() == null ? "尚未获取" : DateTimeFormatter.ISO_INSTANT.format(rate.fetchedAt()),
                 rate.source() != BillingExchangeRate.Source.LIVE, note,
+                exchangeRate.lastError(),
+                exchangeRate.lastFailureAt() == null
+                        ? null : DateTimeFormatter.ISO_INSTANT.format(exchangeRate.lastFailureAt()),
                 List.of(
                         range("voice", "配音 TTS", "每 1000 字符",
                                 voiceProperties.getUsdPerMillionCharacters().divide(new BigDecimal("1000"),

@@ -16,6 +16,19 @@ public interface BillingExchangeRate {
     /** 强制同步刷新；设置面板的“刷新汇率”使用，业务路径不调用。 */
     Rate refresh();
 
+    /**
+     * 最近一次刷新失败的原因（已转成可读文案），成功或从未失败时为 null。
+     * 只用于设置页展示，业务计价不读它：计价只关心折算率本身。
+     */
+    default String lastError() {
+        return null;
+    }
+
+    /** 最近一次失败时间；从未失败为 null。 */
+    default Instant lastFailureAt() {
+        return null;
+    }
+
     record Rate(BigDecimal usdToCny, Instant fetchedAt, Source source) {
     }
 

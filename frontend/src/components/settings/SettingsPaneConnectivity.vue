@@ -52,22 +52,24 @@ function badgeClass(status: string) {
       <div v-if="items.length" class="st-stats">
         <article v-for="item in items" :key="item.key" class="st-stat">
           <span class="st-stat-label">
-            {{ item.name }}
+            <span class="st-stat-name">{{ item.name }}</span>
             <span class="st-badge" :class="badgeClass(item.status)">
               <i class="st-dot" aria-hidden="true"></i>
               {{ statusText[item.status] ?? item.status }}
             </span>
           </span>
-          <p class="st-stat-desc" style="font-size: var(--fs-xs); color: var(--muted)">
-            {{ item.message }}
-          </p>
+          <p class="st-stat-desc">{{ item.message }}</p>
         </article>
       </div>
 
       <div v-else class="st-card">
         <div class="st-card-body">
           <div class="st-empty">
-            <p>还没有检测结果。点击右上角“检测连接”，查看各依赖的实时状态。</p>
+            <span class="st-empty-icon">
+              <Activity :size="18" :stroke-width="1.7" aria-hidden="true" />
+            </span>
+            <strong>还没有检测结果</strong>
+            <p>点击右上角“检测连接”，查看 MySQL、Redis、向量库与模型 Bean 的实时状态。</p>
           </div>
         </div>
       </div>

@@ -8,6 +8,7 @@ import com.link.linkagent.creator.profile.mapper.CreatorProfileMapper;
 import com.link.linkagent.creator.profile.model.CreatorEventRecord;
 import com.link.linkagent.creator.profile.model.CreatorProfileRecord;
 import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.prompt.service.PromptService;
 import com.link.linkagent.util.TextUtil;
 import org.slf4j.Logger;
@@ -326,10 +327,13 @@ public class CreatorProfileService {
                 "preferenceSummary", preferenceSummary
         ));
         try {
-            String rawOutput = llmService.chat(
-                    promptService.get("creator_profile.init.system"),
-                    userPrompt
-            );
+            String rawOutput;
+            try (var usage = LlmUsageContext.scene("创作者画像生成")) {
+                rawOutput = llmService.chat(
+                        promptService.get("creator_profile.init.system"),
+                        userPrompt
+                );
+            }
             // LLM 返回 JSON 格式：{ "styleTags": [...], "toneGuide": "...", "audienceView": "..." }
             // 解析失败不保存半套画像，初始画像降级为空占位
             if (!parseProfileOutput(profile, rawOutput)) {
@@ -396,10 +400,13 @@ public class CreatorProfileService {
                     "recentEvents", eventsSummary
             ));
             try {
-                String rawOutput = llmService.chat(
-                        promptService.get("creator_profile.update.system"),
-                        userPrompt
-                );
+                String rawOutput;
+                try (var usage = LlmUsageContext.scene("创作者画像更新")) {
+                    rawOutput = llmService.chat(
+                            promptService.get("creator_profile.update.system"),
+                            userPrompt
+                    );
+                }
                 if (!parseProfileOutput(currentProfile, rawOutput)) {
                     return;
                 }

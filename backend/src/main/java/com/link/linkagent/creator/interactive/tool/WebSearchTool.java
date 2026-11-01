@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.tool.Tool;
 import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.util.TextUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -96,10 +97,15 @@ public class WebSearchTool implements Tool {
             LLMService llmService) {
         this(bingBaseUrl, duckDuckGoBaseUrl,
                 compressionEnabled
-                        ? (systemPrompt, userMessage) -> llmService.chatWithModel(
-                                TextUtil.trimToDefault(compressionModel, "deepseek-v4-flash"),
-                                systemPrompt,
-                                userMessage)
+                        ? (systemPrompt, userMessage) -> {
+                            // 压缩是独立花费：标注场景后能与「Agent 对话」分开核算。
+                            try (var usage = LlmUsageContext.scene("网页正文压缩")) {
+                                return llmService.chatWithModel(
+                                        TextUtil.trimToDefault(compressionModel, "deepseek-v4-flash"),
+                                        systemPrompt,
+                                        userMessage);
+                            }
+                        }
                         : null);
     }
 

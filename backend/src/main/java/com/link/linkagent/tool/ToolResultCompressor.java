@@ -1,6 +1,7 @@
 package com.link.linkagent.tool;
 
 import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,7 +88,12 @@ public class ToolResultCompressor {
         }
         try {
             String input = TextUtil.abbreviate(result, COMPRESSION_INPUT_MAX_LENGTH);
-            String compressed = llmService.chatWithModel(compressionModel, COMPRESSION_SYSTEM_PROMPT, input);
+            // 单独标注场景：压缩调用发生在 Agent 循环内，若沿用它就会和主推理混在一起，
+            // 看不出「这一轮有多少钱花在搬运工具结果上」。
+            String compressed;
+            try (LlmUsageContext.UsageScope ignored = LlmUsageContext.scene("工具结果压缩")) {
+                compressed = llmService.chatWithModel(compressionModel, COMPRESSION_SYSTEM_PROMPT, input);
+            }
             if (TextUtil.isBlank(compressed)) {
                 return result;
             }

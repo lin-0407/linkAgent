@@ -45,9 +45,14 @@ export interface BillingSettings {
   usdToCny: number | string
   /** LIVE / CACHED / CONFIG_FALLBACK */
   source: string
+  /** 本地成功获取时间；从未成功时为「尚未获取」 */
   fetchedAt: string
   stale: boolean
   note: string
+  /** 最近一次刷新失败的原因（如「连接超时（5s）」「HTTP 503」），成功时为 null */
+  lastError?: string | null
+  /** 最近一次失败时间（ISO instant），从未失败为 null */
+  lastFailureAt?: string | null
   ranges: PriceRange[]
 }
 

@@ -3,6 +3,7 @@ package com.link.linkagent.controller;
 import com.link.linkagent.dto.ChatRequest;
 import com.link.linkagent.dto.ChatResponse;
 import com.link.linkagent.llm.LLMService;
+import com.link.linkagent.llm.usage.LlmUsageContext;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -55,7 +56,10 @@ public class ChatController {
      */
     @PostMapping("/chat")
     public ChatResponse chat(@Valid @RequestBody ChatRequest request) {
-        String reply = llmService.chat(request.message());
-        return new ChatResponse(reply);
+        // 纯 LLM 入口没有工作流，场景固定为「通用对话」；task/trace 由请求过滤器带入。
+        try (var usage = LlmUsageContext.scene("通用对话")) {
+            String reply = llmService.chat(request.message());
+            return new ChatResponse(reply);
+        }
     }
 }

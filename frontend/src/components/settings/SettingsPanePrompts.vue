@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RefreshCw } from '@lucide/vue'
+import { FileCode2, RefreshCw } from '@lucide/vue'
 import { errorText } from '@/utils/error'
 import { useAssistantBusinessRefresh } from '@/composables/useAssistantBusinessRefresh'
 import { listPromptTemplates, updatePromptContent } from '@/api/prompts'
@@ -96,7 +96,11 @@ async function savePrompt(template: PromptTemplate) {
       <div v-if="promptTemplates.length === 0 && !promptLoading" class="st-card">
         <div class="st-card-body">
           <div class="st-empty">
-            <p>没有读取到提示词模板。请刷新，或确认后端已初始化提示词表。</p>
+            <span class="st-empty-icon">
+              <FileCode2 :size="18" :stroke-width="1.7" aria-hidden="true" />
+            </span>
+            <strong>没有读取到提示词模板</strong>
+            <p>请刷新，或确认后端已初始化提示词表。</p>
           </div>
         </div>
       </div>
@@ -115,7 +119,7 @@ async function savePrompt(template: PromptTemplate) {
               <div class="st-row-main">
                 <div class="st-row-name">
                   {{ tpl.promptKey }}
-                  <span class="st-badge st-badge--on">{{ tpl.promptType }}</span>
+                  <span class="st-badge">{{ tpl.promptType }}</span>
                 </div>
                 <p v-if="tpl.description" class="st-row-desc">{{ tpl.description }}</p>
               </div>

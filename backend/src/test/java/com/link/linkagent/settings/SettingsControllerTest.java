@@ -40,7 +40,7 @@ class SettingsControllerTest {
                 List.of(new RuntimeToggleResponse("creator.creation.voice.enabled", "配音生成（TTS）", false,
                         "只对 TTS 场景生成配音", false, "")),
                 new BillingSettingsResponse(new BigDecimal("6.684864"), "LIVE",
-                        "2026-10-24T11:40:00Z", false, "公开参考汇率",
+                        "2026-10-24T11:40:00Z", false, "公开参考汇率", null, null,
                         List.of(new PriceRangeResponse("voice", "配音 TTS", "每 1000 字符",
                                 new BigDecimal("0.1872"), new BigDecimal("0.2808"), "估算")))));
 
@@ -51,6 +51,7 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.billing.usdToCny").value(6.684864))
                 .andExpect(jsonPath("$.billing.source").value("LIVE"))
                 .andExpect(jsonPath("$.billing.ranges[0].lowCny").value(0.1872))
+                .andExpect(jsonPath("$.billing.lastError").doesNotExist())
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("apiKey"))));
     }
@@ -58,7 +59,7 @@ class SettingsControllerTest {
     @Test
     void billingRefreshReturnsTheSameShapeAsStatusBilling() throws Exception {
         var billing = new BillingSettingsResponse(new BigDecimal("6.7"), "LIVE",
-                "2026-10-24T11:40:00Z", false, "公开参考汇率", List.of());
+                "2026-10-24T11:40:00Z", false, "公开参考汇率", null, null, List.of());
         when(service.refreshBilling()).thenReturn(billing);
 
         mvc.perform(post("/api/settings/billing/refresh"))
