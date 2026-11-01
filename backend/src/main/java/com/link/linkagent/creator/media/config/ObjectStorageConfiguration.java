@@ -93,9 +93,9 @@ public class ObjectStorageConfiguration {
                 .region(Region.of(properties.getRegion()))
                 .credentialsProvider(mediaS3CredentialsProvider)
                 .serviceConfiguration(mediaS3Configuration);
-        // 部分网络直连香港 OSS 会在 TLS 握手阶段被中断，SDK 报 Read timed out；
-        // 这里允许通过 MEDIA_S3_PROXY（host:port）走本地代理，未配置时保持直连。
-        var proxy = proxy();
+        // 直连不通时才代理：某些网络里直连会在 TLS 握手阶段被中断，
+        // 但反过来让可用直连的端点上代理，同样会被代理的域名规则掐断。
+        var proxy = proxy(properties.getInternalEndpoint());
         if (proxy != null) builder.httpClientBuilder(Apache5HttpClient.builder().proxyConfiguration(proxy));
         return builder.build();
     }
@@ -114,22 +114,49 @@ public class ObjectStorageConfiguration {
     private static final int PROBE_TIMEOUT_MS = 250;
 
     /**
-     * 代理优先级：显式环境变量 → 自动探测宿主常见端口 → 直连。
-     * 重启后代理端口会变，写死配置必然失效，所以探测放在启动时做一次。
+     * 代理优先级：显式环境变量 → 直连可用就不代理 → 自动探测宿主常见端口 → 直连。
+     * 先判断直连能不能完成 TLS 握手，避免在直连本来就通时被代理的域名规则拖累。
      */
-    private static ProxyConfiguration proxy() {
+    private static ProxyConfiguration proxy(String endpointUrl) {
         var value = System.getenv("MEDIA_S3_PROXY");
         if (value != null && !value.isBlank()) {
             log.info("OSS 使用环境变量指定的代理 {}", value);
             return endpoint(value);
         }
+        if (reachable(endpointUrl)) {
+            log.info("OSS 直连可用，不使用代理：{}", endpointUrl);
+            return null;
+        }
         var detected = detect();
         if (detected != null) {
-            log.info("OSS 自动探测到本机代理 {}", detected);
+            log.info("OSS 直连失败，改用本机代理 {}", detected);
             return endpoint(detected);
         }
-        log.warn("OSS 未探测到可用代理，按直连处理；若读写超时请设置 MEDIA_S3_PROXY=host:port");
+        log.warn("OSS 直连失败且未探测到可用代理，按直连处理；若读写超时请设置 MEDIA_S3_PROXY=host:port");
         return null;
+    }
+
+    /**
+     * 用 JSSE 走一次真实握手：SDK 的 Apache 客户端最终也走这条栈，
+     * 比 HttpClient 更接近实际请求，避免探测口径和真实链路不一致。
+     */
+    private static boolean reachable(String endpointUrl) {
+        var uri = URI.create(endpointUrl);
+        var host = uri.getHost();
+        var port = uri.getPort() > 0 ? uri.getPort() : 443;
+        try (var plain = new java.net.Socket()) {
+            plain.connect(new java.net.InetSocketAddress(host, port), 3000);
+            plain.setSoTimeout(3000);
+            // 必须带对端主机名创建，否则没有 SNI，CDN 侧会直接掐断握手。
+            var factory = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
+            try (var tls = (javax.net.ssl.SSLSocket) factory.createSocket(plain, host, port, true)) {
+                tls.startHandshake();
+            }
+            return true;
+        } catch (Exception error) {
+            log.info("OSS 直连探测失败：{} {}", error.getClass().getSimpleName(), error.getMessage());
+            return false;
+        }
     }
 
     private static String detect() {

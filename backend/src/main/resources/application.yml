@@ -249,8 +249,12 @@ creator:
         enabled: ${CREATOR_BILLING_FX_ENABLED:true}
         url: ${CREATOR_BILLING_FX_URL:https://open.er-api.com/v6/latest/USD}
         refresh-interval: ${CREATOR_BILLING_FX_REFRESH_INTERVAL:30m}
-        connect-timeout: ${CREATOR_BILLING_FX_CONNECT_TIMEOUT:2s}
-        read-timeout: ${CREATOR_BILLING_FX_READ_TIMEOUT:3s}
+        # 公开汇率站在国内链路抖动大（实测 connect 0.5~5s、首包 3~6s），
+        # 2s/3s 会让多数请求直接超时并长期停在配置回退值。
+        connect-timeout: ${CREATOR_BILLING_FX_CONNECT_TIMEOUT:5s}
+        read-timeout: ${CREATOR_BILLING_FX_READ_TIMEOUT:8s}
+        # 自动刷新失败后的静默期，避免每次读设置状态都重打外部接口；设置页手动刷新不受限制。
+        retry-after-failure: ${CREATOR_BILLING_FX_RETRY_AFTER_FAILURE:60s}
       segment-review-usd-upper-bound: ${CREATOR_CREATION_SEGMENT_REVIEW_USD_UPPER_BOUND:0.05}
       video-usd-upper-bound: ${CREATOR_CREATION_VIDEO_USD_UPPER_BOUND:0.30}
       text-screening-usd-upper-bound: ${CREATOR_CREATION_TEXT_SCREENING_USD_UPPER_BOUND:0.05}
@@ -448,10 +452,12 @@ linkagent:
 storage:
   s3:
     # 香港地域的选择原因：中国大陆 OSS 新用户必须绑定自定义数据域名才能使用 S3 兼容接口，
-    # 香港地域目前无此限制，且延迟对国内用户可接受。真实回源效果仍需 P0-0 实测验证。
-    internal-endpoint: ${MEDIA_S3_INTERNAL_ENDPOINT:https://s3.oss-cn-hongkong.aliyuncs.com}
-    browser-endpoint: ${MEDIA_S3_BROWSER_ENDPOINT:https://s3.oss-cn-hongkong.aliyuncs.com}
-    provider-endpoint: ${MEDIA_S3_PROVIDER_ENDPOINT:https://s3.oss-cn-hongkong.aliyuncs.com}
+    # 香港地域目前无此限制。默认走传输加速域名：内地直连香港区域端点会在 TLS 握手阶段被中断，
+    # 加速域名可达且不依赖本机代理；Bucket 需在控制台开启传输加速，否则请求会返回
+    # InvalidRequest（Transfer Acceleration is not configured）。
+    internal-endpoint: ${MEDIA_S3_INTERNAL_ENDPOINT:https://s3.oss-accelerate.aliyuncs.com}
+    browser-endpoint: ${MEDIA_S3_BROWSER_ENDPOINT:https://s3.oss-accelerate.aliyuncs.com}
+    provider-endpoint: ${MEDIA_S3_PROVIDER_ENDPOINT:https://s3.oss-accelerate.aliyuncs.com}
     # S3 签名使用的 Region 标识。
     # 阿里云官方 Java SDK 2.x 示例与文档均使用 aws-global，
     # 改为其他值（如 oss-cn-hongkong）可能导致签名校验失败。
