@@ -50,7 +50,8 @@ async function inspect(cwd) {
     if (!value || typeof value !== "object" || !Array.isArray(value.findings)) continue;
     for (const finding of value.findings) {
       if (finding.severity !== "error") continue;
-      findings.push(`[${section}/${finding.code}] ${finding.message}`.slice(0, 400));
+      const where = finding.selector ? ` @ ${finding.selector}` : "";
+      findings.push(`[${section}/${finding.code}]${where} ${finding.message}`.slice(0, 400));
     }
   }
   return { ok: findings.length === 0, findings };
@@ -65,9 +66,11 @@ function render(job) {
       return;
     }
     const meta = JSON.parse(readFileSync(metaPath, "utf8"));
-    // 先放好本地 GSAP：检查阶段也要加载脚本，否则会误报 404。
+    // 先放好本地依赖：检查阶段也要加载样式与脚本，否则会误报 404。
     const gsap = join(cwd, "vendor", "gsap.min.js");
     if (!existsSync(gsap)) copyFileSync("/opt/vendor/gsap.min.js", gsap);
+    const kit = join(cwd, "vendor", "kit.css");
+    if (!existsSync(kit)) copyFileSync("/opt/vendor/kit.css", kit);
     if (meta.check !== false) {
       inspect(cwd).then((gate) => {
         if (!gate.ok) {

@@ -32,7 +32,7 @@ public class SceneTemplateService {
     private static final Logger log = LoggerFactory.getLogger(SceneTemplateService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_HTML_BYTES = 96 * 1024;
-    private static final int MAX_ATTEMPTS = 2;
+    private static final int MAX_ATTEMPTS = 3;
 
     /** 运行期禁止联网与本地文件访问：模板一旦能读外部资源，同一份代码就不再产出同样的像素。 */
     private static final List<Pattern> FORBIDDEN = List.of(
@@ -88,7 +88,7 @@ public class SceneTemplateService {
                     : input + "\n\n上一次的模板被拒绝，原因：\n" + rejection + "\n请修正后重新给出完整 HTML。";
             var raw = generator.generate(system, prompt, 8000);
             String html = normalize(unwrap(raw.content()), width, height, fps,
-                    scene.path("background").asText("#102030"), durationMs);
+                    scene.path("background").asText("#102030"), durationMs, contract.path("tokens"));
             List<String> violations = inspect(html);
             if (!violations.isEmpty()) {
                 rejection = String.join("；", violations);
@@ -115,28 +115,161 @@ public class SceneTemplateService {
                 renderer.discard(job);
             }
         }
-        throw new IllegalStateException("模板两次都没有通过检查：" + (rejection == null ? "未知原因" : rejection));
+        throw new IllegalStateException("模板连续 " + MAX_ATTEMPTS + " 次都没有通过检查："
+                + (rejection == null ? "未知原因" : rejection));
     }
 
     private String systemPrompt() {
         return """
-                你是一名把知识内容做成动画的视频工程师。你要为一个已经写好旁白的场景写一段可确定性渲染的 HTML。
+                你是一名开发者产品演示的动效工程师。你要把一段已经写好的旁白，做成一段能看懂「机制」的动画。
 
-                硬性要求（任何一条不满足都会被打回）：
-                1. 输出一个完整的 HTML 文档，只用 HTML/CSS/JS(SVG 或 canvas)。不要 Markdown 代码块，不要解释。
-                2. 动画库只用本地文件：<script src="./vendor/gsap.min.js"></script>。禁止任何外部 URL、CDN、字体、图片链接。
-                3. 禁止 fetch、XMLHttpRequest、WebSocket、iframe、@import、动态 import。渲染环境不联网。
-                4. 时间轴必须暂停并由渲染器控制：在脚本末尾写
-                   window.__timelines = window.__timelines || {}; window.__timelines.main = tl;
-                   其中 tl = gsap.timeline({paused: true})，不要把 timeline 直接播放。
-                5. 整段动画时长等于给定 durationMs；不要提前结束，也不要在结尾留静止超过 1 秒。
-                6. 画面尺寸严格等于给定 width×height，页面无滚动条，body 之外不渲染内容。
-                7. 不要画字幕。底部字幕区（y > safeArea.bottom）保持干净，不要放关键内容。
-                8. 只用给定的配色与字号 token，不要引入新颜色。
-                9. 字体只写通用族（sans-serif / monospace），不要写具体字体名，否则静态检查会判错。
-                10. 元素不要互相覆盖：同一时刻同一位置只放一个文本块，避免渲染出来字叠字。
-                11. 只动画 transform（gsap 的 x/y/scale/rotate）与 opacity；不要动画 left/top/width/height/
-                    margin/padding，逐帧截图引擎下这类属性会抖动，静态检查会判错。
+                ## 交付物
+                一个完整 HTML 文档，只用 HTML/CSS/JS 与 SVG。不要 Markdown 围栏，不要解释文字，不要前言后记。
+                依赖只允许两个本地文件：
+                  <link rel="stylesheet" href="./vendor/kit.css">
+                  <script src="./vendor/gsap.min.js"></script>
+                禁止任何外部 URL、CDN、字体文件、图片链接；禁止 fetch / XMLHttpRequest / WebSocket / iframe /
+                @import / 动态 import。渲染环境不联网。
+
+                ## 硬性约束（不满足会被打回重写）
+                1. 时间轴必须暂停并由渲染器驱动：const tl = gsap.timeline({paused:true})，
+                   脚本末尾写 window.__timelines = window.__timelines || {}; window.__timelines.main = tl;
+                2. 时间轴总长必须正好等于给定时长，结尾不要留超过 1 秒的完全静止。
+                3. 不要画字幕。字幕从 y=560 开始，那以下只允许极淡的背景，不放任何信息。
+                4. 只动画 transform（x / y / scale / rotate / opacity）。动画 left/top/width/height/margin 会在
+                   逐帧截图下抖动，静态检查会判错。
+                5. 字体只写通用族（sans-serif / monospace），不要写具体字体名。
+                6. 同一时刻同一位置只放一个文本块，不要让文字互相压住。
+
+                ## 视觉系统（必须复用 kit.css 的类，不要自己发明风格）
+                背景三层，顺序固定：
+                  <div class="hf-glow"></div>     径向光晕，让四角不空
+                  <div class="hf-grid"></div>     48px 极淡网格，边缘自动淡出
+                  <div class="hf-camera">…</div>  所有内容放这里，镜头推近挂这一层
+                面板：
+                  .hf-panel               玻璃面板（边框、顶部高光、投影都在里面）
+                  .hf-panel__head         头部：左 .hf-label 标题，右 .hf-caption.hf-mono 元信息
+                  .hf-panel__body         内容区
+                  .is-focus / .is-dim     当前焦点 / 暂时退后
+                行与状态：
+                  .hf-row（可加 .is-active / .is-done）、.hf-row__key（等宽编号）、.hf-row__value
+                  .hf-chip / .hf-chip.is-active（进行中）/ .hf-chip.is-ok（已命中、已写入）
+                流程：
+                  .hf-wire + 内层 .hf-wire__live（已走过的区段，用 scaleX 展开）
+                  .hf-flowdot             沿线移动的小点，全片唯一允许的持续运动元素
+                  .hf-packet + .hf-packet__tag   移动中的请求包
+                缓存：
+                  .hf-slot + .hf-slot__fill（从左写入）+ .hf-slot__text
+                文字：.hf-title（可加 .hf-title--underline）、.hf-label、.hf-body、.hf-caption、.hf-mono
+
+                ## 布局（1280×720）
+                - 标题：left 80 / top 64，单行，不要超过 20 个字。
+                - 主流程带：y 从 196 到 500。左面板 left 80 宽 360；右面板 right 80 宽 360；中间 360px 留给流程与请求包。
+                - 面板高度按内容定，最大 300；面板内最多 3 行信息，行高 46。
+                - 缓存面板放在右下或右面板内，不要压到 y>520 以下的字幕区。
+                - 流程线必须真的接上两端：从客户端右边缘 440 起，到服务端左边缘 840 止（宽 400，y 对齐第一行中线）。
+                  线短一截会让画面像断开的示意图。
+                - 中间留给移动元素：请求包里只放编号（形如 REQ-7F2A），不要额外的中文标签，
+                  包宽按 120 估。left 坐标只能在 448~690 之间，右边缘最多 810，
+                  离右面板左边缘（840）留 30px。包必须完整可见，不能被面板盖住一半。
+                - 到达不是「停在面板上」：包到终点后用 0.2 秒淡出并移出画面，
+                  同时服务端对应行在同一时刻变成 .is-active + 「检查中」——交接要无缝，
+                  观众看到的应该是「包进去了、那一行亮起来」，而不是包盖在面板上。
+
+                ## 动画规格
+                - 进场：面板 y 下移 12px + opacity 0→1，0.45s，power2.out，相邻面板错开 0.08s；标题 0.4s。
+                - 关键动作时长 0.3~0.5s，缓动 power1.inOut 或 power2.out；禁止 bounce / elastic / rough。
+                - 每个关键状态落地后至少停 0.6 秒再做下一个动作，让观众看清。
+                - 状态切换要卡在句子起点：第 N 句开始时，画面里对应的那一处立刻进入 .is-active，
+                  不要等动画播完才切状态，否则观众听到的和看到的对不上。
+                - 请求包沿 .hf-wire 水平移动：位移用 x，时长 = 该句窗口的 65%，到达后 scale 1→1.05→1（0.22s）作为反馈。
+                - 焦点转移：一句话只让一个面板处于 .is-focus，其余加 .is-dim；切换用 0.3s 过渡，不要整块闪烁。
+                  不要再用 opacity 降低退后面板的文字——对比度检查会判不合格。
+                - 镜头：全程 #camera 从 scale 1 线性推到 1.03（ease:"none"），不要晃动、不要快切。
+                - 颜色语义固定：accent 只表示「当前这个请求 / 正在发生」；ok 只表示「已命中 / 已写入」；
+                  其余一律用 ink 与 muted。不要把 accent 用来做装饰描边。
+
+                ## 禁止
+                - 粒子、故障感噪点、全屏扫描线闪烁、霓虹描边、发光文字、彩虹渐变。
+                - 同一时刻超过两处动画（流光点除外）。
+                - 用大字号文字充当画面主体——文字是注释，画面要画机制。
+
+                ## 骨架（照这个结构写，内容换成你这一场的）
+                <!doctype html>
+                <html lang="zh-CN">
+                <head>
+                <meta charset="utf-8">
+                <link rel="stylesheet" href="./vendor/kit.css">
+                <script src="./vendor/gsap.min.js"></script>
+                <style>
+                  .stage { width: 1280px; height: 720px; }
+                  #title { position: absolute; left: 80px; top: 64px; }
+                  #client { left: 80px; top: 208px; width: 360px; }
+                  #server { right: 80px; top: 208px; width: 360px; }
+                  #wire { left: 440px; top: 330px; width: 360px; }
+                </style>
+                </head>
+                <body>
+                <div class="hf-stage stage">
+                  <div class="hf-glow"></div>
+                  <div class="hf-grid"></div>
+                  <div class="hf-camera" id="camera">
+                    <div id="title"><h1 class="hf-title hf-title--underline">标题</h1></div>
+
+                    <section class="hf-panel" id="client">
+                      <div class="hf-panel__head">
+                        <span class="hf-label">客户端</span><span class="hf-caption hf-mono">CLIENT</span>
+                      </div>
+                      <div class="hf-panel__body">
+                        <div class="hf-row is-active" id="reqA">
+                          <span class="hf-row__key">REQ-0A</span>
+                          <span class="hf-row__value hf-caption">发送中</span>
+                        </div>
+                        <div class="hf-row" id="reqB"><span class="hf-row__key">REQ-0B</span></div>
+                      </div>
+                    </section>
+
+                    <div class="hf-wire" id="wire"><div class="hf-wire__live" id="wireLive"></div></div>
+                    <div class="hf-packet" id="packet"><span class="hf-packet__tag">请求</span><span>REQ-0A</span></div>
+                    <div class="hf-flowdot" id="dot"></div>
+
+                    <section class="hf-panel" id="server">
+                      <div class="hf-panel__head">
+                        <span class="hf-label">服务端</span><span class="hf-caption hf-mono">SERVER</span>
+                      </div>
+                      <div class="hf-panel__body">
+                        <div class="hf-row" id="checkA">
+                          <span class="hf-row__key">REQ-0A</span>
+                          <span class="hf-chip is-active">检查中</span>
+                        </div>
+                        <div class="hf-row" id="checkB">
+                          <span class="hf-row__key">REQ-0B</span>
+                          <span class="hf-chip">等待</span>
+                        </div>
+                      </div>
+                    </section>
+
+                    <section class="hf-panel" id="cache" style="right:80px; top:470px; width:360px;">
+                      <div class="hf-panel__head">
+                        <span class="hf-label">结果缓存</span><span class="hf-caption hf-mono">CACHE</span>
+                      </div>
+                      <div class="hf-panel__body">
+                        <div class="hf-slot"><div class="hf-slot__fill" id="slotFill"></div>
+                          <span class="hf-slot__text hf-mono" id="slotText">空闲</span></div>
+                      </div>
+                    </section>
+                  </div>
+                </div>
+                <script>
+                  const tl = gsap.timeline({paused: true});
+                  tl.from("#client", {y: 12, opacity: 0, duration: .45, ease: "power2.out"}, 0);
+                  tl.from("#server", {y: 12, opacity: 0, duration: .45, ease: "power2.out"}, .08);
+                  // …按句子的时间码排事件…
+                  window.__timelines = window.__timelines || {};
+                  window.__timelines.main = tl;
+                </script>
+                </body>
+                </html>
                 """;
     }
 
@@ -172,9 +305,24 @@ public class SceneTemplateService {
         }
         prompt.append("""
 
-                设计目标：把这段话里的「机制」画出来，而不是把文字放大。可以用方块表示对象、
-                用连线表示路径、用编号表示请求、用高亮表示命中。每一句旁白至少对应一个视觉事件。
-                画面要一直在动：除了事件动画，还要有一条持续运动的元素（流光、扫描线、进度）。
+                把每一句旁白映射成一个视觉事件，并在时间轴里用注释标出它对应第几句：
+                  // 第 1 句：请求从客户端出发
+                句子之间的空档留给「停留」，不要塞满动作。
+
+                同一屏内编号必须三处一致、始终可追踪：客户端里的行、飞行中的请求包、服务端里的检查行，
+                用的是同一个编号；当前正在处理的那一处才高亮，其余保持常态。
+
+                行的右侧只写状态词（发送中 / 待发送 / 检查中 / 已命中 / 已返回），
+                不要把旁白原句抄进状态位——那是字幕的活，抄进去会让画面看起来像朗读稿。
+
+                编号规则（很常见的一类错误，务必遵守）：
+                - 每个编号在一个面板里只出现一行，不要出现两行相同编号。
+                - 想让画面更丰富，就用不同编号（REQ-7F2A / REQ-7F2B / REQ-7F2C），最多三个。
+                - 缓存槽在写入前只显示一个状态词（空闲 / 未命中），不要同时挂编号，
+                  否则「空闲」和编号会互相矛盾。
+
+                如果这一场讲的不是请求/缓存，按实际机制换元素（队列、批次、状态机、数据流），
+                但背景层次、面板规范、焦点规则、配色语义都不要变。
                 """);
         return prompt.toString();
     }
@@ -184,7 +332,8 @@ public class SceneTemplateService {
      * 渲染器只认带 data-composition-id 的舞台元素，所以这里统一收口：清掉模型自带的
      * 画幅声明，把正文包进一个尺寸与时长都由我们给定的舞台。
      */
-    static String normalize(String html, int width, int height, int fps, String background, long durationMs) {
+    static String normalize(String html, int width, int height, int fps, String background, long durationMs,
+            JsonNode tokens) {
         if (html == null || html.isBlank()) return html;
         String cleaned = html
                 .replaceAll("(?i)\\sdata-(?:composition-id|start|duration|width|height|fps)=\"[^\"]*\"", "");
@@ -193,7 +342,19 @@ public class SceneTemplateService {
                 + "\" data-width=\"" + width + "\" data-height=\"" + height + "\""
                 + " style=\"position:relative;width:" + width + "px;height:" + height + "px;overflow:hidden;background:"
                 + background + ";\">";
-        String styled = injectStyle(cleaned, "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
+        var colors = tokens.path("colors");
+        String vars = ":root{--kit-ink:" + colors.path("ink").asText("#f4f7fb")
+                // 次要文字在原色下只有 4.1:1，达不到 AA；统一提亮一档，避免每次都被对比度门打回。
+                + ";--kit-muted:" + lighten(colors.path("muted").asText("#8fa3b8"), 0.22)
+                + ";--kit-accent:" + colors.path("accent").asText("#f0c56d")
+                + ";--kit-panel:" + colors.path("panel").asText("#182536")
+                + ";--kit-ground:" + background + ";}";
+        String styled = injectStyle(cleaned, vars
+                + "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
+        // 模型偶尔会漏掉套件样式；补一条链接，避免整套视觉退化成裸 HTML。
+        if (!styled.contains("kit.css")) {
+            styled = styled.replaceFirst("(?i)<head[^>]*>", "$0<link rel=\"stylesheet\" href=\"./vendor/kit.css\">");
+        }
         java.util.regex.Matcher body = java.util.regex.Pattern.compile("(?is)<body[^>]*>").matcher(styled);
         if (body.find()) {
             String withStage = styled.substring(0, body.end()) + stage + styled.substring(body.end());
@@ -203,6 +364,17 @@ public class SceneTemplateService {
         }
         return injectStyle("<html><body>" + stage + styled + "</div></body></html>",
                 "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
+    }
+
+    /** 把颜色向白色混合，用于保证次要文字达到可读对比度。 */
+    static String lighten(String hex, double ratio) {
+        if (hex == null || !hex.matches("#[0-9a-fA-F]{6}")) return hex;
+        int[] rgb = new int[3];
+        for (int i = 0; i < 3; i++) {
+            int value = Integer.parseInt(hex.substring(1 + i * 2, 3 + i * 2), 16);
+            rgb[i] = (int) Math.round(value + (255 - value) * ratio);
+        }
+        return String.format("#%02x%02x%02x", rgb[0], rgb[1], rgb[2]);
     }
 
     private static String injectStyle(String html, String css) {

@@ -26,6 +26,7 @@ RUN npm install --omit=dev --no-audit --no-fund
 RUN mkdir -p /opt/home && node node_modules/hyperframes/bin/hyperframes.mjs browser ensure
 
 COPY vendor/gsap.min.js /opt/vendor/gsap.min.js
+COPY vendor/kit.css /opt/vendor/kit.css
 COPY server.mjs ./
 
 RUN mkdir -p /work && useradd --create-home --uid 10001 renderer \
