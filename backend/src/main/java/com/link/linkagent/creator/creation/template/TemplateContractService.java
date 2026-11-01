@@ -35,13 +35,17 @@ public class TemplateContractService {
     private final StoryboardPersistence persistence;
     private final StoryboardCodec codec;
     private final ObjectMapper json;
+    private final com.link.linkagent.creator.creation.service.CreationRuntimeService runtime;
 
     public TemplateContractService(StoryboardMapper boards, StoryboardPersistence persistence,
-            StoryboardCodec codec, ObjectMapper json) {
+            StoryboardCodec codec, ObjectMapper json,
+            @org.springframework.context.annotation.Lazy
+            com.link.linkagent.creator.creation.service.CreationRuntimeService runtime) {
         this.boards = boards;
         this.persistence = persistence;
         this.codec = codec;
         this.json = json;
+        this.runtime = runtime;
     }
 
     /** sceneId 为空时返回整片，便于模板作者一次看到全部场景的节奏。 */
@@ -55,9 +59,11 @@ public class TemplateContractService {
         ObjectNode root = json.createObjectNode();
         root.put("storyboardId", board.storyboardId()).put("revision", board.revision())
                 .put("targetDurationMs", briefDocument.path("targetDurationMs").asLong());
+        // 字幕字号是渲染设置（工作区），不是简报；契约必须给模板作者真实生效的值。
+        int subtitleSize = runtime.subtitleSize(task, owner);
         root.set("video", json.createObjectNode().put("width", WIDTH).put("height", HEIGHT)
-                .put("fps", FPS).put("subtitleFontSize", briefDocument.path("subtitleFontSize").asInt(36)));
-        root.set("tokens", tokens(briefDocument.path("subtitleFontSize").asInt(36)));
+                .put("fps", FPS).put("subtitleFontSize", subtitleSize));
+        root.set("tokens", tokens(subtitleSize));
 
         ArrayNode scenes = root.putArray("scenes");
         int frameCursor = 0;

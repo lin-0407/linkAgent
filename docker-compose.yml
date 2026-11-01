@@ -226,6 +226,22 @@ services:
     restart: unless-stopped
     volumes:
       - media-work:/var/lib/linkagent-media-work
+      # 模板渲染侧车与后端共用一个工作卷：后端写 HTML，侧车写 MP4，后端再读回来。
+      - template-work:/var/lib/linkagent-template-work
+
+  # 模板渲染侧车：只负责把冻结的 HTML 渲染成无声片段，字幕与音轨仍归主渲染器。
+  node-render:
+    build:
+      context: ./renderer-node
+      dockerfile: Dockerfile
+    logging: *default-logging
+    environment:
+      TZ: Asia/Shanghai
+      RENDER_WORK: /work
+      MAX_CONCURRENCY: ${TEMPLATE_RENDER_CONCURRENCY:-1}
+    volumes:
+      - template-work:/work
+    restart: unless-stopped
 
   frontend:
     build:
@@ -244,3 +260,4 @@ volumes:
   milvus-data:
   etcd-data:
   media-work:
+  template-work:
