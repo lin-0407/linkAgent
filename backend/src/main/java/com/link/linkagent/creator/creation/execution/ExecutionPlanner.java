@@ -86,6 +86,10 @@ public class ExecutionPlanner {
             int position=order.indexOf(problem.sceneId());
             blocked.add(position>=0?"第"+(position+1)+"幕："+problem.message():problem.message());
         }
+        // 屏幕上的数字必须能追溯到简报、素材或旁白；模型写的标题与正文不参与白名单。
+        var facts=com.link.linkagent.creator.creation.template.FactGuard.check(
+                scope.brief(), codec.read(brief.sourceJson()), scope.candidate());
+        blocked.addAll(facts.violations());
         BigDecimal preparation=BigDecimal.ZERO,review=BigDecimal.ZERO;
         if(!voiceIds.isEmpty()) {
             var estimate=voice.estimate(task,owner,boardId,voiceIds);

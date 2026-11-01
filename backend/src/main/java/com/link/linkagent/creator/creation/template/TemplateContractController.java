@@ -23,6 +23,13 @@ public class TemplateContractController {
         this.service = service;
     }
 
+    @GetMapping("/storyboards/{boardId}/facts")
+    public ResponseEntity<JsonNode> facts(@PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(service.facts(taskId, "default", boardId));
+    }
+
     @GetMapping("/storyboards/{boardId}/template-contract")
     public ResponseEntity<JsonNode> contract(@PathVariable @Pattern(regexp = ID) String taskId,
             @PathVariable @Pattern(regexp = ID) String boardId,

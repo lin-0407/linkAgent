@@ -86,6 +86,22 @@ public class TemplateContractService {
         return root;
     }
 
+    /** 事实白名单与越界项：给模板生成与前端审阅共用，避免两个口径。 */
+    public JsonNode facts(String task, String owner, String boardId) {
+        var board = boards.board(task, owner, boardId)
+                .orElseThrow(() -> StoryboardCodec.conflict("故事板不属于本任务"));
+        var brief = persistence.brief(task, owner, board.briefId());
+        var candidate = codec.candidate(codec.read(board.documentJson()).path("candidate"));
+        var report = FactGuard.check(codec.read(brief.documentJson()), codec.read(brief.sourceJson()), candidate);
+        ObjectNode root = json.createObjectNode();
+        root.put("passed", report.passed()).put("storyboardId", board.storyboardId());
+        var allowlist = root.putArray("allowlist");
+        report.allowlist().forEach(allowlist::add);
+        var violations = root.putArray("violations");
+        report.violations().forEach(violations::add);
+        return root;
+    }
+
     /** 字幕原始分段：来自真实音频转写，可能一条覆盖整幕。 */
     private ArrayNode cues(com.link.linkagent.creator.creation.storyboard.model.StoryboardModels.Scene scene,
             int sceneStartFrame) {
