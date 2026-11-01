@@ -12,7 +12,13 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.http.apache5.ProxyConfiguration;
 import software.amazon.awssdk.http.apache5.Apache5HttpClient;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
+import java.util.List;
 
 /**
  * S3 客户端 Spring 配置。
@@ -101,12 +107,55 @@ public class ObjectStorageConfiguration {
      * 生成的 URL 中的 host 必须是浏览器可达的公网地址。
      * S3Presigner 不发起网络请求，只是本地计算签名并构造 URL。
      */
+    private static final Logger log = LoggerFactory.getLogger(ObjectStorageConfiguration.class);
+    /** 常见本地代理端口；容器里指向宿主要用 host.docker.internal 或 docker0 网关。 */
+    private static final List<Integer> PROXY_PORTS = List.of(7892, 7890, 7897, 1080, 10808, 2080, 8888);
+    private static final List<String> PROXY_HOSTS = List.of("host.docker.internal", "172.17.0.1");
+    private static final int PROBE_TIMEOUT_MS = 250;
+
+    /**
+     * 代理优先级：显式环境变量 → 自动探测宿主常见端口 → 直连。
+     * 重启后代理端口会变，写死配置必然失效，所以探测放在启动时做一次。
+     */
     private static ProxyConfiguration proxy() {
         var value = System.getenv("MEDIA_S3_PROXY");
-        if (value == null || value.isBlank()) return null;
+        if (value != null && !value.isBlank()) {
+            log.info("OSS 使用环境变量指定的代理 {}", value);
+            return endpoint(value);
+        }
+        var detected = detect();
+        if (detected != null) {
+            log.info("OSS 自动探测到本机代理 {}", detected);
+            return endpoint(detected);
+        }
+        log.warn("OSS 未探测到可用代理，按直连处理；若读写超时请设置 MEDIA_S3_PROXY=host:port");
+        return null;
+    }
+
+    private static String detect() {
+        for (var host : PROXY_HOSTS) {
+            for (var port : PROXY_PORTS) {
+                if (reachable(host, port)) return host + ":" + port;
+            }
+        }
+        return null;
+    }
+
+    /** 只判断端口是否可连；代理本身不可用时会在真实请求上暴露出来。 */
+    private static boolean reachable(String host, int port) {
+        try (var socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), PROBE_TIMEOUT_MS);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static ProxyConfiguration endpoint(String value) {
         var uri = URI.create(value.contains("://") ? value : "http://" + value);
-        var port = uri.getPort() > 0 ? uri.getPort() : 80;
-        return ProxyConfiguration.builder().endpoint(URI.create("http://" + uri.getHost() + ":" + port)).build();
+        return ProxyConfiguration.builder()
+                .endpoint(URI.create("http://" + uri.getHost() + ":" + (uri.getPort() > 0 ? uri.getPort() : 80)))
+                .build();
     }
 
     @Bean
