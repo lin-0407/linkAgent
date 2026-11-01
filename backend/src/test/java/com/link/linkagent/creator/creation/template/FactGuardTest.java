@@ -50,7 +50,8 @@ class FactGuardTest {
         var report = FactGuard.check(document, source,
                 List.of(new FactGuard.SceneText("s1", "标题", List.of("八十三% 的请求可以拦掉"), "旁白")));
         assertEquals(1, report.violations().size());
-        assertTrue(report.violations().get(0).contains("83%"));
+        // 报错文案给原文，用户才知道屏幕上到底写了什么；比对用的是归一后的 83%。
+        assertTrue(report.violations().get(0).contains("八十三%"));
     }
 
     @Test
