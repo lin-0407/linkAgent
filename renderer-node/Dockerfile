@@ -7,8 +7,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     RENDER_WORK=/work
 
 # Chromium 的运行库 + 中日韩字体：缺字体会让中文渲染成方框，这种错误在成片里很难回溯。
+# tini 做 1 号进程：超时被 SIGKILL 的 Chrome 会失去父进程，没有 reaper 就会变成僵尸进程一直占 PID。
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl ffmpeg fonts-noto-cjk \
+        ca-certificates curl ffmpeg fonts-noto-cjk tini \
         libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
         libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
         libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 \
@@ -27,11 +28,14 @@ RUN mkdir -p /opt/home && node node_modules/hyperframes/bin/hyperframes.mjs brow
 
 COPY vendor/gsap.min.js /opt/vendor/gsap.min.js
 COPY vendor/kit.css /opt/vendor/kit.css
-COPY server.mjs ./
+COPY server.mjs ./server.mjs
+COPY lib.mjs ./lib.mjs
 
 RUN mkdir -p /work && useradd --create-home --uid 10001 renderer \
     && chown -R renderer:renderer /work /app /opt
 USER renderer
 
 EXPOSE 8099
+# tini 接管 1 号进程：被强杀的 Chrome 交给它回收，避免长跑后僵尸进程堆积。
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "server.mjs"]

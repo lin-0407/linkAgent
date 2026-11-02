@@ -228,6 +228,10 @@ services:
       - media-work:/var/lib/linkagent-media-work
       # 模板渲染侧车与后端共用一个工作卷：后端写 HTML，侧车写 MP4，后端再读回来。
       - template-work:/var/lib/linkagent-template-work
+    # 默认网络供对外访问，内网供侧车通信；侧车只挂内网，因此浏览器运行时无外网。
+    networks:
+      - default
+      - template-net
 
   # 模板渲染侧车：只负责把冻结的 HTML 渲染成无声片段，字幕与音轨仍归主渲染器。
   node-render:
@@ -239,8 +243,17 @@ services:
       TZ: Asia/Shanghai
       RENDER_WORK: /work
       MAX_CONCURRENCY: ${TEMPLATE_RENDER_CONCURRENCY:-1}
+      # 队列满时快速失败，避免无限排队把内存和用户等待一起耗尽。
+      MAX_QUEUE: ${TEMPLATE_RENDER_QUEUE:-8}
+      # 三段独立 deadline：检查、编码、抽帧各自超时就杀进程组。
+      CHECK_TIMEOUT_MS: ${TEMPLATE_RENDER_CHECK_TIMEOUT_MS:-180000}
+      RENDER_TIMEOUT_MS: ${TEMPLATE_RENDER_TIMEOUT_MS:-300000}
+      FRAMES_TIMEOUT_MS: ${TEMPLATE_RENDER_FRAMES_TIMEOUT_MS:-60000}
     volumes:
       - template-work:/work
+    # 只接入内网：没有默认路由，浏览器运行时拿不到外网，静态检查之外多一层运行时隔离。
+    networks:
+      - template-net
     restart: unless-stopped
 
   frontend:
@@ -261,3 +274,9 @@ volumes:
   etcd-data:
   media-work:
   template-work:
+
+networks:
+  # internal 网络没有默认路由：侧车既收不到外网，也无法把数据发出去。
+  # 后果是模板里的外链请求在运行时直接失败，而不是悄悄变成画面里的未知内容。
+  template-net:
+    internal: true
