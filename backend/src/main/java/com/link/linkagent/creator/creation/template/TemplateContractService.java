@@ -64,6 +64,11 @@ public class TemplateContractService {
         root.set("video", json.createObjectNode().put("width", WIDTH).put("height", HEIGHT)
                 .put("fps", FPS).put("subtitleFontSize", subtitleSize));
         root.set("tokens", tokens(subtitleSize));
+        // 模板作者需要知道这一版用什么皮肤，否则会按写死的深色去配色。
+        var style = runtime.visualStyle(task, owner);
+        root.set("style", json.createObjectNode().put("id", style.id())
+                .put("label", style.label()).put("summary", style.summary())
+                .put("prompt", runtime.visualStylePrompt(task, owner)));
 
         ArrayNode scenes = root.putArray("scenes");
         int frameCursor = 0;

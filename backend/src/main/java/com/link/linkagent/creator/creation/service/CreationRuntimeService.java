@@ -8,6 +8,7 @@ import com.link.linkagent.creator.creation.mapper.CreationWorkspaceMapper;
 import com.link.linkagent.creator.creation.model.CreationRuntimeModels.*;
 import com.link.linkagent.creator.creation.model.GeneratedDraftInput;
 import com.link.linkagent.creator.creation.model.GeneratedDraftLease;
+import com.link.linkagent.creator.creation.template.VisualStyles;
 import com.link.linkagent.creator.media.upload.mapper.MediaUploadMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -87,6 +88,31 @@ public class CreationRuntimeService {
         return snapshot(taskId, ownerId);
     }
 
+    /** 画面风格与字幕字号一样属于渲染设置：改它不进简报版本，故事板不受影响。 */
+    public Snapshot updateVisualStyle(String taskId, String ownerId, long expectedRevision, String styleId, String prompt) {
+        var style = VisualStyles.resolve(styleId);
+        lock(taskId, ownerId);
+        initialized(taskId, ownerId);
+        revision(mapper.workspace(taskId, ownerId).orElseThrow(), expectedRevision);
+        String normalized = prompt == null || prompt.isBlank() ? null : prompt.strip();
+        if (normalized != null && normalized.length() > 500) throw conflict("风格说明最长 500 字");
+        if (mapper.visualStyle(taskId, ownerId, style.id(), normalized, expectedRevision) != 1)
+            throw conflict("工作区已变化");
+        return snapshot(taskId, ownerId);
+    }
+
+    @Transactional(readOnly = true)
+    public VisualStyles.Style visualStyle(String taskId, String ownerId) {
+        return mapper.workspace(taskId, ownerId)
+                .map(workspace -> VisualStyles.resolve(workspace.visualStyle()))
+                .orElseGet(() -> VisualStyles.resolve(VisualStyles.defaultId()));
+    }
+
+    @Transactional(readOnly = true)
+    public String visualStylePrompt(String taskId, String ownerId) {
+        return mapper.workspace(taskId, ownerId).map(Workspace::visualStylePrompt).orElse(null);
+    }
+
     /** 质量门结论由渲染现场（渲染器）判定，这里只落库，不在后端重算。 */
     public void recordQuality(String runId, String ownerId, String json) {
         if (runId == null || json == null || json.isBlank()) return;
@@ -116,7 +142,9 @@ public class CreationRuntimeService {
         var current = mapper.workspace(taskId, ownerId);
         // 执行器能力来自部署配置，新任务尚未建立工作区也可以受理首版。
         boolean available=renderer!=null && worker!=null && renderer.isEnabled() && worker.isEnabled();
-        if (current.isEmpty()) return new Snapshot(false, -1, null, null, available, "CREATION_RUNTIME_ONLY", null);
+        if (current.isEmpty())
+            return new Snapshot(false, -1, null, null, available, "CREATION_RUNTIME_ONLY", null,
+                    VisualStyles.defaultId(), null);
         var value = current.get();
         RunView active = value.activeRunId() == null ? null : RunView.from(run(taskId, ownerId, value.activeRunId()));
         Budget budget = null;
@@ -127,7 +155,8 @@ public class CreationRuntimeService {
                     blocked(totals) || totals.occupied().compareTo(value.budgetLimitCny()) >= 0);
         }
         // 可受理制作不代表本条内容已就绪，更不代表初始化预算就允许扣费。
-        return new Snapshot(budget != null, value.workspaceRevision(), budget, active, available, "CREATION_RUNTIME_ONLY", value.subtitleSize());
+        return new Snapshot(budget != null, value.workspaceRevision(), budget, active, available, "CREATION_RUNTIME_ONLY",
+                value.subtitleSize(), value.visualStyle(), value.visualStylePrompt());
     }
 
     @Transactional(readOnly = true)

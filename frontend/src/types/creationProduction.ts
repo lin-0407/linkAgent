@@ -20,6 +20,8 @@ export type Runtime = {
     paidCallsBlocked: boolean
   } | null
   subtitleSize?: number | null
+  visualStyle?: string | null
+  visualStylePrompt?: string | null
 }
 export type AudioBed = {
   assetId: string

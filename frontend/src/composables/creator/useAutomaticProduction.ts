@@ -30,6 +30,10 @@ const blank = (): BriefDocument => ({
 })
 /** 字幕字号是渲染设置，改它不产生新简报，也不会让故事板过期。 */
 const subtitleSize = ref(30)
+/** 画面风格同样是渲染设置：换风格只影响下一次生成，不动简报与故事板。 */
+const styleId = ref('tech-dark')
+const stylePrompt = ref('')
+const styleOptions = ref<{ id: string; label: string; summary: string }[]>([])
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 const active = (status: string) => ['ACTIVE', 'CANCEL_REQUESTED'].includes(status)
 const pendingRun = (status: string) =>
@@ -159,6 +163,14 @@ export function useAutomaticProduction(
       if (!current(task, token) || requestVersion !== loadVersion) return
       runtime.value = result[0]
       if (Number(result[0]?.subtitleSize)) subtitleSize.value = Number(result[0].subtitleSize)
+      if (result[0]?.visualStyle) styleId.value = String(result[0].visualStyle)
+      stylePrompt.value = result[0]?.visualStylePrompt ? String(result[0].visualStylePrompt) : ''
+      // 风格列表由后端提供，控制台不写死；失败不影响主流程。
+      if (!styleOptions.value.length)
+        void api
+          .listStyles(task)
+          .then((items) => (styleOptions.value = items))
+          .catch(() => undefined)
       boards.value = result[2]
       executions.value = result[3]
       preparation.value = result[4]
@@ -438,6 +450,27 @@ export function useAutomaticProduction(
       if (Number(next.subtitleSize)) subtitleSize.value = Number(next.subtitleSize)
       notice.value = '字幕字号已更新，下次制作会生效，故事板无需重新准备'
     }, '字幕字号保存失败')
+  const loadStyles = () =>
+    perform(async (task) => {
+      if (styleOptions.value.length) return
+      styleOptions.value = await api.listStyles(task)
+    }, '画面风格列表加载失败')
+  const saveStyle = (nextId: string, nextPrompt: string) =>
+    perform(async (task, check) => {
+      const snapshot = await api.readRuntime(task)
+      check()
+      const updated = await api.updateStyle(
+        task,
+        snapshot.workspaceRevision,
+        nextId,
+        nextPrompt.trim() || null,
+      )
+      check()
+      runtime.value = updated
+      styleId.value = String(updated.visualStyle ?? nextId)
+      stylePrompt.value = updated.visualStylePrompt ? String(updated.visualStylePrompt) : ''
+      notice.value = '画面风格已更新，下次生成会按新风格渲染，故事板不受影响'
+    }, '画面风格保存失败')
   const checkTiming = () =>
     perform(async (task, check) => {
       if (!board.value) return
@@ -633,6 +666,11 @@ export function useAutomaticProduction(
     download,
     refreshPreview,
     subtitleSize,
+    styleId,
+    stylePrompt,
+    styleOptions,
+    loadStyles,
+    saveStyle,
     saveSubtitle,
     checkTiming,
     acceptTiming,

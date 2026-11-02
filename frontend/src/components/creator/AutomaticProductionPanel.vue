@@ -52,6 +52,9 @@ const {
   instruction,
   proposal,
   subtitleSize,
+  styleId,
+  stylePrompt,
+  styleOptions,
 } = p
 const library = p.library
 const uploadKind = ref<CreationAsset['kind']>('IMAGE'),
@@ -1057,6 +1060,29 @@ function refresh() {
               @change="p.saveSubtitle(Number(($event.target as HTMLInputElement).value))"
             />
             <span>24–60，建议 30 以上。改动下次制作生效，故事板无需重新准备。</span>
+          </label>
+          <label class="auto-render-setting"
+            >画面风格<select
+              :value="styleId"
+              :disabled="busy"
+              @change="p.saveStyle(($event.target as HTMLSelectElement).value, stylePrompt)"
+            >
+              <option v-for="option in styleOptions" :key="option.id" :value="option.id">
+                {{ option.label }}
+              </option>
+            </select>
+            <span>{{ styleOptions.find((item) => item.id === styleId)?.summary ?? '' }}</span>
+          </label>
+          <label class="auto-render-setting"
+            >风格补充<input
+              :value="stylePrompt"
+              type="text"
+              maxlength="500"
+              placeholder="可选，例如：网格更明显一些，少用圆角"
+              :disabled="busy"
+              @change="p.saveStyle(styleId, ($event.target as HTMLInputElement).value)"
+            />
+            <span>会叠加在所选风格之上，只在生成新画面时生效。</span>
           </label>
           <div class="studio-monitor-heading"><strong>制作进度</strong></div>
           <section

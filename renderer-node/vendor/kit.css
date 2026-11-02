@@ -1,23 +1,40 @@
 /*
- * 模板设计套件：深色技术演示的基础件。
- * 只解决「同一个东西每次长得一样」——层次、面板、流程线、状态色。
- * 具体这一场画什么，仍由模板自己决定。
+ * 模板设计套件：结构与皮肤分离。
  *
- * 颜色一律走变量（后端按场景 token 注入 :root），这里只给兜底值。
+ * 结构（层级、面板、流程、状态语义）是固定的——它是「看得懂」的保证；
+ * 皮肤（底色、面板质感、圆角、网格、光晕）全部走变量，由风格预设注入。
+ * 换风格只换变量，不改模板结构，所以同一份模板在任意风格下都还能读。
  */
 
 :root {
+  /* 语义色：由场景 token 与风格预设共同决定 */
   --kit-ink: #f4f7fb;
-  --kit-muted: #8fa3b8;
+  --kit-muted: #a8b7c8;
   --kit-accent: #f0c56d;
+  /* 用于小字号强调文字（状态芯片）：浅色风格下要换更深的同色，否则对比度不够。 */
+  --kit-accent-strong: var(--kit-accent);
   --kit-panel: #182536;
   --kit-ground: #0b1220;
-  /* 语义色只用于「状态变化」，不用于装饰。 */
   --kit-ok: #7fe0b0;
-  --kit-line: rgba(255, 255, 255, 0.1);
-  --kit-line-strong: rgba(255, 255, 255, 0.16);
+
+  /* 皮肤变量：默认值 = 深色玻璃 */
   --kit-radius: 18px;
-  --kit-gap: 24px;
+  --kit-tint: 255, 255, 255;
+  --kit-line: rgba(var(--kit-tint), 0.1);
+  --kit-line-strong: rgba(var(--kit-tint), 0.16);
+  --kit-row-sep: rgba(var(--kit-tint), 0.06);
+  --kit-panel-bg:
+    linear-gradient(180deg, rgba(var(--kit-tint), 0.055), rgba(var(--kit-tint), 0.018)),
+    color-mix(in srgb, var(--kit-panel) 82%, transparent);
+  --kit-panel-border: rgba(var(--kit-tint), 0.1);
+  --kit-panel-shadow:
+    inset 0 1px 0 rgba(var(--kit-tint), 0.12),
+    0 26px 60px rgba(0, 0, 0, 0.42);
+  --kit-panel-sheen: rgba(var(--kit-tint), 0.05);
+  --kit-grid-color: rgba(var(--kit-tint), 0.035);
+  --kit-glow-a: rgba(240, 197, 109, 0.07);
+  --kit-glow-b: rgba(96, 148, 210, 0.07);
+  --kit-wire: rgba(var(--kit-tint), 0.16);
 }
 
 /*
@@ -41,7 +58,6 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* 舞台：所有坐标都相对它，避免用 vw/vh 在不同画幅下漂移。 */
 .hf-stage {
   position: relative;
   overflow: hidden;
@@ -49,30 +65,27 @@ html, body {
   isolation: isolate;
 }
 
-/* 层次 1：极淡的径向光晕，让四角不空，但不抢内容。 */
 .hf-glow {
   position: absolute;
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(680px 420px at 22% 18%, rgba(240, 197, 109, 0.07), transparent 70%),
-    radial-gradient(760px 480px at 82% 76%, rgba(96, 148, 210, 0.07), transparent 72%);
+    radial-gradient(680px 420px at 22% 18%, var(--kit-glow-a), transparent 70%),
+    radial-gradient(760px 480px at 82% 76%, var(--kit-glow-b), transparent 72%);
 }
 
-/* 层次 2：48px 网格，只在中部可见；用遮罩让边缘淡出，避免像坐标纸。 */
 .hf-grid {
   position: absolute;
   inset: -1px;
   pointer-events: none;
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    linear-gradient(to right, var(--kit-grid-color) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--kit-grid-color) 1px, transparent 1px);
   background-size: 48px 48px;
   -webkit-mask-image: radial-gradient(72% 64% at 50% 42%, #000 40%, transparent 100%);
   mask-image: radial-gradient(72% 64% at 50% 42%, #000 40%, transparent 100%);
 }
 
-/* 层次 3：内容。镜头推进挂在这一层，不影响背景网格。 */
 .hf-camera {
   position: absolute;
   inset: 0;
@@ -115,28 +128,24 @@ html, body {
 .hf-strong { color: var(--kit-ink); font-weight: 600; }
 .hf-accent { color: var(--kit-accent); }
 
-/* ---------- 玻璃面板 ---------- */
+/* ---------- 面板 ---------- */
 .hf-panel {
   position: absolute;
   border-radius: var(--kit-radius);
-  border: 1px solid var(--kit-line);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018)),
-    color-mix(in srgb, var(--kit-panel) 82%, transparent);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 26px 60px rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--kit-panel-border);
+  background: var(--kit-panel-bg);
+  box-shadow: var(--kit-panel-shadow);
   padding: 20px 22px;
   overflow: hidden;
 }
 .hf-panel::after {
-  /* 顶部一道细高光，玻璃感的关键，别调亮。
-     z-index 必须压在内容之下：否则布局检查会认为文字被不透明元素盖住。 */
+  /* 顶部一道细高光，玻璃感的关键。z-index 必须压在内容之下，
+     否则布局检查会认为文字被不透明元素盖住。 */
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
   height: 44%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent);
+  background: linear-gradient(180deg, var(--kit-panel-sheen), transparent);
   pointer-events: none;
   z-index: 0;
 }
@@ -145,18 +154,15 @@ html, body {
  * 整块 opacity 会把文字对比度一起拉低，可读性检查会直接判不合格。
  */
 .hf-panel.is-dim {
-  border-color: rgba(255, 255, 255, 0.06);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
-    color-mix(in srgb, var(--kit-panel) 62%, transparent);
+  border-color: rgba(var(--kit-tint), 0.06);
   box-shadow: none;
 }
+/* 焦点表现也走变量：无边框风格（编辑排版）不适合用描边表示焦点。 */
 .hf-panel.is-focus {
-  border-color: color-mix(in srgb, var(--kit-accent) 46%, transparent);
+  border-color: var(--kit-focus-border, color-mix(in srgb, var(--kit-accent) 46%, transparent));
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 26px 60px rgba(0, 0, 0, 0.45),
-    0 0 0 1px color-mix(in srgb, var(--kit-accent) 18%, transparent);
+    var(--kit-panel-shadow),
+    var(--kit-focus-ring, 0 0 0 1px color-mix(in srgb, var(--kit-accent) 18%, transparent));
 }
 .hf-panel__head {
   position: relative;
@@ -184,7 +190,7 @@ html, body {
   font-size: 21px;
   color: var(--kit-muted);
 }
-.hf-row + .hf-row { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.hf-row + .hf-row { border-top: 1px solid var(--kit-row-sep); }
 .hf-row.is-active {
   color: var(--kit-ink);
   background: color-mix(in srgb, var(--kit-accent) 12%, transparent);
@@ -198,7 +204,7 @@ html, body {
   padding: 4px 12px;
   border-radius: 999px;
   border: 1px solid var(--kit-line-strong);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--kit-tint), 0.04);
   font-size: 15px;
   line-height: 1.5;
   text-align: center;
@@ -208,7 +214,7 @@ html, body {
 .hf-chip.is-active {
   border-color: color-mix(in srgb, var(--kit-accent) 55%, transparent);
   background: color-mix(in srgb, var(--kit-accent) 16%, transparent);
-  color: var(--kit-accent);
+  color: var(--kit-accent-strong);
 }
 .hf-chip.is-ok {
   border-color: color-mix(in srgb, var(--kit-ok) 50%, transparent);
@@ -221,10 +227,9 @@ html, body {
   position: absolute;
   height: 2px;
   border-radius: 2px;
-  background: var(--kit-line-strong);
+  background: var(--kit-wire);
   transform-origin: 0 50%;
 }
-/* 已走过的部分：只在这一段被激活时显示，表示请求确实流动过。 */
 .hf-wire__live {
   position: absolute;
   inset: 0;
@@ -250,11 +255,12 @@ html, body {
   align-items: center;
   gap: 10px;
   padding: 10px 18px;
-  border-radius: 12px;
+  border-radius: calc(var(--kit-radius) * 0.66);
   border: 1px solid color-mix(in srgb, var(--kit-accent) 55%, transparent);
-  background: color-mix(in srgb, var(--kit-accent) 10%, rgba(10, 16, 26, 0.9));
+  background: color-mix(in srgb, var(--kit-accent) 10%,
+    color-mix(in srgb, var(--kit-ground) 88%, transparent));
   box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.45),
+    0 10px 30px rgba(0, 0, 0, 0.35),
     0 0 22px color-mix(in srgb, var(--kit-accent) 22%, transparent);
   font-family: "DejaVu Sans Mono", monospace;
   font-size: 21px;
@@ -272,7 +278,7 @@ html, body {
 .hf-slot {
   position: relative;
   height: 52px;
-  border-radius: 10px;
+  border-radius: calc(var(--kit-radius) * 0.55);
   border: 1px dashed var(--kit-line-strong);
   display: flex;
   align-items: center;
@@ -291,7 +297,6 @@ html, body {
 }
 .hf-slot__text { position: relative; }
 
-/* 状态点：命中/写入的即时反馈，比整块闪烁克制。 */
 .hf-pulse {
   position: absolute;
   width: 10px;

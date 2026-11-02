@@ -51,14 +51,17 @@ public class SceneTemplateService {
     private final StoryboardTextGenerator generator;
     private final ObjectStorageService storage;
     private final ObjectStorageProperties properties;
+    private final com.link.linkagent.creator.creation.service.CreationRuntimeService runtime;
 
     public SceneTemplateService(TemplateContractService contracts, TemplateRenderClient renderer,
-            StoryboardTextGenerator generator, ObjectStorageService storage, ObjectStorageProperties properties) {
+            StoryboardTextGenerator generator, ObjectStorageService storage, ObjectStorageProperties properties,
+            com.link.linkagent.creator.creation.service.CreationRuntimeService runtime) {
         this.contracts = contracts;
         this.renderer = renderer;
         this.generator = generator;
         this.storage = storage;
         this.properties = properties;
+        this.runtime = runtime;
     }
 
     public record Result(String sceneId, String templateHash, String videoUrl, String expiresAt, long bytes,
@@ -78,7 +81,9 @@ public class SceneTemplateService {
         long durationMs = scene.path("durationMs").asLong(0);
         if (durationMs < 1000) throw new IllegalStateException("这一幕时长不足 1 秒，无法生成动画");
 
-        String system = systemPrompt();
+        var style = runtime.visualStyle(task, owner);
+        String custom = runtime.visualStylePrompt(task, owner);
+        String system = systemPrompt(style, custom);
         String input = userPrompt(contract, scene);
         List<String> notes = new ArrayList<>();
         String rejection = null;
@@ -88,7 +93,7 @@ public class SceneTemplateService {
                     : input + "\n\n上一次的模板被拒绝，原因：\n" + rejection + "\n请修正后重新给出完整 HTML。";
             var raw = generator.generate(system, prompt, 8000);
             String html = normalize(unwrap(raw.content()), width, height, fps,
-                    scene.path("background").asText("#102030"), durationMs, contract.path("tokens"));
+                    scene.path("background").asText("#102030"), durationMs, contract.path("tokens"), style);
             List<String> violations = inspect(html);
             if (!violations.isEmpty()) {
                 rejection = String.join("；", violations);
@@ -119,7 +124,7 @@ public class SceneTemplateService {
                 + (rejection == null ? "未知原因" : rejection));
     }
 
-    private String systemPrompt() {
+    private String systemPrompt(VisualStyles.Style style, String custom) {
         return """
                 你是一名开发者产品演示的动效工程师。你要把一段已经写好的旁白，做成一段能看懂「机制」的动画。
 
@@ -140,6 +145,9 @@ public class SceneTemplateService {
                    逐帧截图下抖动，静态检查会判错。
                 5. 字体只写通用族（sans-serif / monospace），不要写具体字体名。
                 6. 同一时刻同一位置只放一个文本块，不要让文字互相压住。
+                7. 所有文字颜色只能取 var(--kit-ink)、var(--kit-muted)、var(--kit-accent)、var(--kit-ok) 四个变量，
+                   不要写 #fff、rgba(...) 或任何自选颜色——风格切换后这些硬编码颜色会变成看不见的字
+                   （浅色风格上白字就是 1.09:1 的对比度，可读性检查会直接判不合格）。
 
                 ## 视觉系统（必须复用 kit.css 的类，不要自己发明风格）
                 背景三层，顺序固定：
@@ -170,8 +178,9 @@ public class SceneTemplateService {
                 - 流程线必须真的接上两端：从客户端右边缘 440 起，到服务端左边缘 840 止（宽 400，y 对齐第一行中线）。
                   线短一截会让画面像断开的示意图。
                 - 中间留给移动元素：请求包里只放编号（形如 REQ-7F2A），不要额外的中文标签，
-                  包宽按 120 估。left 坐标只能在 448~690 之间，右边缘最多 810，
-                  离右面板左边缘（840）留 30px。包必须完整可见，不能被面板盖住一半。
+                  包宽按 120 估。left 坐标只能在 448~620 之间（右边缘最多 740），
+                  离右面板左边缘（840）至少留 100px。包必须完整可见——
+                  被面板盖掉一角就是废帧，宁可早一点淡出，也不要压在面板边缘上。
                 - 到达不是「停在面板上」：包到终点后用 0.2 秒淡出并移出画面，
                   同时服务端对应行在同一时刻变成 .is-active + 「检查中」——交接要无缝，
                   观众看到的应该是「包进去了、那一行亮起来」，而不是包盖在面板上。
@@ -193,6 +202,15 @@ public class SceneTemplateService {
                 - 粒子、故障感噪点、全屏扫描线闪烁、霓虹描边、发光文字、彩虹渐变。
                 - 同一时刻超过两处动画（流光点除外）。
                 - 用大字号文字充当画面主体——文字是注释，画面要画机制。
+
+                ## 本次风格（只改皮肤，不改上面的结构与约束）
+                """ + style.prompt() + """
+                风格通过 kit.css 的变量生效，你不需要、也不允许自己写新配色或新圆角。
+                同一份结构在任何风格下都必须清楚可读：换风格不等于放松可读性。
+                """ + (custom == null || custom.isBlank() ? "" : """
+
+                用户补充的风格要求（在不违反上面硬性约束的前提下执行）：
+                """ + custom.strip()) + """
 
                 ## 骨架（照这个结构写，内容换成你这一场的）
                 <!doctype html>
@@ -333,7 +351,7 @@ public class SceneTemplateService {
      * 画幅声明，把正文包进一个尺寸与时长都由我们给定的舞台。
      */
     static String normalize(String html, int width, int height, int fps, String background, long durationMs,
-            JsonNode tokens) {
+            JsonNode tokens, VisualStyles.Style style) {
         if (html == null || html.isBlank()) return html;
         String cleaned = html
                 .replaceAll("(?i)\\sdata-(?:composition-id|start|duration|width|height|fps)=\"[^\"]*\"", "");
@@ -342,13 +360,18 @@ public class SceneTemplateService {
                 + "\" data-width=\"" + width + "\" data-height=\"" + height + "\""
                 + " style=\"position:relative;width:" + width + "px;height:" + height + "px;overflow:hidden;background:"
                 + background + ";\">";
+        // 先写场景 token，再叠风格变量：同名变量后写者胜，风格永远压过内容默认值。
         var colors = tokens.path("colors");
-        String vars = ":root{--kit-ink:" + colors.path("ink").asText("#f4f7fb")
+        var css = new StringBuilder(":root{");
+        css.append("--kit-ink:").append(colors.path("ink").asText("#f4f7fb")).append(';')
                 // 次要文字在原色下只有 4.1:1，达不到 AA；统一提亮一档，避免每次都被对比度门打回。
-                + ";--kit-muted:" + lighten(colors.path("muted").asText("#8fa3b8"), 0.22)
-                + ";--kit-accent:" + colors.path("accent").asText("#f0c56d")
-                + ";--kit-panel:" + colors.path("panel").asText("#182536")
-                + ";--kit-ground:" + background + ";}";
+                .append("--kit-muted:").append(lighten(colors.path("muted").asText("#8fa3b8"), 0.22)).append(';')
+                .append("--kit-accent:").append(colors.path("accent").asText("#f0c56d")).append(';')
+                .append("--kit-panel:").append(colors.path("panel").asText("#182536")).append(';')
+                .append("--kit-ground:").append(background).append(';');
+        style.vars().forEach((name, value) -> css.append(name).append(':').append(value).append(';'));
+        css.append('}');
+        String vars = css.toString();
         String styled = injectStyle(cleaned, vars
                 + "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
         // 模型偶尔会漏掉套件样式；补一条链接，避免整套视觉退化成裸 HTML。
@@ -377,9 +400,16 @@ public class SceneTemplateService {
         return String.format("#%02x%02x%02x", rgb[0], rgb[1], rgb[2]);
     }
 
+    /**
+     * 变量必须放在 </head> 之前：kit.css 自己也有 :root 兜底值，
+     * 同优先级下后出现的生效，写在 head 开头会被默认值反覆盖。
+     */
     private static String injectStyle(String html, String css) {
         String tag = "<style>" + css + "</style>";
-        int head = html.toLowerCase(java.util.Locale.ROOT).indexOf("<head>");
+        String lower = html.toLowerCase(java.util.Locale.ROOT);
+        int close = lower.lastIndexOf("</head>");
+        if (close >= 0) return html.substring(0, close) + tag + html.substring(close);
+        int head = lower.indexOf("<head>");
         if (head >= 0) {
             int at = head + "<head>".length();
             return html.substring(0, at) + tag + html.substring(at);

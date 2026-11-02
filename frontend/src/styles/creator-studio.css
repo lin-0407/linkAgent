@@ -5482,6 +5482,17 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
   border: 1px solid #d7dee8;
   background: #fff;
 }
+.auto-render-setting select {
+  padding: 6px 8px;
+  font-size: 12px;
+  border: 1px solid #d7dee8;
+  background: #fff;
+  color: #2b3443;
+}
+/* 风格补充是自由文本，宽度不再跟着字号输入走。 */
+.auto-render-setting input[type='text'] {
+  width: 200px;
+}
 .auto-render-setting span {
   flex-basis: 100%;
   color: #7b8598;

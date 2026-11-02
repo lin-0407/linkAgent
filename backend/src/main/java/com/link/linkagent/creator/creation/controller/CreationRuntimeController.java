@@ -32,6 +32,21 @@ public class CreationRuntimeController {
     public ResponseEntity<Snapshot> snapshot(@PathVariable @Pattern(regexp = ID) String taskId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.snapshot(taskId, "default"));
     }
+    public record StyleOption(String id, String label, String summary) { }
+
+    /** 风格预设由后端提供，控制台不写死列表。 */
+    @GetMapping("/styles")
+    public java.util.List<StyleOption> styles() {
+        return com.link.linkagent.creator.creation.template.VisualStyles.all().stream()
+                .map(style -> new StyleOption(style.id(), style.label(), style.summary())).toList();
+    }
+
+    @PatchMapping("/style")
+    public Snapshot style(@PathVariable @Pattern(regexp = ID) String taskId,
+            @RequestBody @Valid UpdateStyleRequest request) {
+        return service.updateVisualStyle(taskId, "default", request.expectedWorkspaceRevision(),
+                request.styleId(), request.stylePrompt());
+    }
     @PatchMapping("/subtitle")
     public Snapshot subtitle(@PathVariable @Pattern(regexp = ID) String taskId, @RequestBody @Valid UpdateSubtitleRequest request) {
         return service.updateSubtitleSize(taskId, "default", request.expectedWorkspaceRevision(), request.subtitleSize());

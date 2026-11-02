@@ -37,7 +37,7 @@ class StoryboardProductionBridgeTest {
         when(run.requestJson()).thenReturn("run-json");when(codec.read("run-json")).thenReturn(json.createObjectNode().put("storyboardId","board-1").put("renderContentHash","b".repeat(64)));
         when(run.approvalId()).thenReturn("approval-1");when(run.inputFingerprint()).thenReturn("fingerprint");when(approval.inputFingerprint()).thenReturn("fingerprint");
         when(approval.status()).thenReturn("ACTIVE");when(approval.approvalKind()).thenReturn("PRODUCTION");when(runs.approval("task-1","default","approval-1")).thenReturn(Optional.of(approval));
-        when(runs.workspace("task-1","default")).thenReturn(Optional.of(new Workspace("task-1","default",4,"run-1",java.math.BigDecimal.ONE,null,null,30)));
+        when(runs.workspace("task-1","default")).thenReturn(Optional.of(new Workspace("task-1","default",4,"run-1",java.math.BigDecimal.ONE,null,null,30,"tech-dark",null)));
         when(jobs.find("task-1","default","run-1")).thenReturn(Optional.empty());when(files.materialize(any(),eq(List.of()),any())).thenReturn(request);
         when(fixedFiles.freeze("task-1","default",request)).thenReturn(job);
     }

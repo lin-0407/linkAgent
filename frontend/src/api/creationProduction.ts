@@ -165,6 +165,19 @@ export const startExecution = (
     options(key),
   )
 export const listExecutions = (task: string) => get<Execution[]>(`${root(task)}/executions`)
+export type StyleOption = { id: string; label: string; summary: string }
+export const listStyles = (task: string) => get<StyleOption[]>(`${root(task)}/styles`)
+export const updateStyle = (
+  task: string,
+  revision: number,
+  styleId: string,
+  stylePrompt: string | null,
+) =>
+  patch<Runtime>(`${root(task)}/style`, {
+    expectedWorkspaceRevision: revision,
+    styleId,
+    stylePrompt,
+  })
 export const updateSubtitle = (task: string, revision: number, size: number) =>
   patch<Runtime>(`${root(task)}/subtitle`, {
     expectedWorkspaceRevision: revision,
