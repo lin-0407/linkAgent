@@ -104,6 +104,13 @@ public interface CreationTemplateMapper {
     @Update("UPDATE creator_creation_template SET status='ACCEPTED',confirmed=1 WHERE template_id=#{templateId} AND status='DISABLED'")
     int enable(@Param("templateId") String templateId);
 
+    /** 同一份 HTML 之前失败过：把原记录重新打开，而不是再插一行撞唯一键。 */
+    @Update("""
+        UPDATE creator_creation_template SET status='GENERATING',failure_code=NULL,failure_message=NULL
+        WHERE template_id=#{templateId} AND status IN ('FAILED','DISABLED')
+        """)
+    int reopen(@Param("templateId") String templateId);
+
     /** 只在原状态仍是预期值时迁移，避免并发确认把失败记录改成可用。 */
     @Update("UPDATE creator_creation_template SET status=#{next} WHERE template_id=#{templateId} AND status=#{expected}")
     int transition(@Param("templateId") String templateId, @Param("expected") String expected,

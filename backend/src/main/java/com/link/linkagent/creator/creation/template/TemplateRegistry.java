@@ -154,7 +154,18 @@ public class TemplateRegistry implements TemplateProjector {
         String specHash = TemplateSpecs.specHash(html, 1280, 720, 30, durationMs, frames, kitHash, rendererVersion);
         return transactions.execute(status -> {
             Optional<CreationTemplate> sameSpec = templates.bySpec(boardId, sceneId, specHash);
-            if (sameSpec.isPresent() && sameSpec.get().getVideoAssetId() != null) return new Slot(sameSpec.get(), true);
+            if (sameSpec.isPresent()) {
+                CreationTemplate row = sameSpec.get();
+                // 这份 HTML 已经渲染成功过：直接复用，不再让模型重写同一份代码。
+                if (row.getVideoAssetId() != null) return new Slot(row, true);
+                // 之前失败或被人停用：重新打开原记录。再插一行会撞 (故事板, 场景, 规格) 唯一键。
+                if (CreationTemplate.FAILED.equals(row.getStatus()) || CreationTemplate.DISABLED.equals(row.getStatus())) {
+                    if (templates.reopen(row.getTemplateId()) != 1)
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "模板状态已变化，请刷新后重试");
+                    return new Slot(templates.find(task, owner, row.getTemplateId()).orElse(row), false);
+                }
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "这一幕的动画正在生成，请稍后刷新");
+            }
             Optional<CreationTemplate> cached = templates.latestByCache(task, owner, boardId, sceneId, cacheKey);
             if (cached.isPresent()) {
                 CreationTemplate row = cached.get();
@@ -162,8 +173,7 @@ public class TemplateRegistry implements TemplateProjector {
                 if (running && row.getUpdateTime() != null
                         && row.getUpdateTime().isAfter(java.time.LocalDateTime.now().minusMinutes(20)))
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "这一幕的动画正在生成，请稍后刷新");
-                if (!running && row.getVideoAssetId() != null
-                        && !CreationTemplate.FAILED.equals(row.getStatus()) && !CreationTemplate.DISABLED.equals(row.getStatus()))
+                if (!running && row.getVideoAssetId() != null)
                     return new Slot(row, true);
             }
             CreationTemplate fresh = new CreationTemplate();

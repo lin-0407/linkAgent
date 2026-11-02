@@ -755,15 +755,6 @@ public class SceneTemplateService {
         return violations;
     }
 
-    private static String digest(String html) {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(html.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception error) {
-            throw new IllegalStateException("无法计算模板摘要", error);
-        }
-    }
-
     /** 供控制器判断侧车是否可用；版本与依赖摘要同一次探测拿到，避免两个口径。 */
     public boolean rendererReady() {
         return renderer.status().ready();
