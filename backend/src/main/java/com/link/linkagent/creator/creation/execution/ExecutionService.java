@@ -38,16 +38,19 @@ public class ExecutionService {
     private final CreationMediaMapper links;
     private final CreationPackageMapper packages;
     private final com.link.linkagent.creator.media.storage.ObjectStorageService storage;
+    /** 模板状态只用于展示；为空或读取失败时执行视图照常返回，不把一条读查询变成硬依赖。 */
+    private final com.link.linkagent.creator.creation.template.TemplateRegistry templates;
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(ExecutionService.class);
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
     public ExecutionService(ExecutionMapper executions,ExecutionPlanner planner,MediaUploadMapper media,
             CreationRuntimeMapper runs,CreationRuntimeService runtime,StoryboardMapper boards,StoryboardCodec codec,
             CreationVoiceService voice,CreationVideoService video,AutomaticProductionPlanService automatic,
             CreationMediaMapper links,CreationPackageMapper packages,
-            com.link.linkagent.creator.media.storage.ObjectStorageService storage) {
+            com.link.linkagent.creator.media.storage.ObjectStorageService storage,
+            com.link.linkagent.creator.creation.template.TemplateRegistry templates) {
         this.executions=executions;this.planner=planner;this.media=media;this.runs=runs;this.runtime=runtime;
         this.boards=boards;this.codec=codec;this.voice=voice;this.video=video;this.automatic=automatic;
-        this.links=links;this.packages=packages;this.storage=storage;
+        this.links=links;this.packages=packages;this.storage=storage;this.templates=templates;
     }
     public Estimate estimate(String task,String owner,EstimateInput input) {
         var estimate=planner.estimate(task,owner,input.storyboardId(),input.kind());
@@ -242,7 +245,21 @@ public class ExecutionService {
         return new View(e.executionId(),e.kind(),e.status(),e.stage(),e.storyboardId(),sceneIds(e),e.maxAdditionalCostCny(),
                 executions.costs(e.executionId()),run,link==null?null:link.versionId(),preview,
                 pkg!=null && "READY".equals(pkg.status()) && link!=null && link.versionId().equals(pkg.versionId()),e.errorCode(),
-                message(e.errorCode()),e.createTime(),quality.passed(),quality.issues());
+                message(e.errorCode()),e.createTime(),quality.passed(),quality.issues(),
+                templateStatus(e.taskId(),e.ownerId(),e.storyboardId()));
+    }
+    /** 与故事板卡片、模板接口同一份数据：不在这里另算一套「能不能用」。 */
+    private List<SceneTemplateStatus> templateStatus(String task,String owner,String storyboardId) {
+        if(templates==null || storyboardId==null)return List.of();
+        try {
+            return templates.view(task,owner,storyboardId).stream()
+                    .map(row->new SceneTemplateStatus(row.sceneId(),row.status(),row.confirmed(),row.bound(),
+                            row.qualityChecked(),row.qualityPassed(),row.visionChecked(),row.visionPassed()))
+                    .toList();
+        } catch (RuntimeException error) {
+            log.info("执行视图读取模板状态失败 故事板={}",storyboardId);
+            return List.of();
+        }
     }
     /** 质量结论随 run 落库；老执行没有这一段，按「未检查」处理而不是假定通过。 */
     private Quality quality(String runId,String owner) {

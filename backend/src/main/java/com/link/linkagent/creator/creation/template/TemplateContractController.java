@@ -19,32 +19,83 @@ public class TemplateContractController {
 
     private final TemplateContractService service;
     private final SceneTemplateService templates;
+    private final TemplateRegistry registry;
 
-    public TemplateContractController(TemplateContractService service, SceneTemplateService templates) {
+    public TemplateContractController(TemplateContractService service, SceneTemplateService templates,
+            TemplateRegistry registry) {
         this.service = service;
         this.templates = templates;
+        this.registry = registry;
     }
 
-    public record SceneTemplateRequest(@jakarta.validation.constraints.NotBlank String sceneId) { }
+    /** regenerate=true 时忽略已有产物重新生成；默认复用同一批输入的冻结版本。 */
+    public record SceneTemplateRequest(@jakarta.validation.constraints.NotBlank String sceneId, Boolean regenerate) { }
 
-    /** 先只做「看一眼」：生成一幕的代码动画并返回可播放地址，不写库、不改故事板。 */
+    /**
+     * 生成一幕的代码动画并登记成模板版本。
+     * 只有 ACCEPTED 自动接入整片；WARNING 与未检查状态要显式确认。
+     */
     @PostMapping("/storyboards/{boardId}/scene-templates")
     public ResponseEntity<Object> sceneTemplate(@PathVariable @Pattern(regexp = ID) String taskId,
             @PathVariable @Pattern(regexp = ID) String boardId,
             @RequestBody @jakarta.validation.Valid SceneTemplateRequest request) throws Exception {
         try {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                    .body(templates.generate(taskId, "default", boardId, request.sceneId()));
+                    .body(templates.generate(taskId, "default", boardId, request.sceneId(),
+                            Boolean.TRUE.equals(request.regenerate())));
         } catch (IllegalStateException error) {
             return ResponseEntity.unprocessableEntity().cacheControl(CacheControl.noStore())
                     .body(SceneTemplateService.error("SCENE_TEMPLATE_FAILED", error.getMessage()));
         }
     }
 
+    /** 每一幕的模板状态与原因，界面据此显示「可用 / 待确认 / 已停用 / 失败」。 */
+    @GetMapping("/storyboards/{boardId}/scene-templates")
+    public ResponseEntity<java.util.List<TemplateRegistry.SceneTemplateView>> list(
+            @PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(registry.view(taskId, "default", boardId));
+    }
+
+    @PostMapping("/storyboards/{boardId}/scene-templates/{templateId}:confirm")
+    public ResponseEntity<TemplateRegistry.SceneTemplateView> confirm(@PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId,
+            @PathVariable @Pattern(regexp = ID) String templateId) {
+        registry.confirm(taskId, "default", templateId);
+        return one(taskId, boardId, templateId);
+    }
+
+    @PostMapping("/storyboards/{boardId}/scene-templates/{templateId}:disable")
+    public ResponseEntity<TemplateRegistry.SceneTemplateView> disable(@PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId,
+            @PathVariable @Pattern(regexp = ID) String templateId) {
+        registry.disable(taskId, "default", templateId);
+        return one(taskId, boardId, templateId);
+    }
+
+    @PostMapping("/storyboards/{boardId}/scene-templates/{templateId}:enable")
+    public ResponseEntity<TemplateRegistry.SceneTemplateView> enable(@PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId,
+            @PathVariable @Pattern(regexp = ID) String templateId) {
+        registry.enable(taskId, "default", templateId);
+        return one(taskId, boardId, templateId);
+    }
+
+    private ResponseEntity<TemplateRegistry.SceneTemplateView> one(String taskId, String boardId, String templateId) {
+        return registry.view(taskId, "default", boardId).stream()
+                .filter(view -> templateId.equals(view.templateId()))
+                .findFirst()
+                .map(view -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(view))
+                .orElseGet(() -> ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build());
+    }
+
     @GetMapping("/scene-templates:status")
     public ResponseEntity<JsonNode> templateStatus() {
         var node = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
-                .put("rendererReady", templates.rendererReady());
+                .put("rendererReady", templates.rendererReady())
+                .put("rendererVersion", templates.rendererVersion())
+                .put("kitHash", templates.rendererKitHash());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(node);
     }
 

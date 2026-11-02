@@ -28,10 +28,14 @@ public final class ExecutionModels {
             String priceBasis, String providerFingerprint, List<String> blockers) { }
     /** 质量门问题：判定发生在渲染现场，这里只呈现。 */
     public record QualityIssue(String code, String severity, String message) { }
+    /** 某一幕的代码动画状态；与模板表、故事板卡片使用同一份结论。 */
+    public record SceneTemplateStatus(String sceneId, String status, boolean confirmed, boolean bound,
+            boolean qualityChecked, boolean qualityPassed, boolean visionChecked, boolean visionPassed) { }
     public record View(String executionId, String kind, String status, String stage, String storyboardId,
             List<String> sceneIds, BigDecimal maxAdditionalCostCny, Totals costs, RunView run,
             String versionId, boolean previewAvailable, boolean packageAvailable, String errorCode,
-            String message, LocalDateTime createTime, boolean qualityPassed, List<QualityIssue> quality) { }
+            String message, LocalDateTime createTime, boolean qualityPassed, List<QualityIssue> quality,
+            List<SceneTemplateStatus> templates) { }
     public record Output(String executionId, long generation, String fileName, String bucketName,
             String objectKey, long bytes, String sha256, String contentType, boolean adopted, boolean deleted) { }
 }

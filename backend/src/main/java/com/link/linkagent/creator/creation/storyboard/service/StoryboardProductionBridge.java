@@ -30,7 +30,7 @@ public class StoryboardProductionBridge {
                 .orElse(com.link.linkagent.creator.creation.service.CreationRuntimeService.DEFAULT_SUBTITLE_SIZE);
         var check=compiler.check(storyboardId,codec.read(brief.documentJson()),candidate,assets,subtitleSize);if(!check.renderable())throw conflict("故事板仍有未准备完成的内容");
         var run=runs.run(task,owner,runId).orElseThrow(()->conflict("整片运行不存在"));var input=codec.read(run.requestJson());
-        if(!"FULL".equals(run.kind()) || !storyboardId.equals(input.path("storyboardId").asText()) || !check.renderContentHash().equals(input.path("renderContentHash").asText()))throw conflict("整片授权与故事板版本或工程摘要不一致");
+        if(!"FULL".equals(run.kind()) || !storyboardId.equals(input.path("storyboardId").asText()) || !check.renderContentHash().equals(input.path("renderContentHash").asText()))throw conflict("整片授权与故事板版本或工程摘要不一致；绑定或停用代码动画后请重新估算并确认整片范围");
         var old=jobs.find(task,owner,runId);if(old.isPresent())return old.get();
         var workspace=runs.workspace(task,owner).orElseThrow();var approval=runs.approval(task,owner,run.approvalId()).orElseThrow();
         if(!runId.equals(workspace.activeRunId()) || !"QUEUED".equals(run.status()) || !"ACTIVE".equals(approval.status()) || !"PRODUCTION".equals(approval.approvalKind())

@@ -34,6 +34,8 @@ public class TemplateRenderClient {
     private final Path workRoot;
     private final Duration timeout;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private volatile Status cached = null;
+    private volatile long cachedAt = 0;
 
     public TemplateRenderClient(
             @Value("${creator.template.render-url:http://node-render:8099}") String baseUrl,
@@ -44,17 +46,39 @@ public class TemplateRenderClient {
         this.timeout = Duration.ofSeconds(timeoutSeconds);
     }
 
-    public record Rendered(Path video, long bytes, long elapsedMs, List<Path> frames) { }
-    public record Failure(String code, String message) { }
+    public record Rendered(Path video, long bytes, long elapsedMs, List<Path> frames, String checkJson) { }
+    public record Failure(String code, String message, String checkJson) { }
+    /** 侧车自报的版本与依赖哈希：渲染规格摘要必须包含它，否则换镜像后旧模板会被当成同一份产物。 */
+    public record Status(boolean ready, String version, String kitHash, int running, int queued) {
+        static Status down() { return new Status(false, "unknown", "unknown", 0, 0); }
+    }
 
     public boolean available() {
+        return status().ready();
+    }
+
+    /** 短缓存：检查链路每次编译都会问一次，但没必要每次都打网络。 */
+    public Status status() {
+        long now = System.currentTimeMillis();
+        Status current = cached;
+        if (current != null && now - cachedAt < 15_000) return current;
+        Status probed = probe();
+        cached = probed;
+        cachedAt = now;
+        return probed;
+    }
+
+    private Status probe() {
         try {
             var response = http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/health"))
                     .timeout(Duration.ofSeconds(3)).GET().build(), HttpResponse.BodyHandlers.ofString());
-            return response.statusCode() == 200;
+            if (response.statusCode() != 200) return Status.down();
+            var body = JSON.readTree(response.body());
+            return new Status(body.path("ok").asBoolean(false), body.path("version").asText("unknown"),
+                    body.path("kitHash").asText("unknown"), body.path("running").asInt(0), body.path("queued").asInt(0));
         } catch (IOException | InterruptedException error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            return false;
+            return Status.down();
         }
     }
 
@@ -96,20 +120,22 @@ public class TemplateRenderClient {
                 .build();
         var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         var body = JSON.readTree(response.body());
+        // 检查失败时侧车把逐条问题放在 check 里，供回灌重写与落库复盘，不是只给一句「渲染失败」。
+        String checkJson = body.has("check") ? JSON.writeValueAsString(body.path("check")) : null;
         if (response.statusCode() != 200 || !body.path("ok").asBoolean(false)) {
-            var failure = new Failure(body.path("code").asText("RENDER_FAILED"), body.path("message").asText(""));
+            var failure = new Failure(body.path("code").asText("RENDER_FAILED"), body.path("message").asText(""), checkJson);
             log.info("模板渲染失败 任务={} 原因={}", job, failure.code());
             return failure;
         }
         var video = jobDir(job).resolve("out.mp4");
-        if (!Files.isRegularFile(video)) return new Failure("RENDER_FAILED", "侧车没有产出文件");
+        if (!Files.isRegularFile(video)) return new Failure("RENDER_FAILED", "侧车没有产出文件", checkJson);
         List<Path> frames = new ArrayList<>();
         for (var item : body.path("frames")) {
             var frame = jobDir(job).resolve(item.asText(""));
             if (Files.isRegularFile(frame)) frames.add(frame);
         }
         return new Rendered(video, body.path("bytes").asLong(Files.size(video)),
-                body.path("elapsedMs").asLong(0), frames);
+                body.path("elapsedMs").asLong(0), frames, checkJson);
     }
 
     /** 共享卷上的目录需要跨用户可写；这里只放宽我们自己创建的临时任务目录。 */

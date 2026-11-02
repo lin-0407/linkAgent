@@ -21,8 +21,38 @@ public class StoryboardCompiler {
     private static final int FPS = 30;
     private static final long SINGLE_LIMIT = 32L * 1024 * 1024, MUSIC_LIMIT = 64L * 1024 * 1024, TOTAL_LIMIT = 256L * 1024 * 1024;
     private final ObjectMapper json;
+    /** 模板投影是可选能力：未开启媒体能力时按纯故事板编译，测试也可以直接构造。 */
+    private final com.link.linkagent.creator.creation.template.TemplateProjector projector;
 
-    public StoryboardCompiler(ObjectMapper json) { this.json = json; }
+    public StoryboardCompiler(ObjectMapper json) { this(json, (com.link.linkagent.creator.creation.template.TemplateProjector) null); }
+
+    public StoryboardCompiler(ObjectMapper json, com.link.linkagent.creator.creation.template.TemplateProjector projector) {
+        this.json = json;
+        this.projector = projector;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public StoryboardCompiler(ObjectMapper json, org.springframework.beans.factory.ObjectProvider<
+            com.link.linkagent.creator.creation.template.TemplateProjector> projector) {
+        this(json, projector.getIfAvailable());
+    }
+
+    /**
+     * 有可用模板时把对应场景换成代码动画片段。
+     * 投影在检查之前完成，工程摘要与校验都必须基于同一份结果，否则授权和实际渲染会对不上。
+     */
+    private TemplateProjection project(String storyboardId, Candidate candidate, List<Asset> assets) {
+        if (projector == null || candidate == null) return new TemplateProjection(candidate, assets);
+        try {
+            var projected = projector.project(storyboardId, candidate, assets);
+            return new TemplateProjection(projected.candidate(), projected.assets());
+        } catch (RuntimeException error) {
+            // 投影本身出错时退回原场景：这一路只影响画面来源，不值得让整条链路失败。
+            return new TemplateProjection(candidate, assets);
+        }
+    }
+
+    private record TemplateProjection(Candidate candidate, List<Asset> assets) { }
 
     public Check check(JsonNode brief, Candidate candidate, List<Asset> assets) {
         return check("board-check", brief, candidate, assets);
@@ -35,6 +65,9 @@ public class StoryboardCompiler {
     /** 字幕字号影响渲染结果，参与 renderContentHash；0 表示沿用简报或默认值。 */
     public Check check(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> assets, int subtitleSize) {
         requireId(storyboardId);
+        var projected = project(storyboardId, candidate, assets);
+        candidate = projected.candidate();
+        assets = projected.assets();
         List<Problem> issues = inspect(brief, candidate, assets);
         long duration = candidate == null || candidate.scenes() == null ? 0 : candidate.scenes().stream()
                 .filter(Objects::nonNull).mapToLong(s -> frames(s.durationMs())).sum() * 1000 / FPS;
@@ -53,6 +86,9 @@ public class StoryboardCompiler {
     public ObjectNode compile(String storyboardId, JsonNode brief, Candidate candidate, List<Asset> assets,
                               String runId, String attemptId, int subtitleSize) {
         requireId(storyboardId); requireId(runId); requireId(attemptId);
+        var projected = project(storyboardId, candidate, assets);
+        candidate = projected.candidate();
+        assets = projected.assets();
         List<Problem> issues = inspect(brief, candidate, assets);
         if (!issues.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "故事板尚不可渲染：" + issues.getFirst().message());

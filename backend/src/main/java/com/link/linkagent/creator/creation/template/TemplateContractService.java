@@ -84,6 +84,8 @@ public class TemplateContractService {
             ObjectNode node = scenes.addObject();
             node.put("id", scene.id()).put("layout", scene.layout())
                     .put("title", scene.title())
+                    // 模板作者要知道这一幕的声音归谁：原声场景不能换画面，配音场景只换画面不换声。
+                    .put("audioMode", scene.audioMode())
                     .put("startMs", Math.round(startFrame * 1000.0 / FPS))
                     .put("endMs", Math.round(frameCursor * 1000.0 / FPS))
                     .put("durationMs", Math.round(frames * 1000.0 / FPS))

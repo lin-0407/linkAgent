@@ -2101,6 +2101,45 @@ CREATE TABLE IF NOT EXISTS creator_creation_asset_part
     PRIMARY KEY (asset_id,part_number)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='素材上传断点恢复分片';
 
+-- ------------------------------------------------------------
+-- 模板通道：一幕的代码动画冻结成版本记录。
+-- 只有 ACCEPTED（或用户显式确认过的 WARNING / GENERATED）允许投影进整片；
+-- 故事板修订号变化后旧记录自动失效，不静默复用；解绑只把状态置为 DISABLED，不删历史。
+CREATE TABLE IF NOT EXISTS creator_creation_template
+(
+    template_id         VARCHAR(64)  NOT NULL PRIMARY KEY COMMENT '模板版本标识，一次生成尝试的唯一身份',
+    task_id             VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id            VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    storyboard_id       VARCHAR(64)  NOT NULL COMMENT '绑定时使用的故事板版本',
+    storyboard_revision BIGINT       NOT NULL COMMENT '绑定时故事板修订号，修订后旧模板自动失效',
+    scene_id            VARCHAR(64)  NOT NULL COMMENT '目标场景',
+    render_spec_hash    CHAR(64)     NOT NULL COMMENT '渲染规格摘要：规范化 HTML、依赖哈希、渲染器版本、画幅与帧长',
+    cache_key           CHAR(64)     NOT NULL COMMENT '生成缓存键：故事板版本、场景契约、风格与模型版本',
+    artifact_sha256     CHAR(64)     NOT NULL COMMENT '最终 MP4 的内容摘要',
+    kit_hash            CHAR(64)     NOT NULL COMMENT '设计系统与脚本依赖摘要，由渲染侧车上报',
+    renderer_version    VARCHAR(64)  NOT NULL COMMENT '侧车渲染器版本',
+    style_id            VARCHAR(32)  NOT NULL COMMENT '生成时使用的画面风格',
+    status              VARCHAR(32)  NOT NULL COMMENT 'GENERATING/GENERATED/ACCEPTED/WARNING/FAILED/DISABLED',
+    confirmed           TINYINT      NOT NULL DEFAULT 0 COMMENT '用户是否显式确认过警告状态，只有确认后才允许接入',
+    video_asset_id      VARCHAR(64)  DEFAULT NULL COMMENT '模板派生成片登记的素材标识',
+    duration_ms         BIGINT       NOT NULL COMMENT '场景按帧率量化后的时长',
+    frame_count         INT          NOT NULL COMMENT '期望帧数，产物必须一致',
+    html                LONGTEXT     NOT NULL COMMENT '实际渲染的完整 HTML，用于复现与追溯',
+    original_scene_json LONGTEXT     NOT NULL COMMENT '投影前的原场景，解绑与追溯依据',
+    check_json          LONGTEXT     DEFAULT NULL COMMENT '侧车静态与布局检查结论',
+    quality_json        LONGTEXT     DEFAULT NULL COMMENT '单幕质量门结论',
+    vision_json         LONGTEXT     DEFAULT NULL COMMENT '多模态审片结论',
+    failure_code        VARCHAR(64)  DEFAULT NULL COMMENT '受控失败原因，不含供应商异常原文',
+    failure_message     VARCHAR(500) DEFAULT NULL COMMENT '受控中文失败说明',
+    attempts            INT          NOT NULL DEFAULT 0 COMMENT '生成轮次',
+    elapsed_ms          BIGINT       NOT NULL DEFAULT 0 COMMENT '本轮生成耗时',
+    create_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    update_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+    UNIQUE KEY uk_creation_template_spec (storyboard_id,scene_id,render_spec_hash),
+    KEY idx_creation_template_board (task_id,owner_id,storyboard_id,storyboard_revision),
+    KEY idx_creation_template_asset (video_asset_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='代码动画模板版本与整片接入状态';
+
 CREATE TABLE IF NOT EXISTS creator_media_upload
 (
     id                  BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT '主键',

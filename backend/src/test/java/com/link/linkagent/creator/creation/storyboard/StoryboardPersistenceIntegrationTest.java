@@ -1371,7 +1371,10 @@ class StoryboardPersistenceIntegrationTest {
                 new CreatorMediaProperties(),CreationCapabilityGate.defaults(true,true),BillingExchangeRate.fixed(cny("7.2")),renderer,worker);
         return tx(new ExecutionService(session.getMapper(ExecutionMapper.class),planner,media,runs,runtime,mapper,codec,voice,video,
                 mock(AutomaticProductionPlanService.class),session.getMapper(CreationMediaMapper.class),session.getMapper(CreationPackageMapper.class),
-                mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class)));
+                mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class),
+                new com.link.linkagent.creator.creation.template.TemplateRegistry(
+                        session.getMapper(com.link.linkagent.creator.creation.template.CreationTemplateMapper.class),
+                        session.getMapper(CreationAssetMapper.class),JSON,mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class),transactions)));
     }
 
     private DraftService draftService() {
