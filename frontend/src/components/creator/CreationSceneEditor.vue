@@ -1,12 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { readAssetUrl } from '@/api/creationProduction'
+import type { SceneTemplateView } from '@/api/creationProduction'
 import { errorText } from '@/utils/error'
 import type { Scene, CreationAsset, SignedRead } from '@/types/creationProduction'
 
 const scene = defineModel<Scene>({ required: true })
-const props = defineProps<{ taskId: string; assets: CreationAsset[]; disabled: boolean; index: number; total: number }>()
-const emit = defineEmits<{ change: []; audio: []; move: [direction: number]; remove: []; subtitle: [file: File] }>()
+const props = defineProps<{
+  taskId: string
+  assets: CreationAsset[]
+  disabled: boolean
+  index: number
+  total: number
+  /** 已保存的故事板；为空表示场景还在草稿里，没有可绑定的版本。 */
+  boardId?: string | null
+  template?: SceneTemplateView | null
+  templateBusy?: boolean
+  /** 生成前必须先解决的问题（例如故事板未保存），由父组件给出原因。 */
+  templateHint?: string
+}>()
+const emit = defineEmits<{ change: []; audio: []; move: [direction: number]; remove: []; subtitle: [file: File]; template: [action: 'generate' | 'confirm' | 'disable' | 'enable'] }>()
 const visual = computed(() => props.assets.find(a => a.assetId === scene.value.visualAssetId))
 const media = ref<HTMLVideoElement | null>(null), read = ref<SignedRead | null>(null), previewError = ref('')
 const body = computed({ get: () => scene.value.body.join('\n'), set: (value: string) => { scene.value.body = value.split('\n').map(s => s.trim()).filter(Boolean);emit('change') } })
@@ -70,6 +83,44 @@ function audioChanged() {
 function recordingChanged() { scene.value.cues = [];emit('change') }
 function subtitleChanged(event: Event) { const input = event.target as HTMLInputElement;const file = input.files?.[0];input.value = '';if (file) emit('subtitle', file) }
 watch(() => [props.taskId, scene.value.visualAssetId], () => { void refreshPreview() }, { immediate: true })
+
+/** 模板状态只描述事实：能不能用、为什么不能用，判定在服务端。 */
+const templateLabel = computed(() => {
+  const row = props.template
+  if (!row) return '未生成'
+  if (!row.currentRevision) return '故事板已改版，需重新生成'
+  if (row.status === 'GENERATING') return '生成中'
+  if (row.status === 'FAILED') return '生成失败'
+  if (row.status === 'DISABLED') return '已停用'
+  if (!row.assetReady) return '成片缺失'
+  if (row.status === 'ACCEPTED') return '已接入整片'
+  if (row.status === 'WARNING') return '待确认（有警告）'
+  if (row.status === 'GENERATED') return '待确认（未检查）'
+  return row.status
+})
+const templateTone = computed(() => {
+  const row = props.template
+  if (!row) return 'idle'
+  if (!row.currentRevision) return 'idle'
+  if (row.status === 'ACCEPTED') return 'ok'
+  if (row.status === 'WARNING') return 'warn'
+  if (row.status === 'GENERATED') return 'warn'
+  if (row.status === 'FAILED') return 'error'
+  if (row.status === 'DISABLED' || row.status === 'GENERATING') return 'idle'
+  return 'idle'
+})
+const templateDetail = computed(() => {
+  const row = props.template
+  if (!row) return ''
+  const issues = [...(row.visionIssues ?? []), ...(row.qualityIssues ?? [])]
+  if (row.failureMessage) return row.failureMessage
+  if (issues.length) return issues.slice(0, 2).join('；')
+  if (row.status !== 'DISABLED' && row.durationMs) {
+    return `${row.frameCount} 帧 · ${(row.elapsedMs / 1000).toFixed(0)} 秒 · ${row.attempts} 轮`
+  }
+  return ''
+})
+const templateBlocked = computed(() => props.disabled || props.templateBusy || Boolean(props.templateHint))
 onBeforeUnmount(() => { generation++ })
 </script>
 
@@ -99,9 +150,46 @@ onBeforeUnmount(() => { generation++ })
         <div class="wide scene-subtitle"><span>{{ scene.cues.length }} 条字幕</span><label class="file-button">导入字幕<input type="file" accept=".srt" @change="subtitleChanged" /></label></div>
       </fieldset>
     </div>
+    <div v-if="boardId" class="scene-template">
+      <div class="scene-template-state">
+        <strong>代码动画</strong>
+        <span :class="['scene-template-tone', templateTone]">{{ templateLabel }}</span>
+        <small v-if="templateDetail">{{ templateDetail }}</small>
+        <small v-if="templateHint">{{ templateHint }}</small>
+      </div>
+      <div class="scene-template-actions">
+        <button type="button" :disabled="templateBlocked" @click="emit('template', 'generate')">
+          {{ template && template.currentRevision && template.status !== 'DISABLED' ? '重新生成' : '生成动画' }}
+        </button>
+        <button
+          v-if="template && template.status === 'WARNING' || template && template.status === 'GENERATED'"
+          type="button"
+          :disabled="templateBlocked"
+          @click="emit('template', 'confirm')"
+        >
+          确认使用
+        </button>
+        <button
+          v-if="template && !['DISABLED', 'FAILED', 'GENERATING'].includes(template.status)"
+          type="button"
+          :disabled="templateBlocked"
+          @click="emit('template', 'disable')"
+        >
+          停用
+        </button>
+        <button
+          v-if="template && template.status === 'DISABLED'"
+          type="button"
+          :disabled="templateBlocked"
+          @click="emit('template', 'enable')"
+        >
+          重新启用
+        </button>
+      </div>
+    </div>
   </article>
 </template>
 
 <style scoped>
-.creation-scene{border-top:1px solid var(--border);padding:22px 0}.creation-scene header,.scene-order,.scene-range,.scene-subtitle{display:flex;align-items:center;gap:10px}.creation-scene header>span,small{color:var(--muted);font-size:var(--fs-xs)}.scene-order{margin-left:auto}.scene-columns{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(260px,1.2fr);gap:22px;margin-top:14px}.scene-picture img,.scene-picture video,.scene-text-preview{width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:var(--r-sm);background:var(--surface-soft,#f6f7f9)}.scene-text-preview{display:flex;box-sizing:border-box;flex-direction:column;justify-content:center;padding:24px;gap:6px}.scene-text-preview strong{font-size:var(--fs-lg)}.scene-text-preview p{margin:0}.scene-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0;padding:0;border:0;min-width:0}.scene-fields label{display:grid;gap:6px;min-width:0;font-size:var(--fs-sm)}.wide{grid-column:1/-1}input,select,textarea{box-sizing:border-box;width:100%;min-width:0;padding:9px 10px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--surface,#fff);color:var(--ink);font:inherit}textarea{resize:vertical}button,.file-button{padding:7px 10px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--surface,#fff);color:var(--ink);font:inherit;font-size:var(--fs-xs);cursor:pointer}button:disabled,fieldset:disabled{opacity:.6;cursor:default}.file-button{position:relative}.file-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.scene-range{margin-top:8px;flex-wrap:wrap}.scene-subtitle{justify-content:space-between}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.file-button:focus-within{outline:3px solid var(--accent-ring);outline-offset:2px}@media(max-width:800px){.scene-columns{grid-template-columns:1fr}.scene-picture{max-width:500px}}@media(max-width:480px){.scene-fields{grid-template-columns:1fr}.creation-scene header{flex-wrap:wrap}.scene-order{margin-left:0}.wide{grid-column:auto}}
+.creation-scene{border-top:1px solid var(--border);padding:22px 0}.creation-scene header,.scene-order,.scene-range,.scene-subtitle{display:flex;align-items:center;gap:10px}.creation-scene header>span,small{color:var(--muted);font-size:var(--fs-xs)}.scene-order{margin-left:auto}.scene-columns{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(260px,1.2fr);gap:22px;margin-top:14px}.scene-picture img,.scene-picture video,.scene-text-preview{width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:var(--r-sm);background:var(--surface-soft,#f6f7f9)}.scene-text-preview{display:flex;box-sizing:border-box;flex-direction:column;justify-content:center;padding:24px;gap:6px}.scene-text-preview strong{font-size:var(--fs-lg)}.scene-text-preview p{margin:0}.scene-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0;padding:0;border:0;min-width:0}.scene-fields label{display:grid;gap:6px;min-width:0;font-size:var(--fs-sm)}.wide{grid-column:1/-1}input,select,textarea{box-sizing:border-box;width:100%;min-width:0;padding:9px 10px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--surface,#fff);color:var(--ink);font:inherit}textarea{resize:vertical}button,.file-button{padding:7px 10px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--surface,#fff);color:var(--ink);font:inherit;font-size:var(--fs-xs);cursor:pointer}button:disabled,fieldset:disabled{opacity:.6;cursor:default}.file-button{position:relative}.file-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.scene-range{margin-top:8px;flex-wrap:wrap}.scene-subtitle{justify-content:space-between}.scene-template{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-xs);background:var(--surface-soft,#f6f7f9)}.scene-template-state{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}.scene-template-actions{display:flex;gap:8px;flex-wrap:wrap}.scene-template-tone{padding:2px 8px;border-radius:999px;font-size:var(--fs-xs);border:1px solid var(--border);color:var(--muted)}.scene-template-tone.ok{color:#0f7a4d;border-color:#0f7a4d55}.scene-template-tone.warn{color:#a4661a;border-color:#a4661a55}.scene-template-tone.error{color:#b3261e;border-color:#b3261e55}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,.file-button:focus-within{outline:3px solid var(--accent-ring);outline-offset:2px}@media(max-width:800px){.scene-columns{grid-template-columns:1fr}.scene-picture{max-width:500px}}@media(max-width:480px){.scene-fields{grid-template-columns:1fr}.creation-scene header{flex-wrap:wrap}.scene-order{margin-left:0}.wide{grid-column:auto}}
 </style>

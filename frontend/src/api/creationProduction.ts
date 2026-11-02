@@ -239,3 +239,58 @@ export const startVideoDraft = (task: string, input: VideoDraftRequest, key: str
   post<VideoDraft>(`${root(task)}/drafts`, input, options(key))
 export const cancelVideoDraft = (task: string, draft: string) =>
   post<VideoDraft>(`${root(task)}/drafts/${id(draft)}:cancel`)
+
+/** 一幕的代码动画状态；与执行视图、模板表使用同一份结论。 */
+export type SceneTemplateView = {
+  sceneId: string
+  templateId: string
+  status: string
+  confirmed: boolean
+  bound: boolean
+  assetReady: boolean
+  currentRevision: boolean
+  durationMs: number
+  frameCount: number
+  styleId: string
+  attempts: number
+  elapsedMs: number
+  qualityChecked: boolean
+  qualityPassed: boolean
+  visionChecked: boolean
+  visionPassed: boolean
+  qualityIssues: string[]
+  visionIssues: string[]
+  failureCode: string | null
+  failureMessage: string | null
+  createTime: string | null
+}
+export type SceneTemplateResult = {
+  sceneId: string
+  templateId: string
+  status: string
+  bound: boolean
+  videoAssetId: string | null
+  templateHash: string
+  videoUrl: string | null
+  expiresAt: string | null
+  elapsedMs: number
+  attempts: number
+  notes: string[]
+  visionChecked: boolean
+  visionIssues: string[]
+  qualityChecked: boolean
+  qualityIssues: string[]
+  reason: string | null
+  reused: boolean
+}
+export const readSceneTemplates = (task: string, board: string) =>
+  get<SceneTemplateView[]>(`${root(task)}/storyboards/${id(board)}/scene-templates`)
+/** regenerate 为真时忽略已有产物重新生成；默认复用同一批输入的冻结版本，不重复花钱。 */
+export const generateSceneTemplate = (task: string, board: string, sceneId: string, regenerate = false) =>
+  post<SceneTemplateResult>(`${root(task)}/storyboards/${id(board)}/scene-templates`, { sceneId, regenerate })
+export const confirmSceneTemplate = (task: string, board: string, templateId: string) =>
+  post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:confirm`)
+export const disableSceneTemplate = (task: string, board: string, templateId: string) =>
+  post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:disable`)
+export const enableSceneTemplate = (task: string, board: string, templateId: string) =>
+  post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:enable`)

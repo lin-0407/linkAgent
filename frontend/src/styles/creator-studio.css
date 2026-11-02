@@ -3956,6 +3956,14 @@ body .workbench-content .creator-workbench-shell .revision-differences b {
   overflow: auto;
   background: #fbfcfe;
 }
+.scene-drawer-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  background: #fdecea;
+  color: #b3261e;
+  font-size: 12px;
+}
 .scene-drawer-body .creation-scene {
   padding: 18px 0;
   background: none;

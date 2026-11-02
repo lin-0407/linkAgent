@@ -1,6 +1,7 @@
 # 视频模板通道与 Agent 化 —— 待开发清单
 
-> 状态：分支 `feature/production-system`，最后一个提交 `c0336d7`（多模态审片接入）。
+> 状态：分支 `feature/production-system`，文档基线提交 `ef8fa56`。
+> P0-1（模板接进整片）、P0-2（侧车可靠性）已完成并实测；P0-3 已完成质量门与状态展示，剩余发布门与入口打磨。
 > 本文档用于交接：已完成的部分有哪些、下一步做什么、每一步的验收标准与已知坑。
 
 ---
@@ -8,8 +9,10 @@
 ## 0. 一句话现状
 
 整片制作链路（配音 → 故事板 → 渲染 → 质量门 → 发布包）已经能跑通；
-**画面正在从「PIL 文字卡」升级为「模型写代码渲染」**，目前只做到「单幕预览」，还没有接进整片；
-风格已从写死一套改为「自由发挥（默认）+ 5 个预设 + 自定义补充」。
+**画面已能按幕从「PIL 文字卡」换成「模型写代码渲染」，并真正接进整片**：
+模板先冻结成带状态的版本记录，再在编译期投影成 `VIDEO_CLIP` 场景，停用即恢复原场景；
+风格仍是「自由发挥（默认）+ 5 个预设 + 自定义补充」。
+下一步不再是「让它能接」，而是 P1-1：验证模板生成 Agent 化是否真的比固定重写循环更好。
 
 ---
 
@@ -27,8 +30,10 @@
    ├─ 模板生成 SceneTemplateService（模型写 HTML）
    │      │  ├─ 静态检查（禁外链/联网/iframe/@import）
    │      │  ├─ 侧车 node-render：hyperframes check（布局/对比度/动效）→ 渲染 → 抽 3 帧
-   │      │  └─ 视觉审片 VisionReviewer（看帧，判遮挡/字号/过空/看不懂）→ 不过则回灌重写
-   │      └─ 产出：单幕 MP4（无声、无字幕）+ 预签名地址
+   │      │  ├─ 单幕质量门（复用 quality.py：死镜头/解码/开场，跳过字幕规则）
+   │      │  ├─ 视觉审片 VisionReviewer（看帧，判遮挡/字号/过空/看不懂）→ 不过则回灌重写
+   │      │  └─ ffprobe 量编码/画幅/帧率/帧数 → 登记素材 + 模板版本（ACCEPTED/WARNING/未检查）
+   │      └─ 投影：编译期把 ACCEPTED 的那一幕换成 VIDEO_CLIP，停用即恢复原场景
    │
    ├─ 主渲染器 renderer/（Python + PIL）：拼接、字幕、混音、整片编码
    │      └─ 质量门 quality.py → manifest.quality → run.quality_json → 执行视图
@@ -54,6 +59,13 @@
 | `62f5a52` | 风格预设（5 套）+ 自定义补充，存工作区 |
 | `18a551d` | 默认改为「自由发挥」，结构只保可读性底线 |
 | `c0336d7` | 多模态审片：渲染后抽帧 → 模型看 → 意见回灌 |
+| 本轮 | **模板版本落库**：`creator_creation_template`（7 种状态 + 确认位），一次生成一行，失败也留痕 |
+| 本轮 | **产物先量后用**：ffprobe 校验编码/画幅/帧率/帧数/时长，再登记成 `VIDEO_CLIP` 素材（`generated.kind=SCENE_TEMPLATE`） |
+| 本轮 | **编译期投影**：`TemplateProjector` 挂在 `StoryboardCompiler` 上，估算/授权/渲染读同一份投影结果 |
+| 本轮 | **解绑即恢复**：停用只改状态，不写回故事板；实测解绑后工程摘要回到基线的同一个值 |
+| 本轮 | **单幕质量门**：复用 `quality.py` 的死镜头/解码/开场规则（跳过字幕规则），与审片一起决定 ACCEPTED / WARNING / 未检查 |
+| 本轮 | **侧车 fail-closed**：检查报告解析不出即失败、三段独立 deadline 并杀进程组、队列上限、静态二次扫描、`--strict` 渲染 |
+| 本轮 | **运行时断网**：侧车只挂 `internal` 网络，实测容器内无默认路由、DNS 与 HTTP 全部失败 |
 
 ---
 
@@ -72,6 +84,14 @@
 | `backend/.../creation/service/CreationRuntimeService.java` | 工作区（字号、风格、预算、质量落库） |
 | `renderer-node/server.mjs` | 侧车：/health、/render（check → 编码 → 抽帧） |
 | `renderer-node/vendor/kit.css` | 设计系统（全部变量化） |
+| `backend/.../creation/template/TemplateRegistry.java` | 模板版本读写、编译期投影、派生素材登记 |
+| `backend/.../creation/template/CreationTemplate.java` | 模板行模型 + `bindable()` 状态语义（唯一判定点） |
+| `backend/.../creation/template/CreationTemplateMapper.java` | 版本表与派生素材 SQL（含 `bindable` 修订号联表） |
+| `backend/.../creation/template/TemplateArtifactVerifier.java` | ffprobe 帧数校验 + 单幕质量门调用 |
+| `backend/.../creation/template/TemplateSpecs.java` | 生成缓存键 / 渲染规格摘要 / 文件摘要三者的算法 |
+| `backend/.../creation/template/TemplateProjector.java` | 投影接口，编译器只依赖这个 |
+| `renderer-node/lib.mjs` | 侧车纯函数：静态扫描、报告解析、任务名校验（可单测） |
+| `renderer-node/test.mjs` | `node --test` 用例 |
 | `renderer/linkagent_renderer/quality.py` | 成片质量门 |
 | `renderer/linkagent_renderer/craft.py` | 渲染期内建自检（死镜头/可读性/对比度） |
 | `renderer/linkagent_renderer/engine.py` | 渲染主循环（写 manifest.quality） |
@@ -92,6 +112,10 @@ docker compose up -d backend frontend
 
 > 已知：机器重启后 `node-render` 不会自动起来（本期观察过一次），排查顺序是
 > `docker compose ps node-render` → `docker compose up -d node-render` → 接口 `scene-templates:status`。
+>
+> 侧车只加入 `template-net`（`internal: true`），没有默认路由：模板里的外链在运行时会直接失败，
+> 而不是悄悄变成画面里的未知内容。改网络后 `backend` 必须同时在 `default` 与 `template-net` 上，
+> 否则后端再也连不上侧车。容器 1 号进程是 `tini`，被强杀的 Chrome 会被回收，不会攒僵尸进程。
 
 ### 4.2 关键配置
 
@@ -102,6 +126,11 @@ docker compose up -d backend frontend
 | `creator.template.vision.max-frames` | `3` | 每次审片送几帧 |
 | `creator.template.render-url` | `http://node-render:8099` | 侧车地址 |
 | `creator.template.work-root` | `/var/lib/linkagent-template-work` | 共享卷（后端写 HTML，侧车写 MP4） |
+| `creator.template.render-timeout-seconds` | `300` | 后端等侧车的上限，超时断开即触发侧车取消 |
+| `TEMPLATE_RENDER_QUEUE` | `8` | 侧车排队上限，满了直接 503，不无限排队 |
+| `TEMPLATE_RENDER_CHECK_TIMEOUT_MS` | `180000` | 布局检查 deadline |
+| `TEMPLATE_RENDER_TIMEOUT_MS` | `300000` | 编码 deadline |
+| `TEMPLATE_RENDER_FRAMES_TIMEOUT_MS` | `60000` | 抽帧 deadline |
 | `MEDIA_S3_*_ENDPOINT` | `https://s3.oss-accelerate.aliyuncs.com` | 香港区域端点会被 TLS 阻断，必须用加速域名 |
 
 ### 4.3 数据库（本期新增）
@@ -111,6 +140,8 @@ docker compose up -d backend frontend
 | `creator_creation_workspace` | `subtitle_size` | 字幕字号（渲染设置） |
 | `creator_creation_workspace` | `visual_style` / `visual_style_prompt` | 画面风格（默认 `free`） |
 | `creator_creation_run` | `quality_json` | 质量门结论（旧执行为空） |
+| `creator_creation_template` | 整表 | 模板版本：`render_spec_hash`/`cache_key`/`artifact_sha256`、状态与确认位、原场景快照、check/quality/vision 三份结论；唯一键 `(storyboard_id,scene_id,render_spec_hash)` |
+| `creator_creation_asset` | 新增行 | 模板派生成片，`kind=VIDEO_CLIP`、幂等键 `template-<specHash>`、`metadata.generated.kind=SCENE_TEMPLATE` |
 
 ---
 
@@ -124,8 +155,12 @@ docker compose up -d backend frontend
 | PATCH | `/creation/subtitle` | 保存字号 |
 | GET | `/creation/storyboards/{id}/template-contract?sceneId=` | 时间码契约（含 style 段） |
 | GET | `/creation/storyboards/{id}/facts` | 事实白名单与越界项 |
-| POST | `/creation/storyboards/{id}/scene-templates` | **生成单幕动画** `{sceneId}` → `{templateHash, videoUrl, attempts, notes, visionChecked, visionIssues}` |
-| GET | `/creation/scene-templates:status` | 侧车是否就绪 |
+| POST | `/creation/storyboards/{id}/scene-templates` | **生成并登记单幕动画** `{sceneId, regenerate?}` → `{templateId,status,bound,videoAssetId,attempts,elapsedMs,reused,reason,qualityIssues,visionIssues,notes,videoUrl}`；默认复用同一批输入的冻结版本 |
+| GET | `/creation/storyboards/{id}/scene-templates` | 每一版的状态：`status/confirmed/bound/assetReady/currentRevision/qualityChecked...` |
+| POST | `/creation/storyboards/{id}/scene-templates/{tid}:confirm` | 确认使用 WARNING / 未检查版本（记录确认位即审计） |
+| POST | `/creation/storyboards/{id}/scene-templates/{tid}:disable` | 停用：整片回到原场景，不删历史 |
+| POST | `/creation/storyboards/{id}/scene-templates/{tid}:enable` | 重新启用已停用版本 |
+| GET | `/creation/scene-templates:status` | 侧车是否就绪 + 侧车版本 + 依赖哈希 |
 
 ---
 
@@ -143,115 +178,139 @@ docker compose up -d backend frontend
 10. **侧车以非 root 运行**：共享卷里的任务目录要 `chmod 777`，否则复制 gsap 失败。
 11. **子进程 cwd 是任务目录**：`node_modules/...` 要用 `/app/...` 绝对路径。
 12. **`hyperframes check` 采样 5 帧会漏判**：已改 8 帧，仍可能漏「一闪而过的遮挡」，所以加了视觉审片。
+13. **从后往前找 JSON 会截错层**：ffprobe 的 `format` 段是最后一个对象，它的收尾 `}` 与最外层相同；
+    必须从前往后试第一个能解析的对象，否则解析「成功」但拿不到 `streams`，表现为「产物没有画面流」。
+14. **派生文件清单必须是数组**：`objects_json` 少一层 `[]` 时，写入正常、生成正常、只有真正预览或投影时才报
+    「派生文件记录无法读取」；模板素材因此会被当成不可用而静默回落到 PIL。
+15. **侧车 PID 1 需要 reaper**：被 SIGKILL 的 Chrome 会挂到 1 号进程下变僵尸；容器里装 `tini` 做 ENTRYPOINT。
+16. **改 Dockerfile 的 apt 层可能极慢**：实测一次 tini 安装跑了 25 分钟；只是验证逻辑时可以先 `docker cp`
+    热更新 `/app/*.mjs` 再 `docker restart`，不必等镜像。
 
 ---
 
-## 7. 待开发（按优先级）
+## 7. 待开发（按依赖与优先级）
 
-### P0-1 模板通道接进整片（当前只到预览）
+> 原则：先完成「可接入、可回退、可追溯」的整片闭环，再做 Agent 化。
+> Agent 是优化手段，不是验收目标；所有 Agent 版本都必须与固定流程比较质量、成功率、费用和耗时。
 
-**现状**：`scene-templates` 只返回一个 MP4 地址，不写库、不改故事板，整片仍全用 PIL 文字卡。
+### P0-1 模板通道接进整片（已完成）
 
-**目标**：让通过检查的模板成为整片的一部分。
+原计划是「把候选场景写回故事板」。实现时改了：**不写回故事板，改成编译期投影**。
+理由有两条——故事板是作者意图，模板是一次渲染产物，混在一起解绑就没有干净的恢复点；
+更重要的是工程摘要在三个入口（估算 / 整片授权 / 实际渲染）必须一致，投影挂在编译器上才只有一份口径。
 
-**做法（建议）**：
-1. 新表 `creator_creation_template`：`task_id, owner_id, storyboard_id, scene_id, template_hash, html, kit_version, style_id, status, video_asset_id, created_at`。`template_hash = sha256(html)`，冻结后不再重新生成。
-2. 生成成功后把 MP4 登记成**视频素材**（走现有 `creator_creation_asset`，类型 VIDEO，`audioMode=MUTE`）。
-3. 在故事板候选里给该幕写 `scene.clip = {assetId, sourceStartMs:0, sourceEndMs:<场景时长>, fit:"COVER", audioMode:"MUTE", gainDb:0}`，
-   这是渲染器 v2 schema 已经支持的字段（`contract.py:284` 起有校验）。
-4. 主渲染器已支持「片段 + 旁白 + 字幕」组合（`clips.py`），无需改渲染逻辑。
-5. 失败回退：生成或审片失败 → 该幕保持 `layout`，由 PIL 照旧渲染。
+实际落地的东西：
 
-**验收**：
-- 整片渲染产物里，被替换的幕是代码动画，其余仍是文字卡；
-- 同一输入重复渲染，该幕像素一致（模板已冻结）；
-- 删掉模板记录后重跑，该幕自动回退文字卡。
+1. `creator_creation_template` 一行一个版本，状态 `GENERATING / GENERATED / ACCEPTED / WARNING / FAILED / DISABLED`，
+   外加 `confirmed` 位。**唯一判定点是 `CreationTemplate.bindable()`**：只有 `ACCEPTED`，或确认过的
+   `WARNING` / `GENERATED`，才会被投影；`FAILED`、`DISABLED`、生成中一律不接入。
+2. 三个标识分开：`cache_key`（生成输入，决定能不能复用）、`render_spec_hash`（HTML + 依赖哈希 + 渲染器版本 + 画幅帧长）、
+   `artifact_sha256`（文件完整性）。唯一键 `(storyboard_id, scene_id, render_spec_hash)`。
+3. 产物先 ffprobe 量编码 / 画幅 / 帧率 / 帧数 / 时长，再登记成 `VIDEO_CLIP` 素材；
+   素材与模板状态同事务提交，任一步失败都不会留下可被整片引用的片段。
+4. 投影形状：`layout=VIDEO_CLIP`、`body=[]`、`sourceEndMs=round(frames*1000/30)`、`fit=CONTAIN`、片段 `MUTE`；
+   旁白与字幕原样保留，主渲染器继续负责混音与字幕。
+5. 失效规则写进 SQL：`bindable` 联表比对 `b.revision = t.storyboard_revision`，故事板一改版旧模板连候选都不是；
+   场景时长与冻结帧数不一致时逐幕回落，不拿旧片段硬凑。
+6. 回退就是 `:disable`。实测同一块故事板：绑定后工程摘要 `99aca48a…`，停用后回到基线 `6905a276…`，与从未绑定完全一致。
+7. 原声场景（`audioMode=ORIGINAL`）直接拒绝生成：换静音动画等于悄悄删掉声音。
 
-**风险**：素材登记与冻结校验（sha256、时长）要走对，否则渲染器会判 `CLIP_DURATION` 类错误。
+验收结果（真实链路，不是 mock）：
+
+- 生成 `scene2_definition`：第 1、2 轮被侧车检查打回，第 3 轮 `202 帧 / 6733ms / h264`，质量门与审片都通过，`ACCEPTED` 并自动接入；
+- 再点一次：`reused=true`，`templateId` 与 `videoAssetId` 都不变，没有重新调模型、没有重新编码；
+- 用冻结片段手工拼一个单幕工程跑主渲染器：`status=COMPLETED`，产物 `202 帧 / 6.733s`，音轨静音（`decodedPeak=0`），`fullDecodePassed=true`。
 
 ---
 
-### P0-2 模板生成改为 agent 循环（替换 Java 固定 4 次）
+### P0-2 侧车可靠性与运行隔离（已完成）
 
-**现状**：`SceneTemplateService` 里是 `for attempt in 1..4` 的固定循环，每次把 `hyperframes check` 的错误文本拼进提示词重写；模型不能自己决定「改哪里、再验一次什么」。
+1. **fail-closed**：检查报告为空、解析失败、退出码非零、超时，全部判失败；只有明确 `ok=true` 才继续。
+2. **三段独立 deadline**：检查 180s / 编码 300s / 抽帧 60s，超时杀整个进程组（`detached` + 负 pid）。
+3. **取消传播**：调用方断开连接时 `AbortController` 触发，排队中与运行中的任务都会停下。
+4. **队列上限**：`MAX_QUEUE` 满了直接 503，不无限排队。
+5. **job 名独立**：Java 侧每次提交生成随机 `renderJobId`，HTML 摘要只用于版本识别，相同模板并发不共目录。
+6. **静态二次扫描**：侧车自己再扫一遍外链、`fetch`、`iframe`、`@import`，上游规则被改松也不会直接进浏览器。
+7. **渲染加 `--strict`**：渲染期 lint 错误直接失败，不靠「8 帧采样没抽到」去赌。
+8. **运行时断网**：侧车只挂 `internal` 网络的 `template-net`，实测容器内 DNS 与 HTTP 出站全部失败。
+9. **僵尸进程**：容器 1 号进程换成 `tini`，被强杀的 Chrome 会被回收。
 
-**目标**：模型自己驱动「写 → 渲染 → 看（数值 + 视觉）→ 改」。
+验证：`node --test test.mjs` 7/7 通过（报告解析、静态扫描、任务名）；真实渲染在断网容器里跑通；
+人为造外链模板返回 `CHECK_FAILED` 且带结构化 `check.findings`；客户端 2 秒断开后容器内没有新增常驻进程。
+
+---
+
+### P0-3 质量、审片与最小操作入口（基本完成）
+
+1. 单幕复用 `quality.py` 的适用规则：传空场景 + 字号 0 的契约，只跑「能不能解码 / 开头有没有变化 / 有没有长时间静止」，
+   不判模板不负责的字幕规则。质量门跑不起来时状态是 `GENERATED`（未检查），不假装通过。
+2. 状态语义统一在 `describe()`：全部可用检查通过 → `ACCEPTED`；任一检查判定不通过 → `WARNING`；检查环境缺失 → `GENERATED`。
+   这三份结论（check / quality / vision）都落库，执行视图与故事板卡片读同一份。
+3. 执行视图新增 `templates[]`（每幕 status / bound / qualityPassed / visionPassed），故事板场景卡片加了
+   「生成动画 / 重新生成 / 确认使用 / 停用 / 重新启用」与状态徽标。
+4. 发布门没有另做软阻断：`WARNING` 与未检查版本**根本进不了整片**，除非用户显式确认；确认位就是审计记录。
+   这比「软提示 + 允许忽略」更严格，也不再需要额外审计表。
+
+还没做的：可视化风格编辑（P2-1）、场景级重渲染与费用（P2-2）。
+
+---
+
+### P1-1 模板生成 Agent 对照实验
+
+**现状**：`SceneTemplateService` 是固定重写循环：自由模式最多 4 次，预设模式最多 3 次；
+每次把侧车检查 / 质量门 / 审片意见拼进提示词。状态语义已由 P0-1 统一（最后一轮仍不过就记 `WARNING`，不自动接入），
+所以现在可以放心做对照实验，不会出现「实验版本悄悄进了整片」。
+
+**目标**：验证模型自主驱动「写 → 渲染 → 读检查/审片结论 → 改」是否优于固定循环。
 
 **做法**：
-1. 复用 `com.link.linkagent.tool.Tool` 契约，新增三个工具（任务级，不进全局对话工具集，或用 `isAvailable()` 收窄）：
-   - `read_contract`：返回契约 JSON（场景、逐句时间码、tokens、风格）
-   - `render_scene`：提交一版 HTML → 返回 `{check: {errors[], layout[], contrast[]}, frames: [url], vision: {ok, issues[]}}`
-   - `finish`：提交最终 HTML
-2. 循环由模型调用工具驱动，Java 只负责：预算（轮次 ≤ 5、token 上限）、超时、失败兜底（沿用现有 kit 提示词单次生成）。
-3. 每一步写进 `MultiAgentJournal`（复用现有 run journal），前端可在 `PlanTracePanel` 看到「第几轮改了什么」。
+1. 复用 `com.link.linkagent.tool.Tool`，提供任务级工具：
+   `read_contract`、`render_scene`、`finish`；通过 `isAvailable()` 限制作用域。
+2. `render_scene` 返回结构化 check/quality/vision 结论与版本 ID。
+   当前 Agent 读取的是 VisionReviewer 的文字结论，不代表 Agent 自己直接看帧。
+3. Java 强制轮次、token、费用、wall-clock 上限，并支持取消；所有工具调用写入 `MultiAgentJournal`。
+4. 保留固定循环作为 feature flag 兜底。候选版本只能按明确规则选择：
+   `ACCEPTED` 优先，其次按质量分；不得把最后一版默认称为最好一版。
+5. 建立固定测试集，记录一次通过率、最终通过率、平均轮次、token、费用、耗时、回退率和人工视觉评分。
 
-**验收**：
-- 同一条提示词，模型自己改 3 轮以内收敛；
-- 轮次与 token 都记进费用台账；
-- 达到轮次上限时，用当前最好一版出片，不抛错。
-
-**风险**：工具调用次数不可控 → 必须硬上限；模型可能「只看数值不看帧」→ 提示词要求每次 render 后必须读 vision 结论。
+**验收**：Agent 版本在相同测试集上质量不降、最终通过率提升，且费用/耗时增幅在预设预算内；
+达到上限时选择已验证的最佳合格版本，没有合格版本则回退 PIL。
 
 ---
 
-### P0-3 故事板生成 agent 化（子 agent 盘点第一名）
+### P1-2 故事板生成 Agent 化
 
-**现状**：`StoryboardTextGenerator` 一次性生成 9 幕（`maxAttempts(1)`），失败整单作废；`StoryboardCompiler.check` 已有 20+ 违规码但只报错不重写。
-
-**目标**：分幕生成 + 自检 + 只重写不合格的那一幕。
+**现状**：`StoryboardTextGenerator` 一次性生成 9 幕，失败整单作废；`StoryboardCompiler.check` 只报错不重写。
 
 **做法**：
-1. 工具：`read_brief`、`write_scene(sceneId, …)`、`check_storyboard`（复用 `StoryboardCompiler.check`）、`finish`。
-2. 流程：先出大纲（9 幕标题+目标）→ 逐幕写 → 每 3 幕跑一次 check（时长、图文配比、事实白名单）→ 只重写违规幕。
-3. 计费：按幕记账（现有 chargeKey 是「每任务一次」，需要改成每轮/每幕）。
+1. 工具：`read_brief`、`write_scene`、`check_storyboard`、`finish`；按幕保存状态，支持幂等续跑。
+2. 先出全片大纲，再逐幕生成；局部检查只修违规幕，但重写必须携带大纲与相邻幕上下文。
+3. 每轮局部修复后仍要执行全片检查，覆盖总时长、重复/遗漏、叙事衔接、事实白名单和布局约束。
+4. 按幕/轮次记账，并与当前一次性生成建立相同测试集的质量、费用和耗时基线。
 
-**验收**：
-- 违规码（如 `TARGET_DURATION_MISMATCH`、`LAYOUT_INVALID`）在 2 轮内消除；
-- 失败时保留已生成幕，支持续跑；
-- 费用不超单次生成的两倍。
+**验收**：局部违规可修复且不会引入其他幕违规；失败保留已生成幕并可续跑；
+最终必须通过一次全片 check，费用预算以实测 token 基线定义，不沿用拍脑袋的「两倍」。
 
 ---
 
-### P1-1 修订解释器 agent 化
+### P1-3 修订解释器改为结构化校验重试（不必强行 Agent 化）
 
-`RevisionInterpreter` 是「自然语言 → 修订 JSON」的单次结构化调用，解析失败整次修订作废。
-建议：加 `validate_revision` 工具（schema + 目标幕存在性 + 时长不越界），失败带错误重试 ≤2 次。
+`RevisionInterpreter` 是「自然语言 → 修订 JSON」的单次调用。
+优先实现 `schema + 目标幕存在性 + 时长范围` 校验，失败带错误重试不超过 2 次；
+只有确实需要动态选择工具时再升级为 Agent。
 
-### P1-2 发布前方案 / 文稿草稿 agent 化
+### P1-4 发布前方案 / 文稿草稿自检
 
-`PrePublishSuggestionService:338` 已经用 `AgentExecutor.PLAN_EXECUTE` 取证，但生成段仍是一次盲写；
-`CreatorWorkflowService:1462` 生成文稿草稿连校验都只有判空。
-建议：接「按 evidenceRefs + 必填字段自检 → 重写」。
+`PrePublishSuggestionService` 已用 `AgentExecutor.PLAN_EXECUTE` 取证，但生成段仍是一次盲写；
+`CreatorWorkflowService` 的文稿草稿校验不足。增加 evidenceRefs、必填字段和事实一致性校验，失败有限重写。
 
-### P1-3 质量门覆盖模板产物
+### P2-1 可视化风格编辑
 
-现在 `quality.py` 只跑整片（PIL 产物）。模板单幕也要跑一遍：
-死镜头（模板可能有大段静止）、字幕字号（模板不画字幕，跳过）、以及「镜头是否一直在动」。
-放在侧车渲染后、审片前，零额外成本（帧已经在手上）。
+在自然语言补充之外，提供强调色、圆角、网格强度控制与实时预览；变更后按 P0-1 的版本规则使旧模板失效。
 
-### P2-1 视觉审片结果进 UI + 作为发布门
+### P2-2 场景级重渲染与费用
 
-现在审片结论只在接口返回里。建议：
-- 执行视图/预览面板显示「审片：通过 / N 条意见」；
-- 发布前把「审片未通过」作为软阻断（可勾选忽略并记录审计）。
-
-### P2-2 前端入口缺失
-
-`scene-templates` 只有 API，没有按钮。
-建议在故事板每个场景卡片上加「生成动画 / 重新生成」，并显示耗时与轮次。
-
-### P2-3 模板 hash 未含风格与 kit 版本
-
-换风格、改 kit.css 都不会让旧模板失效，会出现「同一份模板在不同皮肤下走样」。
-建议 `template_hash = sha256(html + styleId + kitVersion)`，`kitVersion` 用 CSS 内容哈希。
-
-### P2-4 可视化风格编辑
-
-现在「风格补充」是自然语言输入。若要精细控制，给三个滑杆（强调色、圆角、网格强度）+ 实时预览更可控。
-
-### P2-5 场景级重渲染与费用
-
-整片重渲染一次成本高。建议支持「只重渲染第 N 幕并替换」，费用按幕记。
+支持只重渲染第 N 幕并替换，复用模板版本与质量状态，费用按幕记；不得绕过整片最终质量门。
 
 ---
 
@@ -282,11 +341,15 @@ print(d['videoUrl'])
 
 ## 9. 需要拍板的决策
 
-| 问题 | 选项 | 建议 |
+> 下表是本期已经落地的决定，留作依据：改这些之前先看对应实现与验收。
+
+| 问题 | 选项 | 已定 |
 |---|---|---|
 | 整片默认走代码动画还是 PIL | A 全量替换 / B 先替换 1~2 幕 / C 保持 PIL | **B**：先替换「机制类」场景（如第 3 幕），标题页仍用 PIL |
 | 生成失败怎么办 | A 报错让人点重试 / B 自动回落 PIL | **B**：宁可这一幕朴素，也不要整片出不来 |
-| 审片权重 | A 硬阻断 / B 软提示 | **B**：先软提示，观察 20 条再决定是否硬拦 |
+| 审片权重 | A 硬阻断 / B 软提示 | **B**：仅 `ACCEPTED` 自动接入；`WARNING` 需确认并审计，观察 20 条后再决定是否硬拦 |
+| 故事板或风格变更 | A 复用旧模板 / B 使旧绑定失效 | **B**：按 revision 与渲染规格判断，不能静默复用 |
+| 模板 Agent 上线方式 | A 直接替换 / B 对照实验 + 固定流程兜底 | **B**：先证明质量、成功率、费用和耗时收益 |
 | 风格默认 | A 自由（现状）/ B 预设 | **A**（用户已定） |
 
 ---
@@ -297,7 +360,10 @@ print(d['videoUrl'])
 继续 E:/linkAgent/linkAgent 的 feature/production-system 分支。
 先读 docs/develop/视频模板通道与Agent化-待开发清单.md。
 
-当前状态：模板通道只做到单幕预览，整片仍是 PIL 文字卡；风格已放开（默认 free）。
-下一步按文档 P0-1：把冻结的模板作为 scene.clip 注入故事板，走现有 v2 渲染通道。
-要求：先做数据库表与素材登记，再改候选生成，最后跑一次整片验证并对比替换前后。
+当前状态：模板已接进整片（编译期投影），P0-1 / P0-2 完成，P0-3 基本完成；
+侧车断网、fail-closed、有 deadline 与队列上限；风格仍默认 free。
+下一步是 P1-1 模板生成 Agent 对照实验：固定循环保留做兜底，Agent 版本只当候选。
+实现顺序：任务级工具（read_contract / render_scene / finish）→ Java 侧强制轮次与费用上限 →
+所有工具调用进 MultiAgentJournal → 固定测试集上比较一次通过率、最终通过率、轮次、token、费用、耗时。
+硬要求：Agent 没有合格产物时回退 PIL，不得把最后一版当最好一版。
 ```

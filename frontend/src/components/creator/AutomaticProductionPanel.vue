@@ -6,7 +6,17 @@ import CreationSceneEditor from './CreationSceneEditor.vue'
 import CreationVersionCompare from './CreationVersionCompare.vue'
 import CreatorStageState from './CreatorStageState.vue'
 import type { CreationAsset, Scene, AudioBed, Execution } from '@/types/creationProduction'
-import { creationKey, assetDeletionImpact, deleteReadyAsset } from '@/api/creationProduction'
+import type { SceneTemplateView } from '@/api/creationProduction'
+import {
+  creationKey,
+  assetDeletionImpact,
+  deleteReadyAsset,
+  readSceneTemplates,
+  generateSceneTemplate,
+  confirmSceneTemplate,
+  disableSceneTemplate,
+  enableSceneTemplate,
+} from '@/api/creationProduction'
 import { errorText } from '@/utils/error'
 
 const emit = defineEmits<{ changed: [] }>()
@@ -65,6 +75,70 @@ watch(timing, (value) => {
   if (value) showTiming.value = true
 })
 const sceneDrawerOpen = ref(false)
+// 逐幕的代码动画：状态从服务端读，操作只发一次请求，不做本地推测。
+const sceneTemplates = ref<SceneTemplateView[]>([])
+const templateBusyScene = ref<string | null>(null)
+const templateError = ref('')
+const templateHint = computed(() => {
+  if (!board.value) return '先准备出故事板版本才能生成动画'
+  if (dirty.value) return '先保存故事板修改，避免按旧时长生成'
+  if (locked.value) return '当前有制作在进行，结束后才能改动画面'
+  return ''
+})
+/** 每一幕只显示一条：优先当前接入的那个，其次最新一个「不是失败」的版本。 */
+const templateOf = (sceneId: string) => {
+  const rows = sceneTemplates.value.filter((row) => row.sceneId === sceneId)
+  if (!rows.length) return null
+  return (
+    rows.find((row) => row.bound && row.assetReady) ??
+    rows.find((row) => ['ACCEPTED', 'WARNING', 'GENERATED', 'DISABLED'].includes(row.status)) ??
+    rows[0]
+  )
+}
+async function refreshSceneTemplates() {
+  const task = selectedTaskId.value
+  const current = board.value
+  if (!sceneDrawerOpen.value || !current) {
+    sceneTemplates.value = []
+    return
+  }
+  try {
+    const rows = await readSceneTemplates(task, current.storyboardId)
+    if (task === selectedTaskId.value && current.storyboardId === board.value?.storyboardId) {
+      sceneTemplates.value = rows
+    }
+  } catch {
+    // 读不到状态不该挡住场景编辑：模板区块显示「未生成」即可。
+    sceneTemplates.value = []
+  }
+}
+watch(
+  () => [sceneDrawerOpen.value, board.value?.storyboardId, dirty.value],
+  () => {
+    void refreshSceneTemplates()
+  },
+)
+async function runSceneTemplate(sceneId: string, action: 'generate' | 'confirm' | 'disable' | 'enable') {
+  const current = board.value
+  if (!current || templateHint.value) return
+  const row = templateOf(sceneId)
+  templateError.value = ''
+  templateBusyScene.value = sceneId
+  try {
+    if (action === 'generate') {
+      await generateSceneTemplate(selectedTaskId.value, current.storyboardId, sceneId, Boolean(row))
+    } else if (row) {
+      if (action === 'confirm') await confirmSceneTemplate(selectedTaskId.value, current.storyboardId, row.templateId)
+      if (action === 'disable') await disableSceneTemplate(selectedTaskId.value, current.storyboardId, row.templateId)
+      if (action === 'enable') await enableSceneTemplate(selectedTaskId.value, current.storyboardId, row.templateId)
+    }
+    await refreshSceneTemplates()
+  } catch (error) {
+    templateError.value = errorText(error, '代码动画操作失败')
+  } finally {
+    templateBusyScene.value = null
+  }
+}
 const productionView = ref<'canvas' | 'monitor'>('canvas')
 // 删除只回收产物并从列表移除，费用流水保留；不可撤销，因此在行内做二次确认。
 // 不用 window.confirm：浏览器勾选“阻止此页面创建更多对话框”后它会直接返回 false，
@@ -1429,6 +1503,7 @@ function refresh() {
             </button>
           </header>
           <div class="scene-drawer-body">
+            <p v-if="templateError" role="alert" class="scene-drawer-error">{{ templateError }}</p>
             <CreationSceneEditor
               v-for="(scene, index) in scenes"
               :key="scene.id"
@@ -1438,11 +1513,16 @@ function refresh() {
               :disabled="locked"
               :index="index"
               :total="scenes.length"
+              :board-id="board?.storyboardId ?? null"
+              :template="templateOf(scene.id)"
+              :template-busy="templateBusyScene === scene.id"
+              :template-hint="templateHint"
               @change="p.changed"
               @audio="form.dialogueMode = 'MIXED'"
               @move="move(index, $event)"
               @remove="remove(index)"
               @subtitle="p.importSrt(scene.id, $event)"
+              @template="runSceneTemplate(scene.id, $event)"
             />
           </div>
           <footer class="scene-drawer-foot">
