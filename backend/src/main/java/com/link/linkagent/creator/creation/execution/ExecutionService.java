@@ -252,10 +252,15 @@ public class ExecutionService {
     private List<SceneTemplateStatus> templateStatus(String task,String owner,String storyboardId) {
         if(templates==null || storyboardId==null)return List.of();
         try {
-            return templates.view(task,owner,storyboardId).stream()
-                    .map(row->new SceneTemplateStatus(row.sceneId(),row.status(),row.confirmed(),row.bound(),
-                            row.qualityChecked(),row.qualityPassed(),row.visionChecked(),row.visionPassed()))
-                    .toList();
+            // 每一幕只留一条：优先当前接入的那个，否则留最新一次尝试；历史失败不进执行视图。
+            Map<String,SceneTemplateStatus> picked=new java.util.LinkedHashMap<>();
+            for(var row:templates.view(task,owner,storyboardId)) {
+                var status=new SceneTemplateStatus(row.sceneId(),row.status(),row.confirmed(),row.bound(),
+                        row.qualityChecked(),row.qualityPassed(),row.visionChecked(),row.visionPassed());
+                var existing=picked.get(row.sceneId());
+                if(existing==null || (!existing.bound() && status.bound())) picked.put(row.sceneId(),status);
+            }
+            return List.copyOf(picked.values());
         } catch (RuntimeException error) {
             log.info("执行视图读取模板状态失败 故事板={}",storyboardId);
             return List.of();
