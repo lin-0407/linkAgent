@@ -33,6 +33,12 @@ public class SceneTemplateService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_HTML_BYTES = 96 * 1024;
     private static final int MAX_ATTEMPTS = 3;
+    /** 本机字体声明：本地渲染必须显式声明，否则静态检查会判字体不可保证。 */
+    private static final String FONT_FACES = ""
+            + "@font-face{font-family:'Noto Sans CJK SC';src:local('Noto Sans CJK SC'),local('Noto Sans CJK');}"
+            + "@font-face{font-family:'PingFang SC';src:local('PingFang SC');}"
+            + "@font-face{font-family:'Microsoft YaHei';src:local('Microsoft YaHei');}"
+            + "@font-face{font-family:'DejaVu Sans Mono';src:local('DejaVu Sans Mono');}";
 
     /** 运行期禁止联网与本地文件访问：模板一旦能读外部资源，同一份代码就不再产出同样的像素。 */
     private static final List<Pattern> FORBIDDEN = List.of(
@@ -83,15 +89,21 @@ public class SceneTemplateService {
 
         var style = runtime.visualStyle(task, owner);
         String custom = runtime.visualStylePrompt(task, owner);
-        String system = systemPrompt(style, custom);
+        String system = style.free() ? freeSystemPrompt(style, custom) : kitSystemPrompt(style, custom);
         String input = userPrompt(contract, scene);
+        if (style.free()) input = input + compositionHint();
         List<String> notes = new ArrayList<>();
         String rejection = null;
 
-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        // 自由模式没有结构约束兜着，多给一次机会；最后一次仍是结构化提示词兜底。
+        int attempts = style.free() ? MAX_ATTEMPTS + 1 : MAX_ATTEMPTS;
+        for (int attempt = 1; attempt <= attempts; attempt++) {
             String prompt = rejection == null ? input
                     : input + "\n\n上一次的模板被拒绝，原因：\n" + rejection + "\n请修正后重新给出完整 HTML。";
-            var raw = generator.generate(system, prompt, 8000);
+            // 自由模式最后一次改用结构化提示词兜底：宁可这一条保守，也不要整幕生不出来。
+            String effective = style.free() && attempt == attempts
+                    ? kitSystemPrompt(VisualStyles.resolve("tech-dark"), custom) : system;
+            var raw = generator.generate(effective, prompt, 8000);
             String html = normalize(unwrap(raw.content()), width, height, fps,
                     scene.path("background").asText("#102030"), durationMs, contract.path("tokens"), style);
             List<String> violations = inspect(html);
@@ -120,11 +132,12 @@ public class SceneTemplateService {
                 renderer.discard(job);
             }
         }
-        throw new IllegalStateException("模板连续 " + MAX_ATTEMPTS + " 次都没有通过检查："
+        throw new IllegalStateException("模板连续 " + (style.free() ? MAX_ATTEMPTS + 1 : MAX_ATTEMPTS) + " 次都没有通过检查："
                 + (rejection == null ? "未知原因" : rejection));
     }
 
-    private String systemPrompt(VisualStyles.Style style, String custom) {
+    /** 预设皮肤：结构由我们给定，模型只填内容。 */
+    private String kitSystemPrompt(VisualStyles.Style style, String custom) {
         return """
                 你是一名开发者产品演示的动效工程师。你要把一段已经写好的旁白，做成一段能看懂「机制」的动画。
 
@@ -291,6 +304,73 @@ public class SceneTemplateService {
                 """;
     }
 
+    /**
+     * 自由模式：只保可读性与技术底线，构图、配色、节奏都交给模型。
+     * 固定的东西越少，连续几条之间的同质化越轻。
+     */
+    private String freeSystemPrompt(VisualStyles.Style style, String custom) {
+        return """
+                你是视频导演兼动效工程师。把这段旁白做成一段能看懂「机制」的动画。
+                没有固定模板：构图、配色、节奏由这一条的内容决定，不要套上一条的做法。
+
+                ## 技术底线（不满足会被打回重写）
+                1. 输出完整 HTML，只用 HTML/CSS/JS 与 SVG。不要 Markdown 围栏，不要解释文字。
+                2. 允许的本地依赖只有 ./vendor/gsap.min.js 与 ./vendor/kit.css；禁止任何外部 URL、CDN、
+                   字体文件、图片链接；禁止 fetch / XMLHttpRequest / WebSocket / iframe / @import / 动态 import。
+                3. 时间轴必须暂停：const tl = gsap.timeline({paused:true})，
+                   脚本末尾 window.__timelines = window.__timelines || {}; window.__timelines.main = tl;
+                4. 时间轴总长正好等于给定时长；结尾不要留超过 1 秒的完全静止。
+                5. 不要画字幕；y>560 的字幕区只放极淡背景。
+                6. 只动画 transform（x/y/scale/rotate/opacity）。动画 left/top/width/height 会抖动，检查会判错。
+                7. 字体只写通用族（sans-serif / monospace）。
+
+                ## 可读性底线（这些不是风格问题）
+                - 正文 ≥26px，标签 ≥18px；任何文字与背景对比度要够（浅色底上别写白字）。
+                - 同一时刻同一位置只放一个文本块，元素不许互相遮挡，文字不许被卡片裁掉。
+                - 一句话里只让一个地方在动，观众要知道看哪。
+                - 移动的物体（请求包、光标、高亮块）不许飞过任何文字：空间不够就别让卡片飞，
+                  改成让目标那一行高亮、或者用一条线连过去。压住文字的帧直接算废。
+                - 同一时刻只允许一个状态标签是「进行中」；出现两个，观众就分不清现在在处理哪个。
+                - 画面不要空：主体内容要占住 y 120~500 的主要区域，不要四个角都有东西、中间一片黑。
+                  宁可少画两个框，也不要让观众看到半屏空白。
+                - 连线/箭头至少 2px 且与底色有明显对比；看不清的连线等于没画。
+
+                ## 先规划再落笔
+                写代码前先用注释列出区域划分（标题带 / 主舞台 / 注释带），
+                给每个元素一个不重叠的矩形；再按矩形写 CSS。先在脑子里排好版，比事后调坐标省事。
+
+                ## 自由的部分（鼓励变化）
+                - 构图：时间轴、分层堆叠、单点放大、代码与执行结果并排、数据流、状态机、对照表、
+                  剖面图……选最能解释这段机制的，不要习惯性用同一种。
+                - 配色：可以用注入的 token，也可以自己定一套；只要对比度够、颜色不超过四个主色。
+                - 节奏：可以一句话一个事件，也可以前 2 秒给一个整体，再逐句拆解。
+
+                ## 反面清单（出现这些会让视频看起来像模板）
+                - 每一条都是「左上大标题 + 左右两个圆角面板 + 中间一条虚线」。
+                - 粒子、故障噪点、霓虹描边、发光文字、彩虹渐变。
+                - 用大字号文字充当画面主体——文字是注释，画面要画机制。
+                - 为了「有科技感」堆一堆与内容无关的仪表盘和网格。
+
+                ## 可选工具箱
+                ./vendor/kit.css 里有现成的玻璃面板、状态芯片、流程线、缓存槽样式，想用就用，
+                不想用完全可以自己写 CSS；用了也不会被当成「必须遵守的风格」。
+                """ + (custom == null || custom.isBlank() ? ""
+                : """
+
+                用户对这条的额外要求（在不违反技术底线的前提下执行）：
+                """ + custom.strip()) + """
+                """;
+    }
+
+    /** 每次换一个构图起点：同一条内容反复生成时，至少不会长得一模一样。 */
+    static String compositionHint() {
+        String[] ideas = {"时间轴／进度条", "分层剖面（从前到后逐层展开）", "代码块与执行结果并排",
+                "数据流从一处流向另一处", "状态机／状态迁移", "左右对照表", "单点放大：先给全貌再推近一处",
+                "堆叠序列（同一个东西的三个时刻）"};
+        String pick = ideas[java.util.concurrent.ThreadLocalRandom.current().nextInt(ideas.length)];
+        return "\n本条建议优先尝试「" + pick + "」这类构图；如果它不适合这段内容，就按内容自己选。\n";
+    }
+
     private String userPrompt(JsonNode contract, JsonNode scene) {
         var video = contract.path("video");
         var tokens = contract.path("tokens");
@@ -372,10 +452,12 @@ public class SceneTemplateService {
         style.vars().forEach((name, value) -> css.append(name).append(':').append(value).append(';'));
         css.append('}');
         String vars = css.toString();
-        String styled = injectStyle(cleaned, vars
-                + "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
-        // 模型偶尔会漏掉套件样式；补一条链接，避免整套视觉退化成裸 HTML。
-        if (!styled.contains("kit.css")) {
+        // 字体声明与技术基线有关，和风格无关：模型常自己写字体族，缺 @font-face 会被判「字体不可保证」。
+        String base = FONT_FACES + vars
+                + "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}";
+        String styled = injectStyle(cleaned, base);
+        // 预设皮肤才补 kit.css；自由模式不给它预设外观。
+        if (!style.free() && !styled.contains("kit.css")) {
             styled = styled.replaceFirst("(?i)<head[^>]*>", "$0<link rel=\"stylesheet\" href=\"./vendor/kit.css\">");
         }
         java.util.regex.Matcher body = java.util.regex.Pattern.compile("(?is)<body[^>]*>").matcher(styled);

@@ -36,7 +36,8 @@ function run(command, args, cwd) {
 
 /** 先做静态与布局检查：文字溢出、元素重叠、对比度不足都在编码之前拦下来。 */
 async function inspect(cwd) {
-  const result = await run("node", [BIN, "check", "--json", "--samples", "5"], cwd);
+  // 采样点取多一点：一闪而过的遮挡/重叠如果只抽 5 帧很容易漏掉。
+  const result = await run("node", [BIN, "check", "--json", "--samples", "8"], cwd);
   const start = result.out.indexOf("{");
   if (start < 0) return { ok: true, findings: [] };
   let report;

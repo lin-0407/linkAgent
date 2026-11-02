@@ -1650,7 +1650,7 @@ CREATE TABLE IF NOT EXISTS creator_creation_workspace
     budget_init_key          VARCHAR(128) DEFAULT NULL COMMENT '显式初始化预算的幂等键',
     budget_init_hash         CHAR(64) DEFAULT NULL COMMENT '初始化请求摘要，不因重放覆盖已有预算',
     subtitle_size            INT NOT NULL DEFAULT 30 COMMENT '字幕字号（渲染设置），不进简报版本',
-    visual_style             VARCHAR(32) NOT NULL DEFAULT 'tech-dark' COMMENT '画面风格预设（渲染设置）',
+    visual_style             VARCHAR(32) NOT NULL DEFAULT 'free' COMMENT '画面风格预设；free = 不套固定皮肤',
     visual_style_prompt      VARCHAR(500) DEFAULT NULL COMMENT '风格自定义补充提示，与预设叠加',
     create_time              DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     update_time              DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -1670,7 +1670,7 @@ SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TA
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_run' AND COLUMN_NAME='quality_json')=0, 'ALTER TABLE creator_creation_run ADD COLUMN quality_json LONGTEXT DEFAULT NULL COMMENT ''成片质量门结论（渲染现场判定），旧执行没有这一段''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
-SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_style')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_style VARCHAR(32) NOT NULL DEFAULT ''tech-dark'' COMMENT ''画面风格预设（渲染设置）''', 'SELECT 1');
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_style')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_style VARCHAR(32) NOT NULL DEFAULT ''free'' COMMENT ''画面风格预设；free = 不套固定皮肤''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_style_prompt')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_style_prompt VARCHAR(500) DEFAULT NULL COMMENT ''风格自定义补充提示，与预设叠加''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;

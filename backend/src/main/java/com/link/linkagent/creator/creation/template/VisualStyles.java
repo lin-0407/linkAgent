@@ -14,14 +14,21 @@ import java.util.Map;
 public final class VisualStyles {
 
     public record Style(String id, String label, String summary, Map<String, String> vars, String prompt) {
-        public boolean light() {
-            return "#f3f5f9".equals(vars.getOrDefault("--kit-ground", ""));
+        /** 自由模式：不注入固定皮肤，也不要求套 kit.css 的类。 */
+        public boolean free() {
+            return "free".equals(id);
         }
     }
 
-    private static final String DEFAULT_ID = "tech-dark";
+    private static final String DEFAULT_ID = "free";
 
     private static final List<Style> ALL = List.of(
+            new Style("free", "自由发挥", "不套固定皮肤，画面由这一条内容决定（默认，最不容易同质化）",
+                    Map.of(), """
+                            风格：由你决定。不要套用固定的深色卡片模板，也不要每条都长成「左边一个框、右边一个框」。
+                            根据这一段讲的东西，自己选构图：可以是时间轴、分层堆叠、单点放大、代码块与执行结果并排、
+                            数据流从一处流向另一处、状态机、对照表……选能让人一眼看懂机制的那种。
+                            配色自定，但要保证文字对比度足够、画面不花。"""),
             new Style("tech-dark", "深色玻璃", "深色底 + 玻璃面板 + 暖金强调，默认风格",
                     Map.of(), """
                             风格：深色技术演示。深蓝黑底、玻璃质感面板、暖金强调色。
