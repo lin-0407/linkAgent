@@ -7,7 +7,7 @@
  */
 
 import { createServer } from "node:http";
-import { copyFileSync, existsSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 
@@ -86,6 +86,26 @@ function render(job) {
   });
 }
 
+/** 按 20% / 50% / 80% 抽三帧；时间点都落在动画中段，避免抓到纯黑首帧。 */
+async function captureFrames(cwd, video, durationMs) {
+  const dir = join(cwd, "frames");
+  try {
+    if (!existsSync(dir)) mkdirSync(dir);
+  } catch {
+    return [];
+  }
+  const total = durationMs > 0 ? durationMs : 8000;
+  const ratios = [0.2, 0.5, 0.8];
+  const files = [];
+  for (let i = 0; i < ratios.length; i += 1) {
+    const at = Math.max(0.5, (total * ratios[i]) / 1000).toFixed(2);
+    const target = join(dir, `f${i + 1}.png`);
+    const result = await run("ffmpeg", ["-v", "error", "-ss", at, "-i", video, "-frames:v", "1", "-y", target], cwd);
+    if (result.code === 0 && existsSync(target)) files.push(`frames/f${i + 1}.png`);
+  }
+  return files;
+}
+
 function encode(cwd, meta, job, resolve) {
     const fps = Number(meta.fps || 30);
     const workers = Number(meta.workers || 2);
@@ -104,7 +124,11 @@ function encode(cwd, meta, job, resolve) {
         resolve({ ok: false, code: "RENDER_FAILED", message: tail.slice(-1200) || `exit ${code}` });
         return;
       }
-      resolve({ ok: true, bytes: statSync(out).size, elapsedMs: Date.now() - started, out: `${job}/out.mp4` });
+      // 顺手抽几帧，给审片模型看；抽帧失败不影响成片。
+      captureFrames(cwd, out, Number(meta.durationMs || 0)).then((frames) => {
+        resolve({ ok: true, bytes: statSync(out).size, elapsedMs: Date.now() - started,
+          out: `${job}/out.mp4`, frames });
+      });
     });
 }
 

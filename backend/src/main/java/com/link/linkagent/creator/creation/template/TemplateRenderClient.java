@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 模板渲染侧车的客户端。
@@ -42,7 +44,7 @@ public class TemplateRenderClient {
         this.timeout = Duration.ofSeconds(timeoutSeconds);
     }
 
-    public record Rendered(Path video, long bytes, long elapsedMs) { }
+    public record Rendered(Path video, long bytes, long elapsedMs, List<Path> frames) { }
     public record Failure(String code, String message) { }
 
     public boolean available() {
@@ -101,7 +103,13 @@ public class TemplateRenderClient {
         }
         var video = jobDir(job).resolve("out.mp4");
         if (!Files.isRegularFile(video)) return new Failure("RENDER_FAILED", "侧车没有产出文件");
-        return new Rendered(video, body.path("bytes").asLong(Files.size(video)), body.path("elapsedMs").asLong(0));
+        List<Path> frames = new ArrayList<>();
+        for (var item : body.path("frames")) {
+            var frame = jobDir(job).resolve(item.asText(""));
+            if (Files.isRegularFile(frame)) frames.add(frame);
+        }
+        return new Rendered(video, body.path("bytes").asLong(Files.size(video)),
+                body.path("elapsedMs").asLong(0), frames);
     }
 
     /** 共享卷上的目录需要跨用户可写；这里只放宽我们自己创建的临时任务目录。 */

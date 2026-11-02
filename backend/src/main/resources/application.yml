@@ -218,6 +218,16 @@ mybatis:
     map-underscore-to-camel-case: true
 
 creator:
+  # 模板通道：渲染侧车与画面审片
+  template:
+    vision:
+      # 把渲染出的帧交给多模态模型看一遍，补上静态检查看不到的问题。
+      enabled: ${TEMPLATE_VISION_ENABLED:true}
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      api-key: ${LLM_API_KEY:}
+      model: ${VISION_MODEL:${LLM_MODEL:deepseek-flash}}
+      timeout-seconds: ${TEMPLATE_VISION_TIMEOUT_SECONDS:60}
+      max-frames: ${TEMPLATE_VISION_MAX_FRAMES:3}
   creation:
     worker:
       # 仅推进作者已明确授权的制作，预算初始化不等于授权执行。

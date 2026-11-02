@@ -58,20 +58,22 @@ public class SceneTemplateService {
     private final ObjectStorageService storage;
     private final ObjectStorageProperties properties;
     private final com.link.linkagent.creator.creation.service.CreationRuntimeService runtime;
+    private final VisionReviewer vision;
 
     public SceneTemplateService(TemplateContractService contracts, TemplateRenderClient renderer,
             StoryboardTextGenerator generator, ObjectStorageService storage, ObjectStorageProperties properties,
-            com.link.linkagent.creator.creation.service.CreationRuntimeService runtime) {
+            com.link.linkagent.creator.creation.service.CreationRuntimeService runtime, VisionReviewer vision) {
         this.contracts = contracts;
         this.renderer = renderer;
         this.generator = generator;
         this.storage = storage;
         this.properties = properties;
         this.runtime = runtime;
+        this.vision = vision;
     }
 
     public record Result(String sceneId, String templateHash, String videoUrl, String expiresAt, long bytes,
-            long elapsedMs, int attempts, List<String> notes) { }
+            long elapsedMs, int attempts, List<String> notes, boolean visionChecked, List<String> visionIssues) { }
 
     public Result generate(String task, String owner, String boardId, String sceneId) throws Exception {
         if (!renderer.available()) {
@@ -123,11 +125,19 @@ public class SceneTemplateService {
                     continue;
                 }
                 var video = (TemplateRenderClient.Rendered) rendered;
+                // 静态检查看不出「这画面讲没讲清楚」，这里让模型看几帧再说。
+                var verdict = vision.review(video.frames(), scene.path("title").asText());
+                if (verdict.checked() && !verdict.passed() && attempt < attempts) {
+                    rejection = "画面审片意见：" + String.join("；", verdict.issues());
+                    notes.add("第 " + attempt + " 次审片未通过：" + String.join("；", verdict.issues()));
+                    continue;
+                }
                 String key = "users/" + owner + "/tasks/" + task + "/templates/" + sceneId + "/" + hash.substring(0, 16) + ".mp4";
                 storage.putObject(properties.getBucket(), key, video.video(), "video/mp4");
                 var signed = storage.presignBrowserGetObject(properties.getBucket(), key, Duration.ofMinutes(30));
                 return new Result(scene.path("id").asText(), hash, signed.url(), signed.expiresAt().toString(),
-                        video.bytes(), video.elapsedMs(), attempt, notes);
+                        video.bytes(), video.elapsedMs(), attempt, notes,
+                        verdict.checked(), verdict.issues());
             } finally {
                 renderer.discard(job);
             }
