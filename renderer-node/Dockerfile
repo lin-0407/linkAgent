@@ -8,7 +8,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # Chromium 的运行库 + 中日韩字体：缺字体会让中文渲染成方框，这种错误在成片里很难回溯。
 # tini 做 1 号进程：超时被 SIGKILL 的 Chrome 会失去父进程，没有 reaper 就会变成僵尸进程一直占 PID。
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# 源可切换：默认仍是官方源；国内直连 deb.debian.org 实测会卡住十几分钟，
+# 需要时用 build arg 换成镜像站即可，和 backend 的 APT_UBUNTU_MIRROR 是同一套做法。
+ARG APT_DEBIAN_MIRROR=http://deb.debian.org
+RUN if [ "$APT_DEBIAN_MIRROR" != "http://deb.debian.org" ]; then \
+        sed -i "s|http://deb.debian.org|${APT_DEBIAN_MIRROR}|g" \
+            /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi \
+    && apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update \
+    && apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
         ca-certificates curl ffmpeg fonts-noto-cjk tini \
         libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
         libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \

@@ -238,6 +238,9 @@ services:
     build:
       context: ./renderer-node
       dockerfile: Dockerfile
+      args:
+        # 国内直连 deb.debian.org 实测会卡十几分钟；换成镜像站可显著加快首次构建。
+        APT_DEBIAN_MIRROR: ${APT_DEBIAN_MIRROR:-http://deb.debian.org}
     logging: *default-logging
     environment:
       TZ: Asia/Shanghai
