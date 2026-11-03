@@ -12,13 +12,15 @@ import java.time.LocalDateTime;
  */
 @Data
 public class CreationTemplate {
-    /** 六种状态；只有 ACCEPTED 与确认过的 WARNING / GENERATED 允许接入整片。 */
+    /** 七种状态；只有 ACCEPTED 与确认过的 WARNING / GENERATED 允许接入整片。 */
     public static final String GENERATING = "GENERATING";
     public static final String GENERATED = "GENERATED";
     public static final String ACCEPTED = "ACCEPTED";
     public static final String WARNING = "WARNING";
     public static final String FAILED = "FAILED";
     public static final String DISABLED = "DISABLED";
+    /** 同一幕生成了多版，未被选中的合格版本降级保留：可追溯，但不能再被整片引用。 */
+    public static final String SUPERSEDED = "SUPERSEDED";
 
     private String templateId;
     private String taskId;
@@ -46,6 +48,13 @@ public class CreationTemplate {
     private String failureMessage;
     private int attempts;
     private long elapsedMs;
+    /** 生成方式与用量：同一幕可能由固定循环或 Agent 产出，界面要能分辨，费用也要能按版本追溯。 */
+    private String generationMode;
+    private String agentRunId;
+    private int agentRounds;
+    private int promptTokens;
+    private int completionTokens;
+    private java.math.BigDecimal llmCostCny;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 

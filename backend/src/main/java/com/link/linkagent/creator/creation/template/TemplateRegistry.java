@@ -151,6 +151,15 @@ public class TemplateRegistry implements TemplateProjector {
     public Slot acquire(String task, String owner, String boardId, long revision, String sceneId, String cacheKey,
             String html, String kitHash, String rendererVersion, String styleId, long durationMs, int frames,
             String originalSceneJson, String checkJson, String modelVersion) {
+        return acquire(task, owner, boardId, revision, sceneId, cacheKey, html, kitHash, rendererVersion, styleId,
+                durationMs, frames, originalSceneJson, checkJson, modelVersion, null, null, 0, 0, 0, null);
+    }
+
+    /** 带生成方式与用量的槽位：Agent 与固定循环共用同一张表，界面和费用按版本追溯。 */
+    public Slot acquire(String task, String owner, String boardId, long revision, String sceneId, String cacheKey,
+            String html, String kitHash, String rendererVersion, String styleId, long durationMs, int frames,
+            String originalSceneJson, String checkJson, String modelVersion, String generationMode,
+            String agentRunId, int agentRounds, int promptTokens, int completionTokens, java.math.BigDecimal costCny) {
         String specHash = TemplateSpecs.specHash(html, 1280, 720, 30, durationMs, frames, kitHash, rendererVersion);
         return transactions.execute(status -> {
             Optional<CreationTemplate> sameSpec = templates.bySpec(boardId, sceneId, specHash);
@@ -196,6 +205,12 @@ public class TemplateRegistry implements TemplateProjector {
             fresh.setHtml(html);
             fresh.setOriginalSceneJson(originalSceneJson);
             fresh.setCheckJson(checkJson);
+            fresh.setGenerationMode(generationMode == null ? "LOOP" : generationMode);
+            fresh.setAgentRunId(agentRunId);
+            fresh.setAgentRounds(agentRounds);
+            fresh.setPromptTokens(promptTokens);
+            fresh.setCompletionTokens(completionTokens);
+            fresh.setLlmCostCny(costCny == null ? java.math.BigDecimal.ZERO : costCny);
             templates.insert(fresh);
             return new Slot(fresh, false);
         });
@@ -207,17 +222,47 @@ public class TemplateRegistry implements TemplateProjector {
     public void complete(CreationTemplate template, String status, String videoAssetId, String artifactSha256,
             String kitHash, String rendererVersion, String checkJson, String qualityJson, String visionJson,
             int attempts, long elapsedMs) {
+        complete(template, status, videoAssetId, artifactSha256, kitHash, rendererVersion, checkJson, qualityJson,
+                visionJson, attempts, elapsedMs, null, 0, 0, 0, java.math.BigDecimal.ZERO);
+    }
+
+    /** 完成时把生成方式与用量一起写进版本行：费用、轮次和状态永远来自同一次提交。 */
+    public void complete(CreationTemplate template, String status, String videoAssetId, String artifactSha256,
+            String kitHash, String rendererVersion, String checkJson, String qualityJson, String visionJson,
+            int attempts, long elapsedMs, String generationMode, int agentRounds, int promptTokens,
+            int completionTokens, java.math.BigDecimal costCny) {
         transactions.executeWithoutResult(state -> {
             String specHash = TemplateSpecs.specHash(template.getHtml(), 1280, 720, 30, template.getDurationMs(),
                     template.getFrameCount(), kitHash, rendererVersion);
             int updated = templates.finish(template.getTemplateId(), status, videoAssetId, artifactSha256, specHash,
-                    kitHash, rendererVersion, checkJson, qualityJson, visionJson, attempts, elapsedMs);
+                    kitHash, rendererVersion, checkJson, qualityJson, visionJson, attempts, elapsedMs,
+                    generationMode == null ? "LOOP" : generationMode, template.getAgentRunId(), agentRounds,
+                    promptTokens, completionTokens, costCny == null ? java.math.BigDecimal.ZERO : costCny);
             if (updated != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "模板状态已变化，请刷新后重试");
         });
     }
 
+    /** 把 Agent 的整轮费用与决策轮次回填到选中版本；失败尝试的成本也归在这一版上。 */
+    public void recordAgentOutcome(String templateId, int rounds, java.math.BigDecimal cost) {
+        templates.recordAgentOutcome(templateId, rounds, cost == null ? java.math.BigDecimal.ZERO : cost);
+    }
+
+    /** 选定当前版本：其余合格候选降级，保证「一场景一动画」不会被旧候选偷偷接管。 */
+    public void supersede(String storyboardId, String sceneId, String keepTemplateId) {
+        templates.supersede(storyboardId, sceneId, keepTemplateId);
+    }
+
     public void fail(String templateId, String code, String message, int attempts, long elapsedMs) {
-        templates.fail(templateId, code, message, attempts, elapsedMs);
+        templates.fail(templateId, code, message, attempts, elapsedMs, "LOOP", null, 0, 0, 0,
+                java.math.BigDecimal.ZERO);
+    }
+
+    public void fail(String templateId, String code, String message, int attempts, long elapsedMs,
+            String generationMode, String agentRunId, int agentRounds, int promptTokens, int completionTokens,
+            java.math.BigDecimal costCny) {
+        templates.fail(templateId, code, message, attempts, elapsedMs, generationMode == null ? "LOOP" : generationMode,
+                agentRunId, agentRounds, promptTokens, completionTokens,
+                costCny == null ? java.math.BigDecimal.ZERO : costCny);
     }
 
     /**
@@ -317,7 +362,8 @@ public class TemplateRegistry implements TemplateProjector {
             boolean assetReady, boolean currentRevision, long durationMs, int frameCount, String styleId,
             int attempts, long elapsedMs, boolean qualityChecked, boolean qualityPassed,
             boolean visionChecked, boolean visionPassed, List<String> qualityIssues, List<String> visionIssues,
-            String failureCode, String failureMessage, String createTime) { }
+            String failureCode, String failureMessage, String createTime, String generationMode, int agentRounds,
+            java.math.BigDecimal costCny) { }
 
     public List<SceneTemplateView> view(String task, String owner, String boardId) {
         List<CreationTemplate> rows = templates.byBoard(task, owner, boardId);
@@ -339,7 +385,9 @@ public class TemplateRegistry implements TemplateProjector {
                     quality.path("checked").asBoolean(false), quality.path("passed").asBoolean(false),
                     vision.path("checked").asBoolean(false), vision.path("passed").asBoolean(false),
                     issues(quality), issues(vision), row.getFailureCode(),
-                    row.getFailureMessage(), row.getCreateTime() == null ? null : row.getCreateTime().toString()));
+                    row.getFailureMessage(), row.getCreateTime() == null ? null : row.getCreateTime().toString(),
+                    row.getGenerationMode() == null ? "LOOP" : row.getGenerationMode(), row.getAgentRounds(),
+                    row.getLlmCostCny() == null ? java.math.BigDecimal.ZERO : row.getLlmCostCny()));
         }
         return result;
     }

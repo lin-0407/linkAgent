@@ -1652,6 +1652,9 @@ CREATE TABLE IF NOT EXISTS creator_creation_workspace
     subtitle_size            INT NOT NULL DEFAULT 30 COMMENT '字幕字号（渲染设置），不进简报版本',
     visual_style             VARCHAR(32) NOT NULL DEFAULT 'free' COMMENT '画面风格预设；free = 不套固定皮肤',
     visual_style_prompt      VARCHAR(500) DEFAULT NULL COMMENT '风格自定义补充提示，与预设叠加',
+    visual_accent            VARCHAR(16) DEFAULT NULL COMMENT '强调色覆盖值 #rrggbb；为空表示跟随预设',
+    visual_radius            INT DEFAULT NULL COMMENT '圆角覆盖值 0-24 px；为空表示跟随预设',
+    visual_grid              DECIMAL(3,2) DEFAULT NULL COMMENT '网格强度 0-1；为空表示跟随预设',
     create_time              DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     update_time              DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     is_deleted               TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0为正常，1为已删除',
@@ -1659,6 +1662,13 @@ CREATE TABLE IF NOT EXISTS creator_creation_workspace
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '视频创作工作区与当前版本';
 
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='active_run_id')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN active_run_id VARCHAR(64) DEFAULT NULL COMMENT ''唯一活动制作运行，取消请求尚未完成时仍占用''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_accent')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_accent VARCHAR(16) DEFAULT NULL COMMENT ''强调色覆盖值 #rrggbb；为空表示跟随预设''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_radius')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_radius INT DEFAULT NULL COMMENT ''圆角覆盖值 0-24 px；为空表示跟随预设''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_grid')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_grid DECIMAL(3,2) DEFAULT NULL COMMENT ''网格强度 0-1；为空表示跟随预设''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='budget_limit_cny')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN budget_limit_cny DECIMAL(18,6) DEFAULT NULL COMMENT ''明确设置的制作预算，为空表示未初始化''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
@@ -2133,12 +2143,104 @@ CREATE TABLE IF NOT EXISTS creator_creation_template
     failure_message     VARCHAR(500) DEFAULT NULL COMMENT '受控中文失败说明',
     attempts            INT          NOT NULL DEFAULT 0 COMMENT '生成轮次',
     elapsed_ms          BIGINT       NOT NULL DEFAULT 0 COMMENT '本轮生成耗时',
+    generation_mode     VARCHAR(16)  NOT NULL DEFAULT 'LOOP' COMMENT '生成方式：AGENT 自主决策 / LOOP 固定重写循环',
+    agent_run_id        VARCHAR(64)  DEFAULT NULL COMMENT '模板 Agent 运行标识，固定循环为空',
+    agent_rounds        INT          NOT NULL DEFAULT 0 COMMENT 'Agent 实际决策轮次',
+    prompt_tokens       INT          NOT NULL DEFAULT 0 COMMENT '本版本累计输入 token',
+    completion_tokens   INT          NOT NULL DEFAULT 0 COMMENT '本版本累计输出 token',
+    llm_cost_cny        DECIMAL(18,6) NOT NULL DEFAULT 0 COMMENT '按配置单价折算的模型费用，不是供应商账单',
     create_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
     update_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
     UNIQUE KEY uk_creation_template_spec (storyboard_id,scene_id,render_spec_hash),
     KEY idx_creation_template_board (task_id,owner_id,storyboard_id,storyboard_revision),
     KEY idx_creation_template_asset (video_asset_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='代码动画模板版本与整片接入状态';
+
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='generation_mode')=0, 'ALTER TABLE creator_creation_template ADD COLUMN generation_mode VARCHAR(16) NOT NULL DEFAULT ''LOOP'' COMMENT ''生成方式：AGENT 自主决策 / LOOP 固定重写循环''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='agent_run_id')=0, 'ALTER TABLE creator_creation_template ADD COLUMN agent_run_id VARCHAR(64) DEFAULT NULL COMMENT ''模板 Agent 运行标识，固定循环为空''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='agent_rounds')=0, 'ALTER TABLE creator_creation_template ADD COLUMN agent_rounds INT NOT NULL DEFAULT 0 COMMENT ''Agent 实际决策轮次''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='prompt_tokens')=0, 'ALTER TABLE creator_creation_template ADD COLUMN prompt_tokens INT NOT NULL DEFAULT 0 COMMENT ''本版本累计输入 token''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='completion_tokens')=0, 'ALTER TABLE creator_creation_template ADD COLUMN completion_tokens INT NOT NULL DEFAULT 0 COMMENT ''本版本累计输出 token''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='llm_cost_cny')=0, 'ALTER TABLE creator_creation_template ADD COLUMN llm_cost_cny DECIMAL(18,6) NOT NULL DEFAULT 0 COMMENT ''按配置单价折算的模型费用''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+
+-- Agent 运行与逐步工具调用：模板生成、故事板生成、场景重渲共用一份追加式记录。
+-- 不写供应商原文，只保存可复核的摘要、结构化结论与用量，避免日志成为第二份提示词。
+CREATE TABLE IF NOT EXISTS creator_creation_agent_run
+(
+    run_id              VARCHAR(64)  NOT NULL PRIMARY KEY COMMENT 'Agent 运行标识，同时也是业务侧追溯键',
+    task_id             VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id            VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    subject_type        VARCHAR(32)  NOT NULL COMMENT 'TEMPLATE / STORYBOARD / SCENE_RERENDER',
+    subject_id          VARCHAR(128) NOT NULL COMMENT '被处理的对象：模板、准备运行或场景',
+    scene_id            VARCHAR(64)  DEFAULT NULL COMMENT '单幕任务的目标场景',
+    status              VARCHAR(24)  NOT NULL COMMENT 'RUNNING / COMPLETED / BUDGET_EXCEEDED / FAILED / CANCELLED',
+    mode                VARCHAR(16)  NOT NULL COMMENT 'AGENT / LOOP',
+    round_count         INT          NOT NULL DEFAULT 0 COMMENT '已执行的决策轮次',
+    prompt_tokens       INT          NOT NULL DEFAULT 0 COMMENT '累计输入 token',
+    completion_tokens   INT          NOT NULL DEFAULT 0 COMMENT '累计输出 token',
+    cost_cny            DECIMAL(18,6) NOT NULL DEFAULT 0 COMMENT '按配置单价折算的模型费用',
+    budget_json         LONGTEXT     DEFAULT NULL COMMENT '本轮预算上限与剩余量，便于复盘为什么停下',
+    state_json          LONGTEXT     DEFAULT NULL COMMENT '可续跑状态：大纲、已确认版本、已完成幕',
+    stop_reason         VARCHAR(64)  DEFAULT NULL COMMENT '受控停止原因',
+    create_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '开始时间',
+    update_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最近更新时间',
+    UNIQUE KEY uk_creation_agent_subject (subject_type, subject_id),
+    KEY idx_creation_agent_task (task_id, owner_id, create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='创作 Agent 运行、预算与可续跑状态';
+
+CREATE TABLE IF NOT EXISTS creator_creation_agent_step
+(
+    step_no             BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT '追加序号，天然按发生顺序',
+    run_id              VARCHAR(64)  NOT NULL COMMENT '所属 Agent 运行',
+    task_id             VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id            VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    subject_type        VARCHAR(32)  NOT NULL COMMENT 'TEMPLATE / STORYBOARD / SCENE_RERENDER',
+    subject_id          VARCHAR(128) NOT NULL COMMENT '被处理对象',
+    scene_id            VARCHAR(64)  DEFAULT NULL COMMENT '该步影响的场景',
+    round_no            INT          NOT NULL COMMENT '决策轮次',
+    action              VARCHAR(32)  NOT NULL COMMENT '工具名：READ_CONTRACT / RENDER / WRITE_SCENE / CHECK / RERENDER / FINISH',
+    status              VARCHAR(16)  NOT NULL COMMENT 'OK / REJECTED / FAILED / SKIPPED',
+    summary             VARCHAR(500) DEFAULT NULL COMMENT '受控中文摘要，不含模型原文',
+    detail_json         LONGTEXT     DEFAULT NULL COMMENT '结构化结论：问题码、帧数、版本、用量',
+    prompt_tokens       INT          NOT NULL DEFAULT 0 COMMENT '本步输入 token',
+    completion_tokens   INT          NOT NULL DEFAULT 0 COMMENT '本步输出 token',
+    cost_cny            DECIMAL(18,6) NOT NULL DEFAULT 0 COMMENT '本步模型费用',
+    elapsed_ms          BIGINT       NOT NULL DEFAULT 0 COMMENT '本步耗时',
+    create_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '发生时间',
+    KEY idx_creation_agent_step_run (run_id, round_no, step_no),
+    KEY idx_creation_agent_step_scene (task_id, owner_id, scene_id, create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 每轮工具调用与结构化结论，追加写入';
+
+-- 分幕草稿：逐幕生成先落库，进程中断后同一运行可以跳过已完成幕继续。
+CREATE TABLE IF NOT EXISTS creator_creation_storyboard_draft
+(
+    run_id              VARCHAR(64)  NOT NULL COMMENT '故事板准备运行',
+    task_id             VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id            VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    brief_id            VARCHAR(64)  NOT NULL COMMENT '本轮依据的简报',
+    scene_index         INT          NOT NULL COMMENT '大纲里的顺序，从 0 开始',
+    scene_id            VARCHAR(64)  NOT NULL COMMENT '大纲分配的稳定场景标识',
+    status              VARCHAR(16)  NOT NULL COMMENT 'DRAFTED / CHECKED / REJECTED',
+    document_json       LONGTEXT     NOT NULL COMMENT '该幕完整 Scene JSON，可直接拼回候选',
+    attempts            INT          NOT NULL DEFAULT 0 COMMENT '该幕生成与修复次数',
+    error_code          VARCHAR(64)  DEFAULT NULL COMMENT '最近一次受控失败原因',
+    create_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '首次写入时间',
+    update_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最近写入时间',
+    PRIMARY KEY (run_id, scene_id),
+    KEY idx_creation_storyboard_draft_order (run_id, scene_index)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='故事板逐幕草稿与断点续跑';
+
+-- 早期建表时 subject_id 只有 64 位，装不下「模板:摘要」；补到 128，已有库也能直接升级。
+SET @creation_ddl = IF((SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND COLUMN_NAME='subject_id')=64, 'ALTER TABLE creator_creation_agent_run MODIFY subject_id VARCHAR(128) NOT NULL', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_step' AND COLUMN_NAME='subject_id')=64, 'ALTER TABLE creator_creation_agent_step MODIFY subject_id VARCHAR(128) NOT NULL', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 
 CREATE TABLE IF NOT EXISTS creator_media_upload
 (

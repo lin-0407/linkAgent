@@ -228,7 +228,28 @@ creator:
       model: ${VISION_MODEL:${LLM_MODEL:deepseek-flash}}
       timeout-seconds: ${TEMPLATE_VISION_TIMEOUT_SECONDS:60}
       max-frames: ${TEMPLATE_VISION_MAX_FRAMES:3}
+    # 单幕动画的自主生成：模型决定读契约 / 渲染 / 结束，硬上限由后端强制。
+    agent:
+      enabled: ${TEMPLATE_AGENT_ENABLED:true}
+      # 没有任何合格版本时才回退固定重写循环；基础设施异常不回退，避免掩盖真实原因。
+      fallback-to-loop: ${TEMPLATE_AGENT_FALLBACK_TO_LOOP:true}
+      max-rounds: ${TEMPLATE_AGENT_MAX_ROUNDS:5}
+      max-tokens: ${TEMPLATE_AGENT_MAX_TOKENS:60000}
+      max-cost-cny: ${TEMPLATE_AGENT_MAX_COST_CNY:0.30}
+      max-wall-seconds: ${TEMPLATE_AGENT_MAX_WALL_SECONDS:900}
+  # 修订解释器的模型兜底：固定写法命中不了时才调用，失败最多重试两次。
+  revision:
+    model-interpret-enabled: ${REVISION_MODEL_INTERPRET_ENABLED:true}
   creation:
+    # 故事板逐幕生成：先大纲，再逐幕写，最后整片检查。
+    storyboard:
+      agent:
+        enabled: ${STORYBOARD_AGENT_ENABLED:true}
+        max-scenes: ${STORYBOARD_AGENT_MAX_SCENES:24}
+        max-repair-rounds: ${STORYBOARD_AGENT_MAX_REPAIR_ROUNDS:2}
+        max-calls: ${STORYBOARD_AGENT_MAX_CALLS:32}
+        cost-per-call-cny: ${STORYBOARD_AGENT_COST_PER_CALL_CNY:0.05}
+        max-wall-seconds: ${STORYBOARD_AGENT_MAX_WALL_SECONDS:1800}
     worker:
       # 仅推进作者已明确授权的制作，预算初始化不等于授权执行。
       enabled: ${CREATOR_CREATION_WORKER_ENABLED:false}

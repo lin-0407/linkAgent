@@ -36,18 +36,30 @@ public class RevisionService {
     private final CreationRuntimeService runtime;
     private final ExecutionMapper executions;
     private final RevisionInterpreter interpreter;
+    private final RevisionModelInterpreter modelInterpreter;
     private final ObjectMapper json;
     private final CreationVoiceProperties voice;
     private final CreationVideoProperties video;
     private final CreatorMediaProperties properties;
     private final BillingExchangeRate rates;
+    /** 兼容旧调用与单测：不注入模型兜底时只走固定写法。 */
     public RevisionService(RevisionMapper proposals,StoryboardMapper boards,StoryboardPersistence persistence,StoryboardService storyboards,
             StoryboardCodec codec,StoryboardCompiler compiler,CreationAssetService assets,MediaUploadMapper media,CreationRuntimeService runtime,
             ExecutionMapper executions,RevisionInterpreter interpreter,ObjectMapper json,CreationVoiceProperties voice,
             CreationVideoProperties video,CreatorMediaProperties properties,BillingExchangeRate rates) {
+        this(proposals,boards,persistence,storyboards,codec,compiler,assets,media,runtime,executions,interpreter,
+                new RevisionModelInterpreter(null,json,false),json,voice,video,properties,rates);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RevisionService(RevisionMapper proposals,StoryboardMapper boards,StoryboardPersistence persistence,StoryboardService storyboards,
+            StoryboardCodec codec,StoryboardCompiler compiler,CreationAssetService assets,MediaUploadMapper media,CreationRuntimeService runtime,
+            ExecutionMapper executions,RevisionInterpreter interpreter,RevisionModelInterpreter modelInterpreter,
+            ObjectMapper json,CreationVoiceProperties voice,CreationVideoProperties video,CreatorMediaProperties properties,BillingExchangeRate rates) {
         this.proposals=proposals;this.boards=boards;this.persistence=persistence;this.storyboards=storyboards;this.codec=codec;
         this.compiler=compiler;this.assets=assets;this.media=media;this.runtime=runtime;this.executions=executions;
-        this.interpreter=interpreter;this.json=json;this.voice=voice;this.video=video;this.properties=properties;this.rates=rates;
+        this.interpreter=interpreter;this.modelInterpreter=modelInterpreter;this.json=json;this.voice=voice;this.video=video;
+        this.properties=properties;this.rates=rates;
     }
     public View propose(String task,String owner,String key,Propose input) {
         codec.valid(input);lock(task,owner);
@@ -67,10 +79,25 @@ public class RevisionService {
             var library=new ArrayList<CreationAsset>();
             for(int offset=0;;offset+=100){var page=assets.list(task,owner,offset,100);for(var item:page)library.add(assets.require(task,owner,item.assetId()));if(page.size()<100)break;}
             var interpreted=interpreter.interpret(input.instruction(),source.scenes(),library,document.path("subtitleFontSize").asInt(36),document);
-            if(!interpreted.clarifications().isEmpty())return new View(null,board.storyboardId(),input.expectedWorkspaceRevision(),List.of(),null,interpreted.clarifications(),null);
-            changes=interpreted.changes();
+            List<String> clarifications=interpreted.clarifications();
+            List<Change> interpretedChanges=interpreted.changes();
+            // 固定写法可能全部命中但某一项结构不合法（例如把截取写成 30 秒以上）；
+            // 先结构化校验，再把问题交给模型兜底，避免执行到一半才失败。
+            if(clarifications.isEmpty()) {
+                var schema=RevisionSchema.validate(interpretedChanges,source.scenes());
+                if(!schema.passed()){clarifications=schema.violations();interpretedChanges=List.of();}
+            }
+            if(!clarifications.isEmpty() || interpretedChanges.isEmpty()) {
+                var assisted=modelInterpreter.interpret(input.instruction(),source.scenes(),library,document,clarifications);
+                if(!assisted.usable())
+                    return new View(null,board.storyboardId(),input.expectedWorkspaceRevision(),List.of(),null,assisted.clarifications(),null);
+                interpretedChanges=assisted.changes();
+            }
+            changes=interpretedChanges;
         }
         if(changes==null || changes.isEmpty() || changes.size()>32)throw conflict("请提供一至三十二项明确修改");
+        var schema=RevisionSchema.validate(changes,source.scenes());
+        if(!schema.passed())throw conflict("修改内容不合法："+String.join("；",schema.violations()));
         String id=UUID.randomUUID().toString();
         var nodes=new ArrayList<ObjectNode>();source.scenes().forEach(s->nodes.add(json.valueToTree(s)));
         var frozen=new ArrayList<>(persistence.frozen(board));var differences=new ArrayList<Difference>();

@@ -171,6 +171,8 @@ public class CreatorWorkflowService {
     /** 媒体能力总开关，确认后必须进入试映链路，不能回退到旧反馈链路 */
     private final CreatorMediaProperties creatorMediaProperties;
 
+    private final ManuscriptDraftValidator manuscriptDraftValidator;
+
     public CreatorWorkflowService(CreatorTaskMapper creatorTaskMapper,
                                   CreatorSuggestionMapper creatorSuggestionMapper,
                                   CreatorWorkflowMapper creatorWorkflowMapper,
@@ -183,7 +185,8 @@ public class CreatorWorkflowService {
                                   RuntimeSettingService runtimeSettingService,
                                   CreatorPreferenceService creatorPreferenceService,
                                   CreatorProfileService creatorProfileService,
-                                  CreatorMediaProperties creatorMediaProperties) {
+                                  CreatorMediaProperties creatorMediaProperties,
+                                  ManuscriptDraftValidator manuscriptDraftValidator) {
         this.creatorTaskMapper = creatorTaskMapper;
         this.creatorSuggestionMapper = creatorSuggestionMapper;
         this.creatorWorkflowMapper = creatorWorkflowMapper;
@@ -197,6 +200,7 @@ public class CreatorWorkflowService {
         this.creatorPreferenceService = creatorPreferenceService;
         this.creatorMediaProperties = creatorMediaProperties;
         this.creatorProfileService = creatorProfileService;
+        this.manuscriptDraftValidator = manuscriptDraftValidator;
     }
 
     // ============================================================
@@ -1459,20 +1463,31 @@ public class CreatorWorkflowService {
                 sessionRecord.getStage(),
                 "发布前优化文稿草稿"
         )) {
-            String rawOutput = llmService.chat(
-                    buildManuscriptDraftSystemPrompt(),
-                    buildManuscriptDraftUserPrompt(sessionRecord, taskRecord, materials, request)
-            );
-            String draftContent = TextUtil.trimToNull(rawOutput);
-            if (draftContent == null) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "AI 未返回可用文稿草稿");
+            String baseUserPrompt = buildManuscriptDraftUserPrompt(sessionRecord, taskRecord, materials, request);
+            String errors = null;
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                String input = errors == null ? baseUserPrompt
+                        : baseUserPrompt + "\n\n【上一版未通过自检，必须修正以下问题后重新输出完整文稿】\n" + errors;
+                String rawOutput = llmService.chat(buildManuscriptDraftSystemPrompt(), input);
+                String draftContent = TextUtil.trimToNull(rawOutput);
+                if (draftContent == null) {
+                    errors = "没有返回任何内容";
+                    continue;
+                }
+                var report = manuscriptDraftValidator.check(draftContent);
+                if (!report.passed()) {
+                    errors = String.join("；", report.critical());
+                    continue;
+                }
+                String markedDraftContent = AI_MANUSCRIPT_DRAFT_PREFIX + "\n" + draftContent;
+                return TextUtil.abbreviateWithSuffix(
+                        markedDraftContent,
+                        DRAFT_MATERIAL_MAX_LENGTH,
+                        "\n[文稿草稿过长，已截断保存]"
+                );
             }
-            String markedDraftContent = AI_MANUSCRIPT_DRAFT_PREFIX + "\n" + draftContent;
-            return TextUtil.abbreviateWithSuffix(
-                    markedDraftContent,
-                    DRAFT_MATERIAL_MAX_LENGTH,
-                    "\n[文稿草稿过长，已截断保存]"
-            );
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "文稿草稿连续 3 次未通过自检：" + errors);
         }
     }
 

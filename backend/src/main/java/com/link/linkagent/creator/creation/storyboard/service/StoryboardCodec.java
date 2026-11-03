@@ -24,7 +24,14 @@ public class StoryboardCodec {
         if(n.isArray()){var a=json.createArrayNode();n.forEach(v->a.add(sort(v)));return a;}return n;
     }
     public static String digest(String value) {try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(Exception ex){throw new IllegalStateException(ex);}}
-    public void valid(Object value) {if(value==null || !validator.validate(value).isEmpty())throw conflict("故事板字段、数量或文本超出允许范围");}
+    public void valid(Object value) {
+        if (value == null) throw conflict("故事板字段、数量或文本超出允许范围");
+        var violations = validator.validate(value);
+        if (violations.isEmpty()) return;
+        // 只报第一个字段：整段校验信息既长又会被当作模型输入，定位到具体字段就够了。
+        var first = violations.iterator().next();
+        throw conflict("故事板字段、数量或文本超出允许范围：" + first.getPropertyPath() + " " + first.getMessage());
+    }
     public Candidate candidate(JsonNode root) {var result=decode(root,Candidate.class);valid(result);return result;}
     public void policy(Brief brief,Candidate candidate,boolean generated) { policy(brief,candidate,generated,Set.of()); }
     /** 生成的配音或视频素材不在简报选择范围内，只有本运行实际产出并用于对应来源时才可引用。 */

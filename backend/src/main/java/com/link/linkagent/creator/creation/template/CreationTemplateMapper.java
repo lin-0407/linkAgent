@@ -17,11 +17,12 @@ public interface CreationTemplateMapper {
         INSERT INTO creator_creation_template(template_id,task_id,owner_id,storyboard_id,storyboard_revision,
             scene_id,render_spec_hash,cache_key,artifact_sha256,kit_hash,renderer_version,style_id,status,
             video_asset_id,duration_ms,frame_count,html,original_scene_json,check_json,quality_json,vision_json,
-            attempts,elapsed_ms)
+            attempts,elapsed_ms,generation_mode,agent_run_id,agent_rounds,prompt_tokens,completion_tokens,llm_cost_cny)
         VALUES(#{templateId},#{taskId},#{ownerId},#{storyboardId},#{storyboardRevision},#{sceneId},
             #{renderSpecHash},#{cacheKey},#{artifactSha256},#{kitHash},#{rendererVersion},#{styleId},#{status},
             #{videoAssetId},#{durationMs},#{frameCount},#{html},#{originalSceneJson},#{checkJson},#{qualityJson},
-            #{visionJson},#{attempts},#{elapsedMs})
+            #{visionJson},#{attempts},#{elapsedMs},#{generationMode},#{agentRunId},#{agentRounds},
+            #{promptTokens},#{completionTokens},#{llmCostCny})
         """)
     int insert(CreationTemplate template);
 
@@ -31,6 +32,8 @@ public interface CreationTemplateMapper {
             artifact_sha256=#{artifactSha256},render_spec_hash=#{renderSpecHash},kit_hash=#{kitHash},
             renderer_version=#{rendererVersion},check_json=#{checkJson},quality_json=#{qualityJson},
             vision_json=#{visionJson},attempts=#{attempts},elapsed_ms=#{elapsedMs},
+            generation_mode=#{generationMode},agent_run_id=#{agentRunId},agent_rounds=#{agentRounds},
+            prompt_tokens=#{promptTokens},completion_tokens=#{completionTokens},llm_cost_cny=#{llmCostCny},
             failure_code=NULL,failure_message=NULL
         WHERE template_id=#{templateId} AND status='GENERATING'
         """)
@@ -39,16 +42,25 @@ public interface CreationTemplateMapper {
             @Param("renderSpecHash") String renderSpecHash, @Param("kitHash") String kitHash,
             @Param("rendererVersion") String rendererVersion, @Param("checkJson") String checkJson,
             @Param("qualityJson") String qualityJson, @Param("visionJson") String visionJson,
-            @Param("attempts") int attempts, @Param("elapsedMs") long elapsedMs);
+            @Param("attempts") int attempts, @Param("elapsedMs") long elapsedMs,
+            @Param("generationMode") String generationMode, @Param("agentRunId") String agentRunId,
+            @Param("agentRounds") int agentRounds, @Param("promptTokens") int promptTokens,
+            @Param("completionTokens") int completionTokens,
+            @Param("llmCostCny") java.math.BigDecimal llmCostCny);
 
     @Update("""
         UPDATE creator_creation_template SET status='FAILED',failure_code=#{code},failure_message=#{message},
-            attempts=#{attempts},elapsed_ms=#{elapsedMs}
+            attempts=#{attempts},elapsed_ms=#{elapsedMs},generation_mode=#{generationMode},
+            agent_run_id=#{agentRunId},agent_rounds=#{agentRounds},prompt_tokens=#{promptTokens},
+            completion_tokens=#{completionTokens},llm_cost_cny=#{llmCostCny}
         WHERE template_id=#{templateId} AND status='GENERATING'
         """)
     int fail(@Param("templateId") String templateId, @Param("code") String code,
             @Param("message") String message, @Param("attempts") int attempts,
-            @Param("elapsedMs") long elapsedMs);
+            @Param("elapsedMs") long elapsedMs, @Param("generationMode") String generationMode,
+            @Param("agentRunId") String agentRunId, @Param("agentRounds") int agentRounds,
+            @Param("promptTokens") int promptTokens, @Param("completionTokens") int completionTokens,
+            @Param("llmCostCny") java.math.BigDecimal llmCostCny);
 
     @Select("SELECT * FROM creator_creation_template WHERE template_id=#{templateId} AND task_id=#{taskId} AND owner_id=#{ownerId}")
     Optional<CreationTemplate> find(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
@@ -104,12 +116,33 @@ public interface CreationTemplateMapper {
     @Update("UPDATE creator_creation_template SET status='ACCEPTED',confirmed=1 WHERE template_id=#{templateId} AND status='DISABLED'")
     int enable(@Param("templateId") String templateId);
 
+    /**
+     * 同一幕只允许一个「当前版本」。多轮生成后，没被选中的合格版本降级为 SUPERSEDED：
+     * 记录与产物都留着，但不能再被投影、也不能再被确认。
+     */
+    @Update("""
+        UPDATE creator_creation_template SET status='SUPERSEDED'
+        WHERE storyboard_id=#{storyboardId} AND scene_id=#{sceneId} AND template_id<>#{keep}
+          AND status IN ('ACCEPTED','WARNING','GENERATED')
+        """)
+    int supersede(@Param("storyboardId") String storyboardId, @Param("sceneId") String sceneId,
+            @Param("keep") String keep);
+
     /** 同一份 HTML 之前失败过：把原记录重新打开，而不是再插一行撞唯一键。 */
     @Update("""
         UPDATE creator_creation_template SET status='GENERATING',failure_code=NULL,failure_message=NULL
         WHERE template_id=#{templateId} AND status IN ('FAILED','DISABLED')
         """)
     int reopen(@Param("templateId") String templateId);
+
+    /** Agent 的用量记在账本里；选中的版本把整轮费用与决策轮次回填，列表才能显示真实成本。 */
+    @Update("""
+        UPDATE creator_creation_template SET agent_rounds=#{rounds},llm_cost_cny=#{cost},
+            generation_mode='AGENT'
+        WHERE template_id=#{templateId}
+        """)
+    int recordAgentOutcome(@Param("templateId") String templateId, @Param("rounds") int rounds,
+            @Param("cost") java.math.BigDecimal cost);
 
     /** 只在原状态仍是预期值时迁移，避免并发确认把失败记录改成可用。 */
     @Update("UPDATE creator_creation_template SET status=#{next} WHERE template_id=#{templateId} AND status=#{expected}")

@@ -90,14 +90,24 @@ public class CreationRuntimeService {
 
     /** 画面风格与字幕字号一样属于渲染设置：改它不进简报版本，故事板不受影响。 */
     public Snapshot updateVisualStyle(String taskId, String ownerId, long expectedRevision, String styleId, String prompt) {
+        return updateVisualStyle(taskId, ownerId, expectedRevision, styleId, prompt, null, null, null);
+    }
+
+    /**
+     * 风格覆盖项也走同一条乐观锁：改风格与改覆盖值必须是一次提交，
+     * 否则会出现「预设换了、强调色还是上一套」的中间态。
+     */
+    public Snapshot updateVisualStyle(String taskId, String ownerId, long expectedRevision, String styleId,
+            String prompt, String accent, Integer radius, BigDecimal grid) {
         var style = VisualStyles.resolve(styleId);
+        var overrides = com.link.linkagent.creator.creation.template.VisualStyleOverrides.of(accent, radius, grid);
         lock(taskId, ownerId);
         initialized(taskId, ownerId);
         revision(mapper.workspace(taskId, ownerId).orElseThrow(), expectedRevision);
         String normalized = prompt == null || prompt.isBlank() ? null : prompt.strip();
         if (normalized != null && normalized.length() > 500) throw conflict("风格说明最长 500 字");
-        if (mapper.visualStyle(taskId, ownerId, style.id(), normalized, expectedRevision) != 1)
-            throw conflict("工作区已变化");
+        if (mapper.visualStyle(taskId, ownerId, style.id(), normalized, overrides.accent(), overrides.radius(),
+                overrides.grid(), expectedRevision) != 1) throw conflict("工作区已变化");
         return snapshot(taskId, ownerId);
     }
 
@@ -111,6 +121,15 @@ public class CreationRuntimeService {
     @Transactional(readOnly = true)
     public String visualStylePrompt(String taskId, String ownerId) {
         return mapper.workspace(taskId, ownerId).map(Workspace::visualStylePrompt).orElse(null);
+    }
+
+    /** 覆盖项与预设分开读：渲染时要先把预设皮肤算出来，再用覆盖值压在上面。 */
+    @Transactional(readOnly = true)
+    public com.link.linkagent.creator.creation.template.VisualStyleOverrides visualOverrides(String taskId, String ownerId) {
+        return mapper.workspace(taskId, ownerId)
+                .map(workspace -> com.link.linkagent.creator.creation.template.VisualStyleOverrides.of(
+                        workspace.visualAccent(), workspace.visualRadius(), workspace.visualGrid()))
+                .orElse(com.link.linkagent.creator.creation.template.VisualStyleOverrides.NONE);
     }
 
     /** 质量门结论由渲染现场（渲染器）判定，这里只落库，不在后端重算。 */
@@ -144,7 +163,7 @@ public class CreationRuntimeService {
         boolean available=renderer!=null && worker!=null && renderer.isEnabled() && worker.isEnabled();
         if (current.isEmpty())
             return new Snapshot(false, -1, null, null, available, "CREATION_RUNTIME_ONLY", null,
-                    VisualStyles.defaultId(), null);
+                    VisualStyles.defaultId(), null, null, null, null);
         var value = current.get();
         RunView active = value.activeRunId() == null ? null : RunView.from(run(taskId, ownerId, value.activeRunId()));
         Budget budget = null;
@@ -156,7 +175,8 @@ public class CreationRuntimeService {
         }
         // 可受理制作不代表本条内容已就绪，更不代表初始化预算就允许扣费。
         return new Snapshot(budget != null, value.workspaceRevision(), budget, active, available, "CREATION_RUNTIME_ONLY",
-                value.subtitleSize(), value.visualStyle(), value.visualStylePrompt());
+                value.subtitleSize(), value.visualStyle(), value.visualStylePrompt(),
+                value.visualAccent(), value.visualRadius(), value.visualGrid());
     }
 
     @Transactional(readOnly = true)

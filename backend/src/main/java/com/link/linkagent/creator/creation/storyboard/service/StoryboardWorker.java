@@ -55,12 +55,27 @@ public class StoryboardWorker implements AutoCloseable {
         """;
     private final StoryboardMapper mapper;private final CreationRuntimeService runtime;private final StoryboardPersistence persistence;
     private final StoryboardTextGenerator generator;private final StoryboardCodec codec;private final ObjectMapper json;
+    private final com.link.linkagent.creator.creation.storyboard.agent.StoryboardAgent agent;
+    private final boolean agentEnabled;
     private final String worker="storyboard-"+UUID.randomUUID();
     private final AtomicBoolean busy=new AtomicBoolean(),stopping=new AtomicBoolean();
     private final ExecutorService executor=Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon(true).name("storyboard-worker").factory());
     private final ExecutorService calls=Executors.newVirtualThreadPerTaskExecutor();
     private final ScheduledExecutorService pulses=Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon(true).name("storyboard-heartbeat").factory());
-    public StoryboardWorker(StoryboardMapper mapper,CreationRuntimeService runtime,StoryboardPersistence persistence,StoryboardTextGenerator generator,StoryboardCodec codec,ObjectMapper json){this.mapper=mapper;this.runtime=runtime;this.persistence=persistence;this.generator=generator;this.codec=codec;this.json=json;}
+    /** 兼容旧调用与单测：不注入逐幕 Agent 时按一次性生成执行。 */
+    public StoryboardWorker(StoryboardMapper mapper,CreationRuntimeService runtime,StoryboardPersistence persistence,
+            StoryboardTextGenerator generator,StoryboardCodec codec,ObjectMapper json){
+        this(mapper,runtime,persistence,generator,codec,json,null,false);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public StoryboardWorker(StoryboardMapper mapper,CreationRuntimeService runtime,StoryboardPersistence persistence,
+            StoryboardTextGenerator generator,StoryboardCodec codec,ObjectMapper json,
+            com.link.linkagent.creator.creation.storyboard.agent.StoryboardAgent agent,
+            @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.enabled:true}") boolean agentEnabled){
+        this.mapper=mapper;this.runtime=runtime;this.persistence=persistence;this.generator=generator;this.codec=codec;
+        this.json=json;this.agent=agent;this.agentEnabled=agentEnabled;
+    }
     static String prompt(){return SYSTEM+StoryboardModelOutput.format();}
     /** 把本次真实可用的来源身份直接写给模型，避免它编造 material 编号或留空引用。 */
     static String prompt(JsonNode context){
@@ -90,6 +105,27 @@ public class StoryboardWorker implements AutoCloseable {
             String expectedTextConfiguration=price.path("textConfigurationFingerprint").asText();
             if(!"STORYBOARD".equals(request.path("purpose").asText()) || expectedTextConfiguration.isBlank())throw new IllegalStateException("MODEL_CHANGED");
             var preparedTextCall=generator.prepare(expectedTextConfiguration);
+            List<Asset> frozen=json.readValue(request.path("assets").toString(),new TypeReference<List<Asset>>(){});
+            if(agentEnabled){
+                int maxCalls=price.path("maxCalls").asInt(0);
+                BigDecimal perCall=price.path("reservationPerCallCny").decimalValue();
+                BigDecimal total=price.path("reservationCny").decimalValue();
+                // 逐幕生成的授权必须覆盖最坏调用数；任何一项不成立都先停，避免跑到一半才发现钱不够。
+                if(!price.path("reservationCny").isNumber() || total.signum()<=0 || total.compareTo(run.authorizationLimitCny())>0
+                        || price.path("maxOutputTokens").asInt()!=4096 || price.path("inputTokenUpperBound").asInt()<=0
+                        || maxCalls<1 || !price.path("reservationPerCallCny").isNumber() || perCall.signum()<=0
+                        || perCall.multiply(BigDecimal.valueOf(maxCalls)).compareTo(total)>0)
+                    throw new IllegalStateException("PRICE_INVALID");
+                var candidate=agent.generate(run.taskId(),run.ownerId(),run.runId(),request.path("context"),frozen,
+                        maxCalls,caller(run,price,perCall,preparedTextCall,lost));
+                long briefTarget=request.path("context").path("brief").path("targetDurationMs").asLong();
+                long draftTarget=candidate.draftSettings()==null?0:candidate.draftSettings().targetDurationMs();
+                long target=draftTarget>=1000&&draftTarget<=180000?draftTarget:briefTarget;
+                if(StoryboardModelOutput.framesOf(candidate)!=Math.round(target*30.0/1000))
+                    throw new IllegalStateException("DURATION_NOT_ALIGNED");
+                persistence.finish(job,run,candidate,frozen);
+                return;
+            }
             var old=runtime.findCharge(run.taskId(),run.ownerId(),run.runId(),key);
             if(old.isPresent())throw new IllegalStateException(old.get().sentAt()==null?"PREVIOUS_ATTEMPT_NOT_SENT":"PREVIOUS_CALL_UNCERTAIN");
             BigDecimal reservation=price.path("reservationCny").decimalValue();
@@ -149,7 +185,6 @@ public class StoryboardWorker implements AutoCloseable {
             var candidate=StoryboardModelOutput.fitDuration(codec.candidate(root),target);
             if(StoryboardModelOutput.framesOf(candidate)!=Math.round(target*(double)StoryboardModelOutput.FPS/1000))
                 throw new IllegalStateException("DURATION_NOT_ALIGNED");
-            List<Asset> frozen=json.readValue(request.path("assets").toString(),new TypeReference<List<Asset>>(){});
             persistence.finish(job,run,candidate,frozen);
         }catch(Exception ex){
             if(future!=null && !future.isDone())future.cancel(true);
@@ -173,6 +208,56 @@ public class StoryboardWorker implements AutoCloseable {
             return "STORYBOARD_"+ex.getMessage();
         return "STORYBOARD_PREPARATION_FAILED";
     }
+    /** 逐幕调用的计费出口：每次真实调用一笔预留、一次结算，失败按「已发送未确认」记账。 */
+    private com.link.linkagent.creator.creation.storyboard.agent.StoryboardAgent.Caller caller(Run run,JsonNode price,
+            BigDecimal perCall,StoryboardTextGenerator.PreparedCall prepared,AtomicBoolean lost){
+        return (system,input,maxTokens)->chargedCall(run,price,perCall,prepared,system,input,maxTokens,lost);
+    }
+
+    private StoryboardTextGenerator.Raw chargedCall(Run run,JsonNode price,BigDecimal perCall,
+            StoryboardTextGenerator.PreparedCall prepared,String system,String input,int maxTokens,AtomicBoolean lost){
+        if(lost.get() || stopping.get() || Thread.currentThread().isInterrupted())throw new IllegalStateException("STOPPED");
+        String key="storyboard:"+run.runId()+":"+UUID.randomUUID().toString().replace("-","").substring(0,20);
+        runtime.reserve(run.taskId(),run.ownerId(),run.runId(),worker,run.leaseGeneration(),key,"STORYBOARD_TEXT",
+                perCall,price.toString());
+        if(!runtime.markSent(run.taskId(),run.ownerId(),key,worker,run.leaseGeneration()))throw new IllegalStateException("ALREADY_SENT");
+        Future<StoryboardTextGenerator.Raw> future=calls.submit(()->{
+            try(var ignored=LlmUsageContext.open(run.taskId(),"故事板逐幕准备")){
+                var raw=prepared.generate(system,input,maxTokens);
+                settle(run,key,price,raw);
+                return raw;
+            }
+        });
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(180);
+        while(true){
+            if(lost.get() || stopping.get()){
+                future.cancel(true);
+                release(run,key);
+                throw new IllegalStateException("STOPPED");
+            }
+            if(System.nanoTime()>=deadline){
+                future.cancel(true);
+                release(run,key);
+                throw new IllegalStateException("MODEL_TIMEOUT");
+            }
+            try{return future.get(100,TimeUnit.MILLISECONDS);}
+            catch(TimeoutException ignored){ }
+            catch(InterruptedException error){Thread.currentThread().interrupt();release(run,key);throw new IllegalStateException("STOPPED");}
+            catch(ExecutionException error){
+                release(run,key);
+                Throwable cause=error.getCause();
+                if(cause instanceof RuntimeException runtimeError)throw runtimeError;
+                throw new IllegalStateException("MODEL_CALL_FAILED",cause);
+            }
+        }
+    }
+
+    /** 已经发送但结果不确定：记未知，宁可让用户核实，也不假装这笔没花钱。 */
+    private void release(Run run,String key){
+        try{runtime.markUnknown(run.taskId(),run.ownerId(),key);}
+        catch(RuntimeException ignored){ }
+    }
+
     private void settle(Run run,String key,JsonNode price,StoryboardTextGenerator.Raw raw){
         if(raw.inputTokens()==null || raw.outputTokens()==null || raw.inputTokens()<0 || raw.outputTokens()<0){runtime.markUnknown(run.taskId(),run.ownerId(),key);return;}
         BigDecimal input=price.path("inputUsdPerMillion").decimalValue(),output=price.path("outputUsdPerMillion").decimalValue(),fx=price.path("usdToCny").decimalValue();

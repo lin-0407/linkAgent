@@ -35,6 +35,11 @@ public class SceneTemplateService {
     private static final int MAX_ATTEMPTS = 3;
     /** ffprobe 只读元数据，给 30 秒足够；真正的渲染超时在客户端侧配置。 */
     private static final long PROBE_TIMEOUT_SECONDS = 30;
+    /** 注入块的标记：重渲复用旧 HTML 时先删掉上一份注入，避免样式块越叠越多、旧变量反覆盖。 */
+    private static final String INJECT_MARK = "/*linkagent-base*/";
+    private static final Pattern INJECTED_STYLE = Pattern.compile(
+            "(?is)<style>\\s*" + Pattern.quote(INJECT_MARK) + ".*?</style>");
+
     /** 本机字体声明：本地渲染必须显式声明，否则静态检查会判字体不可保证。 */
     private static final String FONT_FACES = ""
             + "@font-face{font-family:'Noto Sans CJK SC';src:local('Noto Sans CJK SC'),local('Noto Sans CJK');}"
@@ -63,11 +68,13 @@ public class SceneTemplateService {
     private final VisionReviewer vision;
     private final TemplateRegistry registry;
     private final TemplateArtifactVerifier verifier;
+    private final com.link.linkagent.creator.creation.agent.CreationAgentJournal journal;
 
     public SceneTemplateService(TemplateContractService contracts, TemplateRenderClient renderer,
             StoryboardTextGenerator generator, ObjectStorageService storage, ObjectStorageProperties properties,
             com.link.linkagent.creator.creation.service.CreationRuntimeService runtime, VisionReviewer vision,
-            TemplateRegistry registry, TemplateArtifactVerifier verifier) {
+            TemplateRegistry registry, TemplateArtifactVerifier verifier,
+            com.link.linkagent.creator.creation.agent.CreationAgentJournal journal) {
         this.contracts = contracts;
         this.renderer = renderer;
         this.generator = generator;
@@ -77,12 +84,14 @@ public class SceneTemplateService {
         this.vision = vision;
         this.registry = registry;
         this.verifier = verifier;
+        this.journal = journal;
     }
 
     public record Result(String sceneId, String templateId, String status, boolean bound, String videoAssetId,
             String templateHash, String videoUrl, String expiresAt, long elapsedMs, int attempts,
             List<String> notes, boolean visionChecked, List<String> visionIssues,
-            boolean qualityChecked, List<String> qualityIssues, String reason, boolean reused) { }
+            boolean qualityChecked, List<String> qualityIssues, String reason, boolean reused,
+            String generationMode, int agentRounds, java.math.BigDecimal costCny) { }
 
     public Result generate(String task, String owner, String boardId, String sceneId) throws Exception {
         return generate(task, owner, boardId, sceneId, false);
@@ -95,8 +104,63 @@ public class SceneTemplateService {
      * 只有全部通过（或用户后续确认）才允许被整片编译投影。生成失败不会留下可引用的片段。
      */
     public Result generate(String task, String owner, String boardId, String sceneId, boolean regenerate) throws Exception {
-        var status = renderer.status();
-        if (!status.ready()) {
+        Preparation preparation = prepare(task, owner, boardId, sceneId);
+        if (!regenerate) {
+            var reusable = registry.reusable(task, owner, boardId, sceneId, preparation.cacheKey());
+            if (reusable.isPresent()) return result(task, owner, sceneId, reusable.get(), List.of(), true);
+        }
+        long started = System.currentTimeMillis();
+        List<String> notes = new ArrayList<>();
+        String rejection = null;
+        int attempts = preparation.style().free() ? MAX_ATTEMPTS + 1 : MAX_ATTEMPTS;
+        String lastCode = "SCENE_TEMPLATE_FAILED";
+        String lastMessage = "未知原因";
+
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            String prompt = rejection == null ? userPrompt(preparation)
+                    : userPrompt(preparation) + "\n\n上一次的模板被拒绝，原因：\n" + rejection
+                            + "\n请修正后重新给出完整 HTML。";
+            if (preparation.style().free() && rejection == null) prompt = prompt + compositionHint();
+            // 自由模式最后一次改用结构化提示词兜底：宁可这一条保守，也不要整幕生不出来。
+            boolean kitFallback = preparation.style().free() && attempt == attempts;
+            var raw = generator.generate(systemPrompt(preparation, kitFallback), prompt, 8000);
+            var outcome = render(preparation, unwrap(raw.content()), attempt, started, null, "LOOP",
+                    raw.inputTokens(), raw.outputTokens());
+            if (!outcome.usable()) {
+                lastCode = outcome.failureCode() == null ? "SCENE_TEMPLATE_FAILED" : outcome.failureCode();
+                lastMessage = outcome.feedback();
+                rejection = outcome.feedback();
+                notes.add("第 " + attempt + " 次生成未通过：" + outcome.feedback());
+                continue;
+            }
+            if (outcome.reused()) return result(task, owner, sceneId, outcome.template(), notes, true);
+            notes.add("产物 " + outcome.probe().frames() + " 帧 / " + outcome.probe().durationMs() + "ms，编码 "
+                    + outcome.probe().codec() + "，状态 " + outcome.status());
+            return result(task, owner, sceneId, registry.require(task, owner, outcome.template().getTemplateId()),
+                    notes, false);
+        }
+        throw new IllegalStateException("模板连续 " + attempts + " 次都没有通过检查（" + lastCode + "）：" + lastMessage);
+    }
+
+    /** 一幕的生成上下文：契约、风格、画幅与缓存键。Agent 与固定循环都从这里起步。 */
+    public record Preparation(String task, String owner, String boardId, String sceneId, JsonNode contract,
+            JsonNode scene, int width, int height, int fps, int frames, long durationMs, long revision,
+            VisualStyles.Style style, String custom, VisualStyleOverrides overrides,
+            TemplateRenderClient.Status renderer, String cacheKey) { }
+
+    /**
+     * 渲染一次候选代码并登记版本。返回结果区分「代码不合法」「渲染失败」「产物校验失败」
+     * 与「已产出但复核有警告」——Agent 需要这些区别来决定下一步改什么。
+     */
+    public record Outcome(CreationTemplate template, String status, boolean reused, String feedback,
+            List<String> issues, String failureCode, TemplateArtifactVerifier.Probe probe) {
+        public boolean usable() { return template != null && failureCode == null; }
+        public boolean accepted() { return CreationTemplate.ACCEPTED.equals(status); }
+    }
+
+    public Preparation prepare(String task, String owner, String boardId, String sceneId) throws Exception {
+        var rendererStatus = renderer.status();
+        if (!rendererStatus.ready()) {
             throw new IllegalStateException("模板渲染服务未就绪，请先在部署环境启动 node-render");
         }
         JsonNode contract = contracts.contract(task, owner, boardId, sceneId);
@@ -116,111 +180,110 @@ public class SceneTemplateService {
 
         var style = runtime.visualStyle(task, owner);
         String custom = runtime.visualStylePrompt(task, owner);
-        String system = style.free() ? freeSystemPrompt(style, custom) : kitSystemPrompt(style, custom);
-        String input = userPrompt(contract, scene);
-        if (style.free()) input = input + compositionHint();
-
+        var overrides = runtime.visualOverrides(task, owner);
+        // 覆盖项进缓存键：换了强调色就该生成新模板，不能静默复用旧皮肤。
         String cacheKey = TemplateSpecs.cacheKey(boardId, revision, scene.toString(),
-                contract.path("tokens").toString(), style.id(), custom,
+                contract.path("tokens").toString(), style.id(), custom + overrides.signature(),
                 generator.configuration().fingerprint());
-        if (!regenerate) {
-            var reusable = registry.reusable(task, owner, boardId, sceneId, cacheKey);
-            if (reusable.isPresent()) return result(task, owner, sceneId, reusable.get(), List.of(), true);
-        }
-        long started = System.currentTimeMillis();
-        List<String> notes = new ArrayList<>();
-        String rejection = null;
-        int attempts = style.free() ? MAX_ATTEMPTS + 1 : MAX_ATTEMPTS;
-        String lastCode = "SCENE_TEMPLATE_FAILED";
-        String lastMessage = "未知原因";
+        return new Preparation(task, owner, boardId, sceneId, contract, scene, width, height, fps, frames,
+                durationMs, revision, style, custom, overrides, rendererStatus, cacheKey);
+    }
 
-        for (int attempt = 1; attempt <= attempts; attempt++) {
-            String prompt = rejection == null ? input
-                    : input + "\n\n上一次的模板被拒绝，原因：\n" + rejection + "\n请修正后重新给出完整 HTML。";
-            // 自由模式最后一次改用结构化提示词兜底：宁可这一条保守，也不要整幕生不出来。
-            String effective = style.free() && attempt == attempts
-                    ? kitSystemPrompt(VisualStyles.resolve("tech-dark"), custom) : system;
-            var raw = generator.generate(effective, prompt, 8000);
-            String html = normalize(unwrap(raw.content()), width, height, fps,
-                    scene.path("background").asText("#102030"), durationMs, contract.path("tokens"), style);
-            List<String> violations = inspect(html);
-            if (!violations.isEmpty()) {
-                rejection = String.join("；", violations);
-                notes.add("第 " + attempt + " 次生成未通过静态检查：" + rejection);
-                lastCode = "SCENE_TEMPLATE_STATIC_CHECK";
-                lastMessage = rejection;
-                continue;
+    public String systemPrompt(Preparation preparation, boolean kitFallback) {
+        String base = kitFallback ? kitSystemPrompt(VisualStyles.resolve("tech-dark"), preparation.custom())
+                : preparation.style().free()
+                        ? freeSystemPrompt(preparation.style(), preparation.custom())
+                        : kitSystemPrompt(preparation.style(), preparation.custom());
+        String hint = preparation.overrides().promptHint();
+        return hint.isEmpty() ? base : base + "\n\n## 本条风格覆盖（优先于预设）\n" + hint;
+    }
+
+    public String userPrompt(Preparation preparation) {
+        return userPrompt(preparation.contract(), preparation.scene());
+    }
+
+    public String normalizeFor(Preparation preparation, String html) {
+        return normalize(html, preparation.width(), preparation.height(), preparation.fps(),
+                preparation.scene().path("background").asText("#102030"), preparation.durationMs(),
+                preparation.contract().path("tokens"), preparation.style(), preparation.overrides());
+    }
+
+    /**
+     * 执行一次候选：归一化 → 静态检查 → 占位落库 → 渲染 → 量产物 → 质量门 → 审片 → 上传登记。
+     * 任何一步失败都把原因转成可读反馈，不抛出（真正的系统错误仍会向上冒泡，由调用方决定是否中止）。
+     */
+    public Outcome render(Preparation preparation, String rawHtml, int attempt, long startedAt,
+            String agentRunId, String generationMode, Integer promptTokens, Integer completionTokens)
+            throws Exception {
+        String html = normalizeFor(preparation, rawHtml);
+        // 固定循环也要按幕记账：token 归到这一版模板上，界面才能回答「这一幕花了多少」。
+        java.math.BigDecimal cost = journal.cost(promptTokens, completionTokens);
+        int prompt = promptTokens == null ? 0 : promptTokens;
+        int completion = completionTokens == null ? 0 : completionTokens;
+        List<String> violations = inspect(html);
+        if (!violations.isEmpty())
+            return new Outcome(null, "STATIC_CHECK", false, String.join("；", violations), violations,
+                    "SCENE_TEMPLATE_STATIC_CHECK", null);
+        var slot = registry.acquire(preparation.task(), preparation.owner(), preparation.boardId(),
+                preparation.revision(), preparation.sceneId(), preparation.cacheKey(), html,
+                preparation.renderer().kitHash(), preparation.renderer().version(), preparation.style().id(),
+                preparation.durationMs(), preparation.frames(), preparation.scene().toString(), null,
+                generator.configuration().fingerprint(), generationMode, agentRunId, attempt,
+                prompt, completion, cost);
+        if (slot.reused())
+            return new Outcome(slot.template(), slot.template().getStatus(), true, null, List.of(), null, null);
+        var row = slot.template();
+        // 每次提交都用独立任务名：相同模板并发时不会共用一个工作目录。
+        String job = "tpl" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+        renderer.submit(job, html, preparation.width(), preparation.height(), preparation.fps(),
+                preparation.durationMs());
+        try {
+            Object rendered = renderer.render(job);
+            if (rendered instanceof TemplateRenderClient.Failure failure) {
+                registry.fail(row.getTemplateId(), failure.code(), truncate(failure.message(), 480), attempt,
+                        System.currentTimeMillis() - startedAt, generationMode, agentRunId, attempt, prompt,
+                        completion, cost);
+                return new Outcome(null, "RENDER_FAILED", false, "渲染失败：" + failure.message(),
+                        List.of(failure.message()), failure.code(), null);
             }
-            var slot = registry.acquire(task, owner, boardId, revision, sceneId, cacheKey, html, status.kitHash(),
-                    status.version(), style.id(), durationMs, frames, scene.toString(), null,
-                    generator.configuration().fingerprint());
-            if (slot.reused()) {
-                // 同一份代码已经渲染过：直接复用原素材，不重新生成、不重新编码。
-                return result(task, owner, sceneId, slot.template(), notes, true);
-            }
-            var row = slot.template();
-            // 每次提交都用独立任务名：相同模板并发时不会共用一个工作目录。
-            String job = "tpl" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20);
-            renderer.submit(job, html, width, height, fps, durationMs);
-            try {
-                Object rendered = renderer.render(job);
-                if (rendered instanceof TemplateRenderClient.Failure failure) {
-                    lastCode = failure.code();
-                    lastMessage = failure.message();
-                    registry.fail(row.getTemplateId(), failure.code(), truncate(failure.message(), 480), attempt,
-                            System.currentTimeMillis() - started);
-                    rejection = "渲染失败：" + failure.message();
-                    notes.add("第 " + attempt + " 次渲染失败：" + failure.code());
-                    continue;
-                }
-                var video = (TemplateRenderClient.Rendered) rendered;
-                // 编码、画幅、帧率、帧数先量准；少一帧都不能进整片。
-                var probe = verifier.verify(video.video(), width, height, fps, frames, PROBE_TIMEOUT_SECONDS);
-                var quality = verifier.quality(video.video(), height);
-                // 静态检查与帧数都过不了「这画面讲没讲清楚」，这里让模型看几帧再说。
-                var verdict = vision.review(video.frames(), scene.path("title").asText());
-                if ((quality.checked() && !quality.passed()) || (verdict.checked() && !verdict.passed())) {
-                    String feedback = join(quality.issues(), verdict.issues());
-                    if (attempt < attempts) {
-                        lastCode = "SCENE_TEMPLATE_REVIEW_REJECTED";
-                        lastMessage = feedback;
-                        registry.fail(row.getTemplateId(), "REVIEW_REJECTED", truncate(feedback, 480), attempt,
-                                System.currentTimeMillis() - started);
-                        rejection = "画面审片意见：" + feedback;
-                        notes.add("第 " + attempt + " 次复核未通过：" + feedback);
-                        continue;
-                    }
-                }
-                String sha = TemplateSpecs.sha256(html);
-                String key = "users/" + owner + "/tasks/" + task + "/templates/" + sceneId + "/"
-                        + sha.substring(0, 16) + ".mp4";
-                storage.putObject(properties.getBucket(), key, video.video(), "video/mp4");
-                long bytes = java.nio.file.Files.size(video.video());
-                String artifactSha = sha256(video.video());
-                if (storage.headObject(properties.getBucket(), key).contentLength() != bytes)
-                    throw new IllegalStateException("模板产物上传后字节数不一致，已停止登记");
-                String status2 = describe(quality, verdict);
-                String assetId = registry.registerVideo(row, properties.getBucket(), key, bytes, artifactSha,
-                        metadata(probe, sceneId, boardId, task, row.getTemplateId(), style.id()),
-                        objects(key, bytes, artifactSha));
-                registry.complete(row, status2, assetId, artifactSha, status.kitHash(), status.version(),
-                        video.checkJson(), json(qualityReport(quality)), json(visionReport(verdict)),
-                        attempt, System.currentTimeMillis() - started);
-                notes.add("产物 " + probe.frames() + " 帧 / " + probe.durationMs() + "ms，编码 "
-                        + probe.codec() + "，状态 " + status2);
-                return result(task, owner, sceneId, registry.require(task, owner, row.getTemplateId()), notes, false);
-            } catch (TemplateArtifactVerifier.ArtifactException error) {
-                lastCode = error.code();
-                lastMessage = error.getMessage();
-                registry.fail(row.getTemplateId(), error.code(), truncate(error.getMessage(), 480), attempt,
-                        System.currentTimeMillis() - started);
-                rejection = "产物校验未通过：" + error.getMessage();
-                notes.add("第 " + attempt + " 次产物校验失败：" + error.code());
-            } finally {
-                renderer.discard(job);
-            }
+            var video = (TemplateRenderClient.Rendered) rendered;
+            // 编码、画幅、帧率、帧数先量准；少一帧都不能进整片。
+            var probe = verifier.verify(video.video(), preparation.width(), preparation.height(),
+                    preparation.fps(), preparation.frames(), PROBE_TIMEOUT_SECONDS);
+            var quality = verifier.quality(video.video(), preparation.height());
+            // 静态检查与帧数都过不了「这画面讲没讲清楚」，这里让模型看几帧再说。
+            var verdict = vision.review(video.frames(), preparation.scene().path("title").asText());
+            List<String> issues = new ArrayList<>(quality.issues());
+            issues.addAll(verdict.issues());
+            String sha = TemplateSpecs.sha256(html);
+            String key = "users/" + preparation.owner() + "/tasks/" + preparation.task() + "/templates/"
+                    + preparation.sceneId() + "/" + sha.substring(0, 16) + ".mp4";
+            storage.putObject(properties.getBucket(), key, video.video(), "video/mp4");
+            long bytes = java.nio.file.Files.size(video.video());
+            String artifactSha = sha256(video.video());
+            if (storage.headObject(properties.getBucket(), key).contentLength() != bytes)
+                throw new IllegalStateException("模板产物上传后字节数不一致，已停止登记");
+            String status = describe(quality, verdict);
+            String assetId = registry.registerVideo(row, properties.getBucket(), key, bytes, artifactSha,
+                    metadata(probe, preparation.sceneId(), preparation.boardId(), preparation.task(),
+                            row.getTemplateId(), preparation.style().id()),
+                    objects(key, bytes, artifactSha));
+            registry.complete(row, status, assetId, artifactSha, preparation.renderer().kitHash(),
+                    preparation.renderer().version(), video.checkJson(), json(qualityReport(quality)),
+                    json(visionReport(verdict)), attempt, System.currentTimeMillis() - startedAt,
+                    generationMode, attempt, prompt, completion, cost);
+            CreationTemplate current = registry.require(preparation.task(), preparation.owner(), row.getTemplateId());
+            String feedback = "复核结论：" + status + (issues.isEmpty() ? "" : "；" + String.join("；", issues));
+            return new Outcome(current, status, false, feedback, List.copyOf(issues), null, probe);
+        } catch (TemplateArtifactVerifier.ArtifactException error) {
+            registry.fail(row.getTemplateId(), error.code(), truncate(error.getMessage(), 480), attempt,
+                    System.currentTimeMillis() - startedAt, generationMode, agentRunId, attempt, prompt,
+                    completion, cost);
+            return new Outcome(null, "ARTIFACT_INVALID", false, "产物校验未通过：" + error.getMessage(),
+                    List.of(error.getMessage()), error.code(), null);
+        } finally {
+            renderer.discard(job);
         }
-        throw new IllegalStateException("模板连续 " + attempts + " 次都没有通过检查（" + lastCode + "）：" + lastMessage);
     }
 
     /**
@@ -233,6 +296,12 @@ public class SceneTemplateService {
         if (visionOk && qualityOk) return CreationTemplate.ACCEPTED;
         if (!quality.checked() || !verdict.checked()) return CreationTemplate.GENERATED;
         return CreationTemplate.WARNING;
+    }
+
+    /** 控制器与 Agent 共用同一份结果映射，避免两处对「能不能接入」给出不同答案。 */
+    public Result resultOf(String task, String owner, String sceneId, CreationTemplate row, List<String> notes,
+            boolean reused) {
+        return result(task, owner, sceneId, row, notes, reused);
     }
 
     private Result result(String task, String owner, String sceneId, CreationTemplate row, List<String> notes,
@@ -261,7 +330,9 @@ public class SceneTemplateService {
         return new Result(sceneId, row.getTemplateId(), row.getStatus(), bound, row.getVideoAssetId(),
                 row.getRenderSpecHash(), url, expires, row.getElapsedMs(), row.getAttempts(), List.copyOf(notes),
                 vision.path("checked").asBoolean(false), List.copyOf(visionIssues),
-                quality.path("checked").asBoolean(false), List.copyOf(qualityIssues), reason, reused);
+                quality.path("checked").asBoolean(false), List.copyOf(qualityIssues), reason, reused,
+                row.getGenerationMode() == null ? "LOOP" : row.getGenerationMode(),
+                row.getAgentRounds(), row.getLlmCostCny() == null ? java.math.BigDecimal.ZERO : row.getLlmCostCny());
     }
 
     private static JsonNode parse(String value) {
@@ -646,8 +717,14 @@ public class SceneTemplateService {
      */
     static String normalize(String html, int width, int height, int fps, String background, long durationMs,
             JsonNode tokens, VisualStyles.Style style) {
+        return normalize(html, width, height, fps, background, durationMs, tokens, style, VisualStyleOverrides.NONE);
+    }
+
+    static String normalize(String html, int width, int height, int fps, String background, long durationMs,
+            JsonNode tokens, VisualStyles.Style style, VisualStyleOverrides overrides) {
         if (html == null || html.isBlank()) return html;
-        String cleaned = html
+        // 复用旧版本 HTML 时，上一轮注入的变量会和新注入并存；旧块若在后面就会反覆盖新风格。
+        String cleaned = INJECTED_STYLE.matcher(html).replaceAll("")
                 .replaceAll("(?i)\\sdata-(?:composition-id|start|duration|width|height|fps)=\"[^\"]*\"", "");
         String stage = "<div id=\"frame\" data-composition-id=\"main\" data-start=\"0\" data-duration=\""
                 + String.format(java.util.Locale.ROOT, "%.3f", durationMs / 1000.0)
@@ -663,11 +740,11 @@ public class SceneTemplateService {
                 .append("--kit-accent:").append(colors.path("accent").asText("#f0c56d")).append(';')
                 .append("--kit-panel:").append(colors.path("panel").asText("#182536")).append(';')
                 .append("--kit-ground:").append(background).append(';');
-        style.vars().forEach((name, value) -> css.append(name).append(':').append(value).append(';'));
+        overrides.apply(style.vars()).forEach((name, value) -> css.append(name).append(':').append(value).append(';'));
         css.append('}');
         String vars = css.toString();
         // 字体声明与技术基线有关，和风格无关：模型常自己写字体族，缺 @font-face 会被判「字体不可保证」。
-        String base = FONT_FACES + vars
+        String base = INJECT_MARK + FONT_FACES + vars
                 + "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}";
         String styled = injectStyle(cleaned, base);
         // 预设皮肤才补 kit.css；自由模式不给它预设外观。
@@ -682,7 +759,7 @@ public class SceneTemplateService {
             return withStage.substring(0, close) + "</div>" + withStage.substring(close);
         }
         return injectStyle("<html><body>" + stage + styled + "</div></body></html>",
-                "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
+                INJECT_MARK + "html,body{margin:0;padding:0;overflow:hidden;background:" + background + ";}");
     }
 
     /** 把颜色向白色混合，用于保证次要文字达到可读对比度。 */

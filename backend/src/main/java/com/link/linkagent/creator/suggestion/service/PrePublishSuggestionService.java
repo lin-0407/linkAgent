@@ -16,6 +16,7 @@ import com.link.linkagent.creator.suggestion.model.CreatorSuggestionRecord;
 import com.link.linkagent.creator.suggestion.model.CreatorSuggestionResponse;
 import com.link.linkagent.creator.suggestion.model.PrePublishAnalyzeRequest;
 import com.link.linkagent.creator.suggestion.model.PrePublishSuggestionCandidate;
+import com.link.linkagent.creator.suggestion.model.PrePublishAuditIssue;
 import com.link.linkagent.creator.suggestion.model.PrePublishAuditReport;
 import com.link.linkagent.creator.suggestion.model.PrePublishEvidenceRef;
 import com.link.linkagent.creator.task.mapper.CreatorTaskMapper;
@@ -36,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -112,6 +114,8 @@ public class PrePublishSuggestionService {
     private final PrePublishEvidenceCollector evidenceCollector;
     /** 发布前优化建议审查器，用确定性规则标记无证据和夸大承诺等质量问题 */
     private final PrePublishSuggestionAuditor suggestionAuditor;
+
+    private final PrePublishSelfCheck selfCheck;
     /** 事务模板：候选在事务外生成，保存单独走短事务，避免模型调用期间占着数据库连接 */
     private final TransactionTemplate transactionTemplate;
     private CreatorAgentTraceService agentTraces;
@@ -119,6 +123,24 @@ public class PrePublishSuggestionService {
     @Autowired
     public void setAgentTraces(CreatorAgentTraceService agentTraces) {
         this.agentTraces=agentTraces;
+    }
+
+    /** 兼容旧测试：自检器按同一个 ObjectMapper 构造。 */
+    public PrePublishSuggestionService(CreatorTaskMapper creatorTaskMapper,
+                                CreatorSuggestionMapper creatorSuggestionMapper,
+                                CreatorPreferenceService creatorPreferenceService,
+                                CreatorContextService creatorContextService,
+                                CreatorProfileService creatorProfileService,
+                                LLMService llmService,
+                                AgentExecutor agentExecutor,
+                                ObjectMapper objectMapper,
+                                PromptService promptService,
+                                PrePublishEvidenceCollector evidenceCollector,
+                                PrePublishSuggestionAuditor suggestionAuditor,
+                                TransactionTemplate transactionTemplate) {
+        this(creatorTaskMapper, creatorSuggestionMapper, creatorPreferenceService, creatorContextService,
+                creatorProfileService, llmService, agentExecutor, objectMapper, promptService, evidenceCollector,
+                suggestionAuditor, new PrePublishSelfCheck(objectMapper), transactionTemplate);
     }
 
     @Autowired
@@ -133,6 +155,7 @@ public class PrePublishSuggestionService {
                                        PromptService promptService,
                                        PrePublishEvidenceCollector evidenceCollector,
                                        PrePublishSuggestionAuditor suggestionAuditor,
+                                       PrePublishSelfCheck selfCheck,
                                        TransactionTemplate transactionTemplate) {
         this.creatorTaskMapper = creatorTaskMapper;
         this.creatorSuggestionMapper = creatorSuggestionMapper;
@@ -145,6 +168,7 @@ public class PrePublishSuggestionService {
         this.promptService = promptService;
         this.evidenceCollector = evidenceCollector;
         this.suggestionAuditor = suggestionAuditor;
+        this.selfCheck = selfCheck;
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -161,7 +185,8 @@ public class PrePublishSuggestionService {
                                 PromptService promptService,
                                 TransactionTemplate transactionTemplate) {
         this(creatorTaskMapper, creatorSuggestionMapper, creatorPreferenceService, creatorContextService,
-                null, llmService, null, objectMapper, promptService, null, null, transactionTemplate);
+                null, llmService, null, objectMapper, promptService, null, null,
+                new PrePublishSelfCheck(objectMapper), transactionTemplate);
     }
 
     /**
@@ -227,11 +252,13 @@ public class PrePublishSuggestionService {
         String rawOutput;
         // 用 try-with-resources 打开用量上下文，确保 LLM 调用被 Langfuse 正确追踪
         try (LlmUsageContext.UsageScope ignored = LlmUsageContext.open(taskRecord.getTaskId(), "发布前优化")) {
-            rawOutput = llmService.chat(buildSystemPrompt(deviationReminder),
-                    buildUserPrompt(taskRecord, materials, safeRequest, preferenceContext, evidenceRefs));
+            rawOutput = generateWithSelfCheck(buildSystemPrompt(deviationReminder),
+                    buildUserPrompt(taskRecord, materials, safeRequest, preferenceContext, evidenceRefs),
+                    evidenceRefs, materials);
         }
         CreatorSuggestionRecord suggestionRecord = buildSuggestionRecord(taskRecord.getTaskId(), rawOutput,
-                evidenceRefs, "DIRECT_LLM_EVIDENCE", "EVIDENCE_COLLECTED");
+                evidenceRefs, "DIRECT_LLM_EVIDENCE", "EVIDENCE_COLLECTED",
+                selfCheck.check(rawOutput, evidenceRefs, materials));
         return new GeneratedSuggestion(new PrePublishSuggestionCandidate(suggestionRecord), safeRequest, inputKey);
     }
 
@@ -335,12 +362,14 @@ public class PrePublishSuggestionService {
         }
 
         // 取证回答与业务 JSON 的职责分开，避免规划合成器的普通文本破坏现有结构化保存与审查。
-        String rawOutput=llmService.chat(buildSystemPrompt(null),
+        String rawOutput=generateWithSelfCheck(buildSystemPrompt(null),
                 buildUserPrompt(taskRecord,materials,safeRequest,preferenceContext,evidenceRefs)
-                +"\n\n【Plan 实际取证结果，仅作辅助；不得补造证据编号】\n"+evidenceSummary);
+                +"\n\n【Plan 实际取证结果，仅作辅助；不得补造证据编号】\n"+evidenceSummary,
+                evidenceRefs,materials);
 
         CreatorSuggestionRecord suggestionRecord = buildSuggestionRecord(taskRecord.getTaskId(), rawOutput,
-                evidenceRefs, "PLAN_EXECUTE_EVIDENCE", "EVIDENCE_COLLECTED");
+                evidenceRefs, "PLAN_EXECUTE_EVIDENCE", "EVIDENCE_COLLECTED",
+                selfCheck.check(rawOutput, evidenceRefs, materials));
         if (!"PARSED".equals(suggestionRecord.getParseStatus())) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "发布前优化 Agent 输出无法解析为结构化 JSON");
         }
@@ -435,13 +464,34 @@ public class PrePublishSuggestionService {
     }
 
     /**
+     * 生成并自检：缺必填字段、标题或修改项为空、引用不存在的证据都会带着具体问题重写，
+     * 最多三次。三次仍不通过就不保存——留一份不可用的方案比没有方案更糟。
+     */
+    private String generateWithSelfCheck(String system, String user, List<PrePublishEvidenceRef> evidence,
+                                         List<CreatorMaterialRecord> materials) {
+        String errors = null;
+        String last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            String input = errors == null ? user
+                    : user + "\n\n【上一版未通过生成后自检，必须修正以下问题后重新输出完整 JSON】\n" + errors;
+            last = llmService.chat(system, input);
+            var report = selfCheck.check(last, evidence, materials);
+            if (report.passed()) return last;
+            errors = String.join("\n", report.critical());
+        }
+        throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                "发布方案连续 3 次未通过生成后自检：" + errors + "。请补充材料或降低要求后重试");
+    }
+
+    /**
      * 根据 LLM 原始输出构建建议记录。
      * 生成唯一 suggestionId、关联 taskId、保存原始文本，然后尝试解析为结构化字段。
      */
     private CreatorSuggestionRecord buildSuggestionRecord(String taskId, String rawOutput,
                                                           List<PrePublishEvidenceRef> evidenceRefs,
                                                           String generationMode,
-                                                          String qualityStatus) {
+                                                          String qualityStatus,
+                                                          PrePublishSelfCheck.Report selfCheckReport) {
         CreatorSuggestionRecord record = new CreatorSuggestionRecord();
         record.setSuggestionId(UUID.randomUUID().toString());
         record.setTaskId(taskId);
@@ -450,10 +500,11 @@ public class PrePublishSuggestionService {
         record.setGenerationMode(generationMode);
         record.setQualityStatus(qualityStatus);
         fillParsedFields(record, rawOutput);
-        auditSuggestion(record, evidenceRefs);
+        auditSuggestion(record, evidenceRefs, selfCheckReport);
         return record;
     }
-    private void auditSuggestion(CreatorSuggestionRecord record, List<PrePublishEvidenceRef> evidenceRefs) {
+    private void auditSuggestion(CreatorSuggestionRecord record, List<PrePublishEvidenceRef> evidenceRefs,
+                                 PrePublishSelfCheck.Report selfCheckReport) {
         if (suggestionAuditor == null) {
             record.setAuditReport(toJson(new PrePublishAuditReport(
                     "AUDIT_SKIPPED",
@@ -466,6 +517,19 @@ public class PrePublishSuggestionService {
             return;
         }
         PrePublishAuditReport auditReport = suggestionAuditor.audit(record, evidenceRefs);
+        if (selfCheckReport != null && !selfCheckReport.warnings().isEmpty()) {
+            var issues = new ArrayList<>(auditReport.issues());
+            int index = 0;
+            for (String warning : selfCheckReport.warnings()) {
+                issues.add(new PrePublishAuditIssue("WARNING", "SELF_CHECK_" + (++index), "generated", warning, List.of()));
+            }
+            // 自检只是提示，不把「已通过」的审查结论擅自降级成失败；但用户要能看到需要复核的点。
+            String status = "AUDIT_PASSED".equals(auditReport.status()) ? "AUDIT_WARNED" : auditReport.status();
+            String summary = TextUtil.trimToDefault(auditReport.summary(), "")
+                    + "；生成后自检提示 " + selfCheckReport.warnings().size() + " 项需复核";
+            auditReport = new PrePublishAuditReport(status, auditReport.score(), summary, List.copyOf(issues),
+                    auditReport.auditedAt());
+        }
         record.setAuditReport(toJson(auditReport));
         record.setQualityStatus(auditReport.status());
     }

@@ -20,6 +20,8 @@ import java.util.List;
  * 所有毫秒值都以 30fps 量化后的场景帧长为准，与 {@link StoryboardCompiler} 的渲染工程保持同一套数字。
  */
 @Service
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        prefix = "creator.media", name = "enabled", havingValue = "true")
 public class TemplateContractService {
 
     static final int WIDTH = 1280;

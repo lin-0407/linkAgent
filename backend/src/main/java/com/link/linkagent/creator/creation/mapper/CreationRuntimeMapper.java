@@ -17,13 +17,14 @@ public interface CreationRuntimeMapper {
             FROM creator_creation_cost_entry WHERE task_id=#{taskId} AND owner_id=#{ownerId}
             """;
 
-    @Select("SELECT task_id, owner_id, workspace_revision, active_run_id, budget_limit_cny, budget_init_key, budget_init_hash, subtitle_size, visual_style, visual_style_prompt FROM creator_creation_workspace WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND is_deleted=0")
+    @Select("SELECT task_id, owner_id, workspace_revision, active_run_id, budget_limit_cny, budget_init_key, budget_init_hash, subtitle_size, visual_style, visual_style_prompt, visual_accent, visual_radius, visual_grid FROM creator_creation_workspace WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND is_deleted=0")
     Optional<Workspace> workspace(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
 
     /** 画面风格是渲染设置：改风格不进简报版本，只让旧模板失效。 */
-    @Update("UPDATE creator_creation_workspace SET visual_style=#{style}, visual_style_prompt=#{prompt}, workspace_revision=workspace_revision+1 WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND workspace_revision=#{revision} AND is_deleted=0")
+    @Update("UPDATE creator_creation_workspace SET visual_style=#{style}, visual_style_prompt=#{prompt}, visual_accent=#{accent}, visual_radius=#{radius}, visual_grid=#{grid}, workspace_revision=workspace_revision+1 WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND workspace_revision=#{revision} AND is_deleted=0")
     int visualStyle(@Param("taskId") String taskId, @Param("ownerId") String ownerId, @Param("style") String style,
-            @Param("prompt") String prompt, @Param("revision") long revision);
+            @Param("prompt") String prompt, @Param("accent") String accent, @Param("radius") Integer radius,
+            @Param("grid") BigDecimal grid, @Param("revision") long revision);
 
     /** 字幕字号属于渲染设置，改它只动工作区，不产生新的简报版本。 */
     @Update("UPDATE creator_creation_workspace SET subtitle_size=#{size}, workspace_revision=workspace_revision+1 WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND workspace_revision=#{revision} AND is_deleted=0")

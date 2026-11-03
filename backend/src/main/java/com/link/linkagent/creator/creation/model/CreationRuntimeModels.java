@@ -10,7 +10,16 @@ public final class CreationRuntimeModels {
 
     public record Workspace(String taskId, String ownerId, long workspaceRevision, String activeRunId,
                             BigDecimal budgetLimitCny, String budgetInitKey, String budgetInitHash, int subtitleSize,
-                            String visualStyle, String visualStylePrompt) { }
+                            String visualStyle, String visualStylePrompt, String visualAccent,
+                            Integer visualRadius, BigDecimal visualGrid) {
+        /** 测试与旧调用：没有覆盖值时按「跟随预设」处理。 */
+        public Workspace(String taskId, String ownerId, long workspaceRevision, String activeRunId,
+                         BigDecimal budgetLimitCny, String budgetInitKey, String budgetInitHash, int subtitleSize,
+                         String visualStyle, String visualStylePrompt) {
+            this(taskId, ownerId, workspaceRevision, activeRunId, budgetLimitCny, budgetInitKey, budgetInitHash,
+                    subtitleSize, visualStyle, visualStylePrompt, null, null, null);
+        }
+    }
     public record Approval(String approvalId, String taskId, String ownerId, String approvalKind,
             String inputFingerprint, BigDecimal maxAdditionalCostCny, String idempotencyKey,
             String requestHash, String status, LocalDateTime approvedAt) { }
@@ -38,14 +47,18 @@ public final class CreationRuntimeModels {
     }
     public record Snapshot(boolean initialized, long workspaceRevision, Budget budget,
             RunView activeRun, boolean executionAvailable, String budgetScope, Integer subtitleSize,
-            String visualStyle, String visualStylePrompt) { }
+            String visualStyle, String visualStylePrompt, String visualAccent, Integer visualRadius,
+            BigDecimal visualGrid) { }
     public record InitializeBudgetRequest(
             @NotNull @Min(-1) Long expectedWorkspaceRevision,
             @NotNull @DecimalMin("0.000001") @Digits(integer = 12, fraction = 6) BigDecimal budgetLimitCny) { }
     public record UpdateStyleRequest(
             @NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotBlank @Pattern(regexp = "[a-z0-9-]{2,32}") String styleId,
-            @Size(max = 500) String stylePrompt) { }
+            @Size(max = 500) String stylePrompt,
+            @Pattern(regexp = "^#[0-9a-fA-F]{6}$|^$", message = "强调色须为 #rrggbb") String accent,
+            @Min(0) @Max(24) Integer radius,
+            @DecimalMin("0") @DecimalMax("1") BigDecimal grid) { }
     public record UpdateSubtitleRequest(
             @NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotNull @Min(24) @Max(60) Integer subtitleSize) { }

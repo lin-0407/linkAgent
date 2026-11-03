@@ -45,7 +45,7 @@ public class CreationRuntimeController {
     public Snapshot style(@PathVariable @Pattern(regexp = ID) String taskId,
             @RequestBody @Valid UpdateStyleRequest request) {
         return service.updateVisualStyle(taskId, "default", request.expectedWorkspaceRevision(),
-                request.styleId(), request.stylePrompt());
+                request.styleId(), request.stylePrompt(), request.accent(), request.radius(), request.grid());
     }
     @PatchMapping("/subtitle")
     public Snapshot subtitle(@PathVariable @Pattern(regexp = ID) String taskId, @RequestBody @Valid UpdateSubtitleRequest request) {

@@ -19,14 +19,20 @@ public class TemplateContractController {
 
     private final TemplateContractService service;
     private final SceneTemplateService templates;
+    private final SceneTemplateGenerator generator;
+    private final SceneRerenderService rerender;
     private final TemplateRegistry registry;
 
     public TemplateContractController(TemplateContractService service, SceneTemplateService templates,
-            TemplateRegistry registry) {
+            SceneTemplateGenerator generator, SceneRerenderService rerender, TemplateRegistry registry) {
         this.service = service;
         this.templates = templates;
+        this.generator = generator;
+        this.rerender = rerender;
         this.registry = registry;
     }
+
+    public record SceneRerenderRequest(String mode) { }
 
     /** regenerate=true 时忽略已有产物重新生成；默认复用同一批输入的冻结版本。 */
     public record SceneTemplateRequest(@jakarta.validation.constraints.NotBlank String sceneId, Boolean regenerate) { }
@@ -41,12 +47,43 @@ public class TemplateContractController {
             @RequestBody @jakarta.validation.Valid SceneTemplateRequest request) throws Exception {
         try {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                    .body(templates.generate(taskId, "default", boardId, request.sceneId(),
+                    .body(generator.generate(taskId, "default", boardId, request.sceneId(),
                             Boolean.TRUE.equals(request.regenerate())));
         } catch (IllegalStateException error) {
             return ResponseEntity.unprocessableEntity().cacheControl(CacheControl.noStore())
                     .body(SceneTemplateService.error("SCENE_TEMPLATE_FAILED", error.getMessage()));
         }
+    }
+
+    /**
+     * 只重渲一幕：默认 AUTO（有可用版本就复用，否则重新生成）。
+     * 模式只影响花不花钱，不改变质量门——重渲同样要过产物校验、质量门与审片。
+     */
+    @PostMapping("/storyboards/{boardId}/scenes/{sceneId}:rerender")
+    public ResponseEntity<Object> rerenderScene(@PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId,
+            @PathVariable @Pattern(regexp = ID) String sceneId,
+            @RequestBody(required = false) SceneRerenderRequest request) {
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .body(rerender.rerender(taskId, "default", boardId, sceneId,
+                            request == null ? null : request.mode()));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return ResponseEntity.unprocessableEntity().cacheControl(CacheControl.noStore())
+                    .body(SceneTemplateService.error("SCENE_RERENDER_FAILED", error.getMessage()));
+        } catch (Exception error) {
+            return ResponseEntity.internalServerError().cacheControl(CacheControl.noStore())
+                    .body(SceneTemplateService.error("SCENE_RERENDER_FAILED", "重渲失败，请稍后重试"));
+        }
+    }
+
+    /** 按幕费用与耗时：模板版本与 Agent 步骤合并统计，界面据此显示「这一幕花了多少」。 */
+    @GetMapping("/storyboards/{boardId}/scenes:usage")
+    public ResponseEntity<java.util.List<SceneRerenderService.SceneCost>> sceneUsage(
+            @PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(rerender.costs(taskId, "default", boardId));
     }
 
     /** 每一幕的模板状态与原因，界面据此显示「可用 / 待确认 / 已停用 / 失败」。 */

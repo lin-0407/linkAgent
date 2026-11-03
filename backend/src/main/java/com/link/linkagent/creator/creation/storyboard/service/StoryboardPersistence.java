@@ -32,6 +32,11 @@ public class StoryboardPersistence {
     private final CreationAssetService assets;private final StoryboardCodec codec;private final ObjectMapper json;
     private final CreationBillingProperties prices;private final StoryboardTextGenerator generator;
     private final BillingExchangeRate rates;
+    /** 逐幕 Agent 的实际调用上限；关闭时退回一次性生成，一次调用一笔预留。 */
+    @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.enabled:true}")
+    private boolean agentEnabled = true;
+    @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.max-calls:32}")
+    private int agentMaxCalls = 32;
     /** 测试和旧调用入口：汇率取部署配置值。 */
     public StoryboardPersistence(StoryboardMapper mapper,MediaUploadMapper media,CreatorTaskMapper tasks,CreationRuntimeMapper runs,
             CreationWorkspaceMapper workspace,CreationRuntimeService runtime,CreationAssetService assets,StoryboardCodec codec,
@@ -128,6 +133,8 @@ public class StoryboardPersistence {
         return Map.of("workspaceRevision",input.expectedWorkspaceRevision(),"model",price.path("model").asText(),
                 "estimatedMaxAdditionalCostCny",price.path("reservationCny").decimalValue(),
                 "inputTokenUpperBound",price.path("inputTokenUpperBound").asInt(),"maxOutputTokens",4096,
+                "maxCalls",price.path("maxCalls").asInt(1),
+                "reservationPerCallCny",price.path("reservationPerCallCny").decimalValue(),
                 "basis","CONFIGURED_ESTIMATE");
     }
     private ObjectNode preparationRequest(Brief brief,List<Asset> frozen) {
@@ -139,12 +146,21 @@ public class StoryboardPersistence {
         int inputUpper=StoryboardWorker.prompt(context).getBytes(StandardCharsets.UTF_8).length
                 +codec.write(context).getBytes(StandardCharsets.UTF_8).length+4096;
         BigDecimal rate=rates.current().usdToCny();
-        BigDecimal reservation=prices.getTextInputUsdPerMillionTokens().multiply(BigDecimal.valueOf(inputUpper))
+        BigDecimal perCall=prices.getTextInputUsdPerMillionTokens().multiply(BigDecimal.valueOf(inputUpper))
                 .add(prices.getTextOutputUsdPerMillionTokens().multiply(BigDecimal.valueOf(4096)))
                 .multiply(rate).divide(new BigDecimal("1000000"),6,RoundingMode.CEILING)
                 .max(new BigDecimal("0.000001"));
+        // 逐幕生成是多次计费调用：授权必须覆盖最坏情况（大纲、每一幕、修复轮次），
+        // 实际结算按每次真实 token 扣，未用完的预留随运行关闭释放。
+        // 按目标时长估一个足够但不过分的调用数：幕数 + 大纲 + 修复余量。
+        // 固定按配置上限预留会把 10 秒的视频也占掉 32 次调用的预算，初稿会因为「估算过高」被挡住。
+        long targetMs = codec.read(brief.documentJson()).path("targetDurationMs").asLong(30000);
+        int estimatedScenes = (int) Math.max(3, Math.min(12, Math.ceil(targetMs / 1000.0 / 5.0)));
+        // 逐幕 + 重试余量：幕数 × 2 + 4，既覆盖「每幕一次重写」，也不会为短视频预留过多。
+        int maxCalls = agentEnabled ? Math.max(4, Math.min(agentMaxCalls, estimatedScenes * 2 + 4)) : 1;
+        BigDecimal reservation = perCall.multiply(BigDecimal.valueOf(maxCalls));
         var textConfiguration=generator.configuration();
-        request.putObject("price").put("model",textConfiguration.modelName()).put("textConfigurationFingerprint",textConfiguration.fingerprint()).put("usdToCny",rate).put("inputUsdPerMillion",prices.getTextInputUsdPerMillionTokens()).put("outputUsdPerMillion",prices.getTextOutputUsdPerMillionTokens()).put("maxOutputTokens",4096).put("inputTokenUpperBound",inputUpper).put("reservationCny",reservation).put("basis","CONFIGURED_ESTIMATE");
+        request.putObject("price").put("model",textConfiguration.modelName()).put("textConfigurationFingerprint",textConfiguration.fingerprint()).put("usdToCny",rate).put("inputUsdPerMillion",prices.getTextInputUsdPerMillionTokens()).put("outputUsdPerMillion",prices.getTextOutputUsdPerMillionTokens()).put("maxOutputTokens",4096).put("inputTokenUpperBound",inputUpper).put("maxCalls",maxCalls).put("reservationPerCallCny",perCall).put("reservationCny",reservation).put("basis","CONFIGURED_ESTIMATE");
         String payload=codec.write(request);if(payload.getBytes(StandardCharsets.UTF_8).length>60*1024)throw conflict("本次材料与素材元数据过多，请缩小准备范围");
         return request;
     }
