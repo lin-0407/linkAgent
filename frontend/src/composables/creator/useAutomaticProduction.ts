@@ -33,6 +33,10 @@ const subtitleSize = ref(30)
 /** 画面风格同样是渲染设置：换风格只影响下一次生成，不动简报与故事板。 */
 const styleId = ref('tech-dark')
 const stylePrompt = ref('')
+/** 覆盖项单独存：预设决定整体皮肤，这三个值决定「这一条看起来像不像自己的」。 */
+const styleAccent = ref<string | null>(null)
+const styleRadius = ref<number | null>(null)
+const styleGrid = ref<number | null>(null)
 const styleOptions = ref<{ id: string; label: string; summary: string }[]>([])
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 const active = (status: string) => ['ACTIVE', 'CANCEL_REQUESTED'].includes(status)
@@ -165,6 +169,9 @@ export function useAutomaticProduction(
       if (Number(result[0]?.subtitleSize)) subtitleSize.value = Number(result[0].subtitleSize)
       if (result[0]?.visualStyle) styleId.value = String(result[0].visualStyle)
       stylePrompt.value = result[0]?.visualStylePrompt ? String(result[0].visualStylePrompt) : ''
+      styleAccent.value = result[0]?.visualAccent ? String(result[0].visualAccent) : null
+      styleRadius.value = typeof result[0]?.visualRadius === 'number' ? Number(result[0].visualRadius) : null
+      styleGrid.value = typeof result[0]?.visualGrid === 'number' ? Number(result[0].visualGrid) : null
       // 风格列表由后端提供，控制台不写死；失败不影响主流程。
       if (!styleOptions.value.length)
         void api
@@ -455,7 +462,13 @@ export function useAutomaticProduction(
       if (styleOptions.value.length) return
       styleOptions.value = await api.listStyles(task)
     }, '画面风格列表加载失败')
-  const saveStyle = (nextId: string, nextPrompt: string) =>
+  const saveStyle = (
+    nextId: string,
+    nextPrompt: string,
+    accent: string | null = styleAccent.value,
+    radius: number | null = styleRadius.value,
+    grid: number | null = styleGrid.value,
+  ) =>
     perform(async (task, check) => {
       const snapshot = await api.readRuntime(task)
       check()
@@ -464,12 +477,18 @@ export function useAutomaticProduction(
         snapshot.workspaceRevision,
         nextId,
         nextPrompt.trim() || null,
+        accent,
+        radius,
+        grid,
       )
       check()
       runtime.value = updated
       styleId.value = String(updated.visualStyle ?? nextId)
       stylePrompt.value = updated.visualStylePrompt ? String(updated.visualStylePrompt) : ''
-      notice.value = '画面风格已更新，下次生成会按新风格渲染，故事板不受影响'
+      styleAccent.value = updated.visualAccent ? String(updated.visualAccent) : null
+      styleRadius.value = typeof updated.visualRadius === 'number' ? Number(updated.visualRadius) : null
+      styleGrid.value = typeof updated.visualGrid === 'number' ? Number(updated.visualGrid) : null
+      notice.value = '画面风格已更新；已生成的动画不会自动套用新皮肤，需要重渲或重新生成'
     }, '画面风格保存失败')
   const checkTiming = () =>
     perform(async (task, check) => {
@@ -668,6 +687,9 @@ export function useAutomaticProduction(
     subtitleSize,
     styleId,
     stylePrompt,
+    styleAccent,
+    styleRadius,
+    styleGrid,
     styleOptions,
     loadStyles,
     saveStyle,

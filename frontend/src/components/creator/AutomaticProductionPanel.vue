@@ -6,13 +6,15 @@ import CreationSceneEditor from './CreationSceneEditor.vue'
 import CreationVersionCompare from './CreationVersionCompare.vue'
 import CreatorStageState from './CreatorStageState.vue'
 import type { CreationAsset, Scene, AudioBed, Execution } from '@/types/creationProduction'
-import type { SceneTemplateView } from '@/api/creationProduction'
+import type { SceneTemplateView, SceneCost } from '@/api/creationProduction'
 import {
   creationKey,
   assetDeletionImpact,
   deleteReadyAsset,
   readSceneTemplates,
+  readSceneCosts,
   generateSceneTemplate,
+  rerenderScene,
   confirmSceneTemplate,
   disableSceneTemplate,
   enableSceneTemplate,
@@ -64,9 +66,30 @@ const {
   subtitleSize,
   styleId,
   stylePrompt,
+  styleAccent,
+  styleRadius,
+  styleGrid,
   styleOptions,
 } = p
 const library = p.library
+// 风格三项覆盖：输入先落在本地草稿，点「应用」才写库，避免拖滑块时每一下都发请求。
+const accentDraft = ref(styleAccent.value ?? '')
+const radiusDraft = ref(styleRadius.value ?? 10)
+const gridDraft = ref(styleGrid.value ?? 0.06)
+watch([styleAccent, styleRadius, styleGrid], ([accent, radius, grid]) => {
+  accentDraft.value = accent ?? ''
+  radiusDraft.value = radius ?? 10
+  gridDraft.value = grid ?? 0.06
+})
+const stylePreviewVars = computed(() => ({
+  '--preview-accent': accentDraft.value || '#f0c56d',
+  '--preview-radius': `${radiusDraft.value}px`,
+  '--preview-grid-alpha': String(gridDraft.value),
+}))
+const applyStyleOverrides = () =>
+  p.saveStyle(styleId.value, stylePrompt.value, accentDraft.value || null, radiusDraft.value, gridDraft.value)
+const resetStyleOverrides = () =>
+  p.saveStyle(styleId.value, stylePrompt.value, null, null, null)
 const uploadKind = ref<CreationAsset['kind']>('IMAGE'),
   fileInput = ref<HTMLInputElement | null>(null)
 const showBrief = ref(false)
@@ -77,6 +100,7 @@ watch(timing, (value) => {
 const sceneDrawerOpen = ref(false)
 // 逐幕的代码动画：状态从服务端读，操作只发一次请求，不做本地推测。
 const sceneTemplates = ref<SceneTemplateView[]>([])
+const sceneCosts = ref<SceneCost[]>([])
 const templateBusyScene = ref<string | null>(null)
 const templateError = ref('')
 const templateHint = computed(() => {
@@ -95,21 +119,28 @@ const templateOf = (sceneId: string) => {
     rows[0]
   )
 }
+const sceneCostOf = (sceneId: string) => sceneCosts.value.find((row) => row.sceneId === sceneId) ?? null
 async function refreshSceneTemplates() {
   const task = selectedTaskId.value
   const current = board.value
   if (!sceneDrawerOpen.value || !current) {
     sceneTemplates.value = []
+    sceneCosts.value = []
     return
   }
   try {
-    const rows = await readSceneTemplates(task, current.storyboardId)
+    const [rows, costs] = await Promise.all([
+      readSceneTemplates(task, current.storyboardId),
+      readSceneCosts(task, current.storyboardId).catch(() => [] as SceneCost[]),
+    ])
     if (task === selectedTaskId.value && current.storyboardId === board.value?.storyboardId) {
       sceneTemplates.value = rows
+      sceneCosts.value = costs
     }
   } catch {
     // 读不到状态不该挡住场景编辑：模板区块显示「未生成」即可。
     sceneTemplates.value = []
+    sceneCosts.value = []
   }
 }
 watch(
@@ -118,7 +149,7 @@ watch(
     void refreshSceneTemplates()
   },
 )
-async function runSceneTemplate(sceneId: string, action: 'generate' | 'confirm' | 'disable' | 'enable') {
+async function runSceneTemplate(sceneId: string, action: 'generate' | 'rerender' | 'confirm' | 'disable' | 'enable') {
   const current = board.value
   if (!current || templateHint.value) return
   const row = templateOf(sceneId)
@@ -127,6 +158,8 @@ async function runSceneTemplate(sceneId: string, action: 'generate' | 'confirm' 
   try {
     if (action === 'generate') {
       await generateSceneTemplate(selectedTaskId.value, current.storyboardId, sceneId, Boolean(row))
+    } else if (action === 'rerender') {
+      await rerenderScene(selectedTaskId.value, current.storyboardId, sceneId, 'AUTO')
     } else if (row) {
       if (action === 'confirm') await confirmSceneTemplate(selectedTaskId.value, current.storyboardId, row.templateId)
       if (action === 'disable') await disableSceneTemplate(selectedTaskId.value, current.storyboardId, row.templateId)
@@ -1139,7 +1172,7 @@ function refresh() {
             >画面风格<select
               :value="styleId"
               :disabled="busy"
-              @change="p.saveStyle(($event.target as HTMLSelectElement).value, stylePrompt)"
+              @change="p.saveStyle(($event.target as HTMLSelectElement).value, stylePrompt, accentDraft || null, radiusDraft, gridDraft)"
             >
               <option v-for="option in styleOptions" :key="option.id" :value="option.id">
                 {{ option.label }}
@@ -1154,10 +1187,40 @@ function refresh() {
               maxlength="500"
               placeholder="可选，例如：网格更明显一些，少用圆角"
               :disabled="busy"
-              @change="p.saveStyle(styleId, ($event.target as HTMLInputElement).value)"
+              @change="p.saveStyle(styleId, ($event.target as HTMLInputElement).value, accentDraft || null, radiusDraft, gridDraft)"
             />
-            <span>会叠加在所选风格之上，只在生成新画面时生效。</span>
+            <span>文字描述与下面的三项覆盖会一起生效；只影响新生成或重渲的画面。</span>
           </label>
+          <div class="auto-style-editor" aria-label="画面风格细节">
+            <div class="auto-style-preview" :style="stylePreviewVars">
+              <span class="auto-style-preview__tag">实时预览</span>
+              <div class="auto-style-preview__panel">
+                <span class="auto-style-preview__chip">当前</span>
+                <strong>这期视频要讲的机制</strong>
+                <small>强调色、圆角与网格只改皮肤，不改结构</small>
+              </div>
+            </div>
+            <div class="auto-style-controls">
+              <label class="auto-style-color"
+                >强调色
+                <input v-model="accentDraft" type="color" :disabled="busy" aria-label="强调色" />
+                <button type="button" :disabled="busy || !accentDraft" @click="accentDraft = ''">跟随预设</button>
+              </label>
+              <label
+                >圆角 <output>{{ radiusDraft }}px</output>
+                <input v-model.number="radiusDraft" type="range" min="0" max="24" step="1" :disabled="busy" />
+              </label>
+              <label
+                >网格 <output>{{ Math.round(gridDraft * 100) }}%</output>
+                <input v-model.number="gridDraft" type="range" min="0" max="0.4" step="0.02" :disabled="busy" />
+              </label>
+              <div class="auto-style-actions">
+                <button type="button" :disabled="busy" @click="applyStyleOverrides">应用风格</button>
+                <button type="button" :disabled="busy" @click="resetStyleOverrides">恢复预设</button>
+                <small>改动会让已生成的动画需要重渲才会套用新皮肤。</small>
+              </div>
+            </div>
+          </div>
           <div class="studio-monitor-heading"><strong>制作进度</strong></div>
           <section
             v-if="board || executions.length || preparation"
@@ -1522,6 +1585,7 @@ function refresh() {
               @move="move(index, $event)"
               @remove="remove(index)"
               @subtitle="p.importSrt(scene.id, $event)"
+              :template-cost="sceneCostOf(scene.id)"
               @template="runSceneTemplate(scene.id, $event)"
             />
           </div>

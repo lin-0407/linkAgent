@@ -22,6 +22,9 @@ export type Runtime = {
   subtitleSize?: number | null
   visualStyle?: string | null
   visualStylePrompt?: string | null
+  visualAccent?: string | null
+  visualRadius?: number | null
+  visualGrid?: number | null
 }
 export type AudioBed = {
   assetId: string

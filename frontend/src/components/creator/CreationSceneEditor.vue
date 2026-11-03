@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { readAssetUrl } from '@/api/creationProduction'
-import type { SceneTemplateView } from '@/api/creationProduction'
+import type { SceneTemplateView, SceneCost } from '@/api/creationProduction'
 import { errorText } from '@/utils/error'
 import type { Scene, CreationAsset, SignedRead } from '@/types/creationProduction'
 
@@ -16,10 +16,12 @@ const props = defineProps<{
   boardId?: string | null
   template?: SceneTemplateView | null
   templateBusy?: boolean
+  /** 这一幕累计花掉的模型费用与版本数，由服务端按幕汇总。 */
+  templateCost?: SceneCost | null
   /** 生成前必须先解决的问题（例如故事板未保存），由父组件给出原因。 */
   templateHint?: string
 }>()
-const emit = defineEmits<{ change: []; audio: []; move: [direction: number]; remove: []; subtitle: [file: File]; template: [action: 'generate' | 'confirm' | 'disable' | 'enable'] }>()
+const emit = defineEmits<{ change: []; audio: []; move: [direction: number]; remove: []; subtitle: [file: File]; template: [action: 'generate' | 'rerender' | 'confirm' | 'disable' | 'enable'] }>()
 const visual = computed(() => props.assets.find(a => a.assetId === scene.value.visualAssetId))
 const media = ref<HTMLVideoElement | null>(null), read = ref<SignedRead | null>(null), previewError = ref('')
 const body = computed({ get: () => scene.value.body.join('\n'), set: (value: string) => { scene.value.body = value.split('\n').map(s => s.trim()).filter(Boolean);emit('change') } })
@@ -116,9 +118,18 @@ const templateDetail = computed(() => {
   if (row.failureMessage) return row.failureMessage
   if (issues.length) return issues.slice(0, 2).join('；')
   if (row.status !== 'DISABLED' && row.durationMs) {
-    return `${row.frameCount} 帧 · ${(row.elapsedMs / 1000).toFixed(0)} 秒 · ${row.attempts} 轮`
+    const parts = [`${row.frameCount} 帧`, `${(row.elapsedMs / 1000).toFixed(0)} 秒`, `${row.attempts} 轮`]
+    if (row.generationMode === 'AGENT') parts.push(`Agent ${row.agentRounds} 轮决策`)
+    if (row.costCny > 0) parts.push(`本版 ¥${row.costCny.toFixed(2)}`)
+    return parts.join(' · ')
   }
   return ''
+})
+/** 按幕累计：重试与多版本都算在这一幕上，避免「只看到一个版本就以为只花了一次」。 */
+const templateSpend = computed(() => {
+  const cost = props.templateCost
+  if (!cost || cost.costCny <= 0) return ''
+  return `本幕累计 ¥${cost.costCny.toFixed(2)} · ${cost.versions} 个版本 · ${Math.round(cost.elapsedMs / 1000)} 秒`
 })
 const templateBlocked = computed(() => props.disabled || props.templateBusy || Boolean(props.templateHint))
 onBeforeUnmount(() => { generation++ })
@@ -155,11 +166,20 @@ onBeforeUnmount(() => { generation++ })
         <strong>代码动画</strong>
         <span :class="['scene-template-tone', templateTone]">{{ templateLabel }}</span>
         <small v-if="templateDetail">{{ templateDetail }}</small>
+        <small v-if="templateSpend">{{ templateSpend }}</small>
         <small v-if="templateHint">{{ templateHint }}</small>
       </div>
       <div class="scene-template-actions">
         <button type="button" :disabled="templateBlocked" @click="emit('template', 'generate')">
           {{ template && template.currentRevision && template.status !== 'DISABLED' ? '重新生成' : '生成动画' }}
+        </button>
+        <button
+          v-if="template && !['FAILED', 'GENERATING', 'DISABLED'].includes(template.status)"
+          type="button"
+          :disabled="templateBlocked"
+          @click="emit('template', 'rerender')"
+        >
+          只重渲这一幕
         </button>
         <button
           v-if="template && template.status === 'WARNING' || template && template.status === 'GENERATED'"

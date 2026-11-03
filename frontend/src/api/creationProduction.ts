@@ -172,11 +172,17 @@ export const updateStyle = (
   revision: number,
   styleId: string,
   stylePrompt: string | null,
+  accent?: string | null,
+  radius?: number | null,
+  grid?: number | null,
 ) =>
   patch<Runtime>(`${root(task)}/style`, {
     expectedWorkspaceRevision: revision,
     styleId,
     stylePrompt,
+    accent: accent ?? null,
+    radius: radius ?? null,
+    grid: grid ?? null,
   })
 export const updateSubtitle = (task: string, revision: number, size: number) =>
   patch<Runtime>(`${root(task)}/subtitle`, {
@@ -263,6 +269,9 @@ export type SceneTemplateView = {
   failureCode: string | null
   failureMessage: string | null
   createTime: string | null
+  generationMode: string
+  agentRounds: number
+  costCny: number
 }
 export type SceneTemplateResult = {
   sceneId: string
@@ -282,6 +291,9 @@ export type SceneTemplateResult = {
   qualityIssues: string[]
   reason: string | null
   reused: boolean
+  generationMode: string
+  agentRounds: number
+  costCny: number
 }
 export const readSceneTemplates = (task: string, board: string) =>
   get<SceneTemplateView[]>(`${root(task)}/storyboards/${id(board)}/scene-templates`)
@@ -294,3 +306,31 @@ export const disableSceneTemplate = (task: string, board: string, templateId: st
   post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:disable`)
 export const enableSceneTemplate = (task: string, board: string, templateId: string) =>
   post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:enable`)
+
+/** 只管一幕的重渲结果：mode 决定复用、按冻结 HTML 重渲还是重新生成。 */
+export type SceneRerenderResult = {
+  sceneId: string
+  mode: string
+  templateId: string
+  status: string
+  bound: boolean
+  reused: boolean
+  videoUrl: string | null
+  expiresAt: string | null
+  costCny: number
+  attempts: number
+  elapsedMs: number
+  note: string | null
+}
+export type SceneCost = {
+  sceneId: string
+  versions: number
+  promptTokens: number
+  completionTokens: number
+  costCny: number
+  elapsedMs: number
+}
+export const rerenderScene = (task: string, board: string, sceneId: string, mode = 'AUTO') =>
+  post<SceneRerenderResult>(`${root(task)}/storyboards/${id(board)}/scenes/${id(sceneId)}:rerender`, { mode })
+export const readSceneCosts = (task: string, board: string) =>
+  get<SceneCost[]>(`${root(task)}/storyboards/${id(board)}/scenes:usage`)
