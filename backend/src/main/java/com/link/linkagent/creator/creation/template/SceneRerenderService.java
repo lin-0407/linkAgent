@@ -14,14 +14,16 @@ import java.util.Map;
 /**
  * 只重渲一幕：复用已有版本与环境，不重新调用模型。
  *
- * <p>三种模式，区别只在「花不花钱」：
+ * <p>四种模式，区别只在「花不花钱」：
  * <ul>
- *   <li>REUSE：当前版本仍与这一幕对得上，直接返回，不渲染；</li>
- *   <li>REBUILD：拿版本里冻结的 HTML 重新渲染，不调用模型；只有依赖或渲染器变了才有意义；</li>
+ *   <li>REUSE：当前版本只要对得上这一幕就直接返回，连规格都不比；</li>
+ *   <li>AUTO：先比规格（HTML + 依赖 + 渲染器 + 画幅帧长 + 当前风格），匹配就复用，
+ *       不匹配就按冻结 HTML 重渲；没有历史版本才交给 Agent 重新生成。</li>
+ *   <li>REBUILD：等价于 AUTO 的「不比当前版本、直接按冻结 HTML 重渲」；</li>
  *   <li>REGENERATE：让 Agent 重新写一版，会花钱，也会重新过质量门与审片。</li>
  * </ul>
  *
- * <p>REBUILD 与 REGENERATE 都走同一条产物校验与质量门；「只重渲一幕」不代表可以跳过检查。
+ * <p>AUTO / REBUILD / REGENERATE 都走同一条产物校验与质量门；「只重渲一幕」不代表可以跳过检查。
  * 整片最终质量门仍在整片渲染时执行，这里不会替它下结论。
  */
 @Service
@@ -54,9 +56,10 @@ public class SceneRerenderService {
         Mode mode = parse(requestedMode);
         var preparation = templates.prepare(task, owner, boardId, sceneId);
         var current = current(task, owner, boardId, sceneId, preparation.frames());
-        if (mode == Mode.REUSE || (mode == Mode.AUTO && current != null))
-            return reuse(task, owner, sceneId, current);
-        if (mode == Mode.REBUILD) {
+        // 只有明确要求 REUSE 才无条件返回。AUTO 必须走一遍规格比较：
+        // 「有当前版本」不等于「当前版本还符合现在的风格与依赖」，否则按钮点了等于没点。
+        if (mode == Mode.REUSE) return reuse(task, owner, sceneId, current);
+        if (mode == Mode.REBUILD || mode == Mode.AUTO) {
             var snapshot = latestWithHtml(task, owner, boardId, sceneId, preparation.frames());
             if (snapshot == null) return regenerate(task, owner, boardId, sceneId,
                     "没有可复用的历史版本，改为重新生成");
@@ -85,9 +88,15 @@ public class SceneRerenderService {
 
     private Result regenerate(String task, String owner, String boardId, String sceneId, String note) throws Exception {
         var result = generator.generate(task, owner, boardId, sceneId, true);
-        return new Result(result.sceneId(), Mode.REGENERATE.name(), result.templateId(), result.status(),
+        // mode 必须描述「实际发生了什么」：Agent 命中同一份输入的冻结版本时会直接复用，
+        // 这时报 REGENERATE 会让界面显示「重新生成」，与「没花钱、没渲染」的事实相反。
+        String actualMode = result.reused() ? Mode.REUSE.name() : Mode.REGENERATE.name();
+        String actualNote = note != null ? note
+                : result.reused() ? "同一批输入的动画已经存在，直接复用，未调用模型"
+                : "重新生成，已重新过质量门与审片";
+        return new Result(result.sceneId(), actualMode, result.templateId(), result.status(),
                 result.bound(), result.reused(), result.videoUrl(), result.expiresAt(), result.costCny(),
-                result.attempts(), result.elapsedMs(), note == null ? "重新生成，已重新过质量门与审片" : note);
+                result.attempts(), result.elapsedMs(), actualNote);
     }
 
     private Result reuse(String task, String owner, String sceneId, CreationTemplate row) {
@@ -140,12 +149,12 @@ public class SceneRerenderService {
             money.merge(row.sceneId(), row.costCny(), BigDecimal::add);
         }
         for (SceneUsage row : usage.agentUsage(task, owner)) {
-            // 只统计这个故事的幕：agent 步骤没有 storyboard_id，用模板行里出现过的 scene 过滤。
+            // agent 步骤没有 storyboard_id，用模板行里出现过的 scene 过滤，避免串到别的故事板。
             if (!counters.containsKey(row.sceneId())) continue;
             var value = counters.get(row.sceneId());
             value[1] += row.promptTokens();
             value[2] += row.completionTokens();
-            value[4] += row.elapsedMs();
+            // 耗时不再相加：模板行的 elapsed 已经是整轮墙钟（含渲染），再加一次模型耗时会翻倍。
             money.merge(row.sceneId(), row.costCny(), BigDecimal::add);
         }
         List<SceneCost> result = new ArrayList<>();

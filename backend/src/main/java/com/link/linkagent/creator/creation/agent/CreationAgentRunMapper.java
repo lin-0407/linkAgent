@@ -64,15 +64,22 @@ public interface CreationAgentRunMapper {
 
     /**
      * 按幕汇总模板与 Agent 步骤的用量：同一幕重试多次会累加，界面看到的是这一幕真实花掉的钱。
-     * 费用是配置单价折算值，不是供应商账单；未知 token 的调用按 0 计但 attempts 仍会增加。
+     *
+     * <p>分工必须固定，否则会漏算或翻倍：
+     * <ul>
+     *   <li>模板行负责「这一幕有哪些版本」——所有生成模式都算，否则纯 Agent 生成的幕根本不出现在列表里；</li>
+     *   <li>token 与费用只取 LOOP 行。AGENT 行的钱记在 {@code creator_creation_agent_step}，
+     *       这里再加一次就是重复计费（Agent 每轮、包括被拒绝的尝试，都已经记在步骤上）。</li>
+     * </ul>
      */
     @Select("""
-        SELECT scene_id, COUNT(*) versions, COALESCE(SUM(prompt_tokens),0) prompt_tokens,
-               COALESCE(SUM(completion_tokens),0) completion_tokens,
-               COALESCE(SUM(llm_cost_cny),0) cost_cny, COALESCE(SUM(elapsed_ms),0) elapsed_ms
+        SELECT scene_id, COUNT(*) versions,
+               COALESCE(SUM(CASE WHEN generation_mode='LOOP' THEN prompt_tokens ELSE 0 END),0) prompt_tokens,
+               COALESCE(SUM(CASE WHEN generation_mode='LOOP' THEN completion_tokens ELSE 0 END),0) completion_tokens,
+               COALESCE(SUM(CASE WHEN generation_mode='LOOP' THEN llm_cost_cny ELSE 0 END),0) cost_cny,
+               COALESCE(SUM(elapsed_ms),0) elapsed_ms
         FROM creator_creation_template
         WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND storyboard_id=#{storyboardId}
-          AND generation_mode='LOOP'
         GROUP BY scene_id
         """)
     List<SceneUsage> templateUsage(@Param("taskId") String taskId, @Param("ownerId") String ownerId,

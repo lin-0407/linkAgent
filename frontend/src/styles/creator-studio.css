@@ -5541,14 +5541,17 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
   color: #8a7442;
 }
 
-/* 画面风格：三项覆盖 + 实时预览。预览只用 CSS 变量，不发请求。 */
+/* 画面风格：三项覆盖 + 实时预览。预览只用 CSS 变量，不发请求。
+   这块永远落在 320px 侧栏里，所以固定单列；写死两列会让第二列宽度算成 0，
+   控件被推到视口外——类型检查看不出来，只有真的渲染才会暴露。 */
 .auto-style-editor {
   display: grid;
-  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   align-items: stretch;
+  min-width: 0;
   margin: 4px 0 8px;
-  padding: 14px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--surface-soft, #f7f8fa);
@@ -5558,8 +5561,8 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 132px;
-  padding: 12px;
+  min-height: 108px;
+  padding: 10px;
   border-radius: var(--preview-radius, 10px);
   background:
     linear-gradient(rgba(255, 255, 255, var(--preview-grid-alpha, 0.06)) 1px, transparent 1px) 0 0 / 16px 16px,
@@ -5569,23 +5572,25 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
 }
 .auto-style-preview__tag {
   position: absolute;
-  top: 8px;
-  left: 10px;
+  top: 6px;
+  left: 8px;
   font-size: var(--fs-xs);
   color: #9fb0c0;
 }
 .auto-style-preview__panel {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
-  padding: 14px;
+  min-width: 0;
+  padding: 12px;
   border: 1px solid color-mix(in srgb, var(--preview-accent, #f0c56d) 45%, transparent);
   border-radius: var(--preview-radius, 10px);
   background: rgba(23, 33, 44, 0.92);
   color: #eef3f8;
+  overflow-wrap: anywhere;
 }
-.auto-style-preview__panel strong { font-size: 15px; line-height: 1.35; }
-.auto-style-preview__panel small { color: #a9b8c6; font-size: 12px; }
+.auto-style-preview__panel strong { font-size: 14px; line-height: 1.35; }
+.auto-style-preview__panel small { color: #a9b8c6; font-size: 11px; line-height: 1.4; }
 .auto-style-preview__chip {
   justify-self: start;
   padding: 2px 8px;
@@ -5594,28 +5599,31 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
   color: var(--preview-accent, #f0c56d);
   font-size: 12px;
 }
-.auto-style-controls { display: grid; gap: 10px; align-content: start; }
+.auto-style-controls { display: grid; gap: 10px; align-content: start; min-width: 0; }
+/* 标签与数值一行，滑块单独占满下一行：320px 里三列并排一定溢出。 */
 .auto-style-controls > label {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
   align-items: center;
+  min-width: 0;
   font-size: var(--fs-sm);
 }
+.auto-style-controls > label > input[type='range'] { grid-column: 1 / -1; }
+.auto-style-controls > label.auto-style-color {
+  grid-template-columns: minmax(48px, 1fr) auto auto;
+}
 .auto-style-controls > label > span,
-.auto-style-controls output { color: var(--muted); font-size: var(--fs-xs); }
-.auto-style-controls input[type='range'] { width: 100%; }
+.auto-style-controls output { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.auto-style-controls input[type='range'] { width: 100%; margin: 0; }
 .auto-style-color input[type='color'] {
-  width: 44px;
-  height: 30px;
+  width: 40px;
+  height: 28px;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--r-xs);
   background: var(--surface, #fff);
 }
-.auto-style-color button { padding: 5px 8px; font-size: var(--fs-xs); }
-.auto-style-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.auto-style-actions small { color: var(--muted); font-size: var(--fs-xs); }
-@media (max-width: 720px) {
-  .auto-style-editor { grid-template-columns: 1fr; }
-}
+.auto-style-color button { padding: 4px 8px; font-size: var(--fs-xs); white-space: nowrap; }
+.auto-style-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.auto-style-actions small { flex-basis: 100%; color: var(--muted); font-size: var(--fs-xs); }

@@ -252,6 +252,23 @@ docker compose up -d backend frontend
     列必须 128；建表时用了 64 会以 `Data too long` 直接 500，而且只在第一次真正生成时暴露。
 26. **Agent 版本的成本要回填到选中版本**：模板行本身只记状态，若不回填 `llm_cost_cny/agent_rounds`，
     列表会显示「这一版 0 元」，与按幕汇总对不上。回填后按幕汇总只累加 Agent 步骤，不重复加模板行。
+27. **record 装不下模型的重复键**：模型有时把同一字段输出两次（实测 `thought` 在同一份 JSON 里出现两遍），
+    record 没有 setter，Jackson 抛 `No fallback setter/field defined for creator property`，
+    整次生成直接失败，而且只在「模型恰好重复」时才复现。传给 `chatStructured` 的决策类型要用
+    可变 POJO + `@JsonIgnoreProperties(ignoreUnknown = true)`，让重复键按「后者覆盖」消化掉。
+28. **按幕费用只能有一个数据源**：模板行只负责「这一幕有哪些版本、几版」，token 与费用只取 `LOOP` 行；
+    `AGENT` 的钱在 `creator_creation_agent_step`。曾经的写法是「模板行只查 LOOP」，
+    结果纯 Agent 生成的幕连列表都进不去（`scene1_hook` 花了 0.0749 元但显示不出来）；
+    反过来如果两边都加，费用会翻倍。
+29. **重渲的 `mode` 要描述实际发生了什么**：`AUTO` / `REGENERATE` 只是请求意图，Agent 命中同一份输入的
+    冻结版本时会直接复用。返回 `REGENERATE + reused=true` 会让界面说「重新生成」，
+    而事实是没调模型、没花钱。`mode` 按 `reused` 归一，备注也换成对应文案。
+30. **`AUTO` 不等于「有版本就复用」**：只判 `current != null` 会让「只重渲这一幕」永远什么都不做。
+    正确语义是先比规格（HTML + 依赖 + 渲染器 + 画幅帧长 + 当前风格），不匹配才按冻结 HTML 重渲；
+    只有明确 `REUSE` 才无条件返回。
+31. **侧栏里写死两列会算出 0 宽**：`grid-template-columns: minmax(200px,260px) minmax(0,1fr)` 在 320px
+    侧栏里，第二列被算成 `0px`，控件宽度为 0、按钮被推到视口外（实测按钮右边界 1647 > 视口 1600）。
+    类型检查完全看不出来，只有真渲染才暴露。这块固定单列，控件改成「标签在上、滑块独占一行」。
 
 ---
 
@@ -311,6 +328,10 @@ fail-closed（报告解析不出即失败）、三段独立 deadline 并杀进�
 实测（`scene3_solution`，真实模型与侧车）：4 轮决策、1 个可用版本、第 1 版被对比度检查打回、
 第 2 版 `ACCEPTED`，费用 0.054536 元，用时约 54 秒；账本与 `scenes:usage` 数值一致。
 
+第二次在控制台点「生成动画」时失败了：模型把 `thought` 输出两次，`Decision` 是 record，
+Jackson 直接抛异常。改成 POJO 后可正常解析（见坑 27）。**这类问题只有真的点一遍才会遇到**，
+接口测通、单测通过都不代表模型不会换个形状回来。
+
 ### P1-2 故事板生成 Agent（已完成）
 
 一次性生成保留为 `creator.creation.storyboard.agent.enabled=false` 的部署开关。
@@ -362,9 +383,12 @@ fail-closed（报告解析不出即失败）、三段独立 deadline 并杀进�
 
 | 模式 | 行为 | 费用 |
 |---|---|---|
-| `REUSE` | 当前版本仍与时长匹配，直接返回 | 0 |
+| `REUSE` | 当前版本仍与时长匹配，直接返回（不比规格） | 0 |
+| `AUTO` | 先比规格，匹配就复用，不匹配按冻结 HTML 重渲；无历史版本才交给 Agent | 通常 0 |
 | `REBUILD` | 用版本里冻结的 HTML 重新渲染；依赖未变则直接复用 | 0（不调模型） |
-| `REGENERATE` | 重新走模板 Agent | 按 token 结算 |
+| `REGENERATE` | 重新走模板 Agent（命中冻结版本时同样会复用） | 按 token 结算 |
+
+返回值里的 `mode` 表示实际发生的事：`reused=true` 时一定是 `REUSE`，不会报成 `REGENERATE`。
 
 - 重渲同样要过产物校验、质量门与审片；「只重渲一幕」不代表可以跳过检查。
 - 只有 `ACCEPTED` 或已确认的新版本才替换当前版本；待确认版本不能把已接入的版本顶掉。
@@ -372,6 +396,9 @@ fail-closed（报告解析不出即失败）、三段独立 deadline 并杀进�
   Agent 模式下模板行不重复记 token，避免翻倍。
 - 整片最终质量门仍在整片渲染时执行，单幕重渲不替它下结论。
 - 实测：改风格后 `REBUILD` 一幕 18 秒、0 元、`ACCEPTED` 并替换当前版本；依赖未变时 0.2 秒返回复用。
+- 控制台实测：场景 1「生成动画」60.6 秒产出 `WARNING`（2 轮，审片指出字幕区遮挡与标签对比度），
+  卡片显示「待确认（有警告）」与「重新生成 / 只重渲这一幕 / 确认使用 / 停用」；
+  点「只重渲这一幕」返回 `AUTO + reused=true`，0 元，未重复渲染。
 
 ---
 
@@ -442,5 +469,11 @@ docker exec linkagent-mysql-1 sh -lc 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --de
 1. 用真实任务跑一遍逐幕故事板生成，记录调用次数、token、费用、失败幕；
 2. 跑一遍模板 Agent + 单幕重渲，确认 `scenes:usage` 与 `creator_creation_agent_run` 对得上；
 3. 跑完整 9 幕整片渲染与发布链路，确认单幕投影没有绕过整片质量门。
-已知未验证：浏览器里没有逐项点过新加的控件；长视频（>120s）的逐幕生成耗时与费用未实测。
+已知未验证：长视频（>120s）的逐幕生成耗时与费用未实测（67.7 秒那次是 12 次调用、¥0.0311，
+超过 2 分钟要按幕数线性外推，未实测）。
+
+控制台已在真实浏览器里点过（headless Edge + 真实登录态页面）：风格覆盖的预览、滑块、
+「应用风格」（PATCH 200、workspaceRevision 递增）、「恢复预设」、场景卡片的「生成动画」
+与「只重渲这一幕」都验证过；其中暴露并修掉了 4 个问题：侧栏两列布局把控件算成 0 宽、
+`Decision` 遇重复键整次失败、`mode` 与实际行为不符、AUTO 有版本就什么都不做、按幕费用漏算纯 Agent 幕。
 ```

@@ -86,7 +86,31 @@ public class SceneTemplateAgent {
     }
 
     /** 决策结构：字段都可空，由 action 决定哪些必填；严格 JSON 比自由文本更容易复用。 */
-    public record Decision(String action, String thought, String html, Integer version, String note) { }
+    /**
+     * 一回合的决策。这里故意不用 record：record 没有 setter，Jackson 遇到模型重复输出的
+     * 字段（真实发生过：thought 在同一份 JSON 里出现两次）会抛
+     * 「No fallback setter/field defined for creator property」，整次生成直接失败。
+     * 可变 POJO 让重复键按「后者覆盖」处理，只丢掉一个冗余字段，不影响这一轮。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public static class Decision {
+        private String action;
+        private String thought;
+        private String html;
+        private Integer version;
+        private String note;
+
+        public String getAction() { return action; }
+        public void setAction(String action) { this.action = action; }
+        public String getThought() { return thought; }
+        public void setThought(String thought) { this.thought = thought; }
+        public String getHtml() { return html; }
+        public void setHtml(String html) { this.html = html; }
+        public Integer getVersion() { return version; }
+        public void setVersion(Integer version) { this.version = version; }
+        public String getNote() { return note; }
+        public void setNote(String note) { this.note = note; }
+    }
 
     /** Agent 没有产出任何合格版本：交给上层决定是否回退固定循环。 */
     public static class NoCandidate extends RuntimeException {
@@ -133,13 +157,13 @@ public class SceneTemplateAgent {
                 Decision decision = call.entity();
                 Usage usage = session.usage(call.promptTokens(), call.completionTokens(),
                         call.elapsedMs() == null ? 0 : call.elapsedMs());
-                if (decision == null || decision.action() == null || decision.action().isBlank()) {
+                if (decision == null || decision.getAction() == null || decision.getAction().isBlank()) {
                     session.step(CreationAgentModels.Action.STOP, "FAILED", "模型没有给出可执行的动作", null, usage);
                     stopReason = "NO_ACTION";
                     status = CreationAgentModels.Status.FAILED;
                     break;
                 }
-                String action = decision.action().strip().toUpperCase(java.util.Locale.ROOT);
+                String action = decision.getAction().strip().toUpperCase(java.util.Locale.ROOT);
                 switch (action) {
                     case "READ_CONTRACT" -> {
                         contract = preparation.contract().toString();
@@ -149,13 +173,13 @@ public class SceneTemplateAgent {
                                 "读取本幕契约", java.util.Map.of("chars", contract.length()), usage);
                     }
                     case "RENDER" -> {
-                        if (decision.html() == null || decision.html().isBlank()) {
+                        if (decision.getHtml() == null || decision.getHtml().isBlank()) {
                             history.add("RENDER 被拒绝：没有给出 HTML");
                             session.step(CreationAgentModels.Action.RENDER, "REJECTED", "没有给出 HTML", null, usage);
                             continue;
                         }
                         attempt++;
-                        var outcome = service.render(preparation, decision.html(), attempt, started,
+                        var outcome = service.render(preparation, decision.getHtml(), attempt, started,
                                 session.runId(), "AGENT", null, null);
                         outcomes.add(outcome);
                         if (outcome.usable()) {
@@ -178,10 +202,10 @@ public class SceneTemplateAgent {
                     }
                     case "FINISH" -> {
                         session.step(CreationAgentModels.Action.FINISH, "OK",
-                                decision.note() == null ? "模型请求结束" : decision.note(),
-                                java.util.Map.of("preferred", decision.version() == null ? 0 : decision.version()),
+                                decision.getNote() == null ? "模型请求结束" : decision.getNote(),
+                                java.util.Map.of("preferred", decision.getVersion() == null ? 0 : decision.getVersion()),
                                 usage);
-                        state.append("preferred=").append(decision.version() == null ? 0 : decision.version());
+                        state.append("preferred=").append(decision.getVersion() == null ? 0 : decision.getVersion());
                         stopReason = "FINISH";
                         status = CreationAgentModels.Status.COMPLETED;
                         break;
