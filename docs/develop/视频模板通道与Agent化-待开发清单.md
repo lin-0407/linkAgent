@@ -161,7 +161,7 @@ docker compose up -d backend frontend
 | `creator.template.agent.fallback-to-loop` | `true` | 仅「没有任何合格版本」时回退；基础设施异常不回退 |
 | `creator.template.agent.max-rounds/max-tokens/max-cost-cny/max-wall-seconds` | `5 / 60000 / 0.30 / 900` | 模板 Agent 四维硬上限 |
 | `creator.creation.storyboard.agent.enabled` | `true` | 关闭后退回一次性生成 |
-| `creator.creation.storyboard.agent.max-scenes/max-calls` | `24 / 32` | 大纲最多幕数与总调用上限 |
+| `creator.creation.storyboard.agent.max-scenes/max-calls` | `24 / 40` | 大纲最多幕数与总调用硬上限；40 覆盖 19 幕 + 每幕一次重写 |
 | `creator.creation.storyboard.agent.max-repair-rounds` | `2` | 单幕与整片修复轮次 |
 | `creator.creation.storyboard.agent.cost-per-call-cny` | `0.05` | 账本估算单价，用于停止判断；真实扣费仍按 token 结算 |
 | `creator.revision.model-interpret-enabled` | `true` | 固定写法命中不了时是否调用模型兜底 |
@@ -266,7 +266,13 @@ docker compose up -d backend frontend
 30. **`AUTO` 不等于「有版本就复用」**：只判 `current != null` 会让「只重渲这一幕」永远什么都不做。
     正确语义是先比规格（HTML + 依赖 + 渲染器 + 画幅帧长 + 当前风格），不匹配才按冻结 HTML 重渲；
     只有明确 `REUSE` 才无条件返回。
-31. **侧栏里写死两列会算出 0 宽**：`grid-template-columns: minmax(200px,260px) minmax(0,1fr)` 在 320px
+31. **长视频的调用预留要按 8 秒最短幕长估**：生成阶段单幕最多 8 秒，150 秒必然要 19 幕；
+    原来按 `ceil(秒/5)` 再 `min(12)` 封顶，只估出 12 幕（28 次调用），`maxCalls=32` 只比一次过
+    （20 次）多 8 次——任何一幕要重写就会 `BUDGET_EXCEEDED` 整单失败。改成按 8 秒算幕数、
+    每幕留一次重写（19×2+4=42），配置上限提到 40。短视频不受影响（30 秒仍是 12 次预留）。
+32. **长视频的实际费用远低于预留**：150 秒预留按最坏情况算到接近 2 元，实际只花 0.05 元。
+    预留是「最坏情况上界」，不要拿它当报价给用户看；给用户的估算应该用「幕数 × 单幕实测价」。
+33. **侧栏里写死两列会算出 0 宽**：`grid-template-columns: minmax(200px,260px) minmax(0,1fr)` 在 320px
     侧栏里，第二列被算成 `0px`，控件宽度为 0、按钮被推到视口外（实测按钮右边界 1647 > 视口 1600）。
     类型检查完全看不出来，只有真渲染才暴露。这块固定单列，控件改成「标签在上、滑块独占一行」。
 
@@ -349,6 +355,12 @@ Jackson 直接抛异常。改成 POJO 后可正常解析（见坑 27）。**这�
 实测（67.7 秒、TTS、无图片素材）：大纲 9 幕、每幕 5.5–8 秒、总时长精确 67733ms；
 12 次调用、7399 输入 token / 3979 输出 token、费用 0.031082 元，用时约 40 秒。
 整片检查只剩 `TTS_AUDIO_MISSING` / `TTS_CUES_MISSING`（属于后续配音准备），没有文字、布局、时长或事实问题。
+
+实测（150 秒，`targetDurationMs=150000`，连跑两次）：两次都是 **19 幕**、总时长精确 150000ms、
+每幕 7.0–8.0 秒、布局 TITLE_CARD / COMPARE_CARD 严格交替（无素材自动降级）。
+第一次 20 次调用 / ¥0.051210 / 约 58 秒；第二次 21 次调用 / ¥0.052161 / 约 50 秒。
+两次都只剩 TTS 缺失。**结论：长视频的单位成本与短视频基本一致**，不会因为幕数多而指数上升；
+150 秒约 5 分钱，比按 67.7 秒线性外推的估计还低一点。
 
 ### P1-3 修订解释器结构化校验与重试（已完成）
 
@@ -469,8 +481,9 @@ docker exec linkagent-mysql-1 sh -lc 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --de
 1. 用真实任务跑一遍逐幕故事板生成，记录调用次数、token、费用、失败幕；
 2. 跑一遍模板 Agent + 单幕重渲，确认 `scenes:usage` 与 `creator_creation_agent_run` 对得上；
 3. 跑完整 9 幕整片渲染与发布链路，确认单幕投影没有绕过整片质量门。
-已知未验证：长视频（>120s）的逐幕生成耗时与费用未实测（67.7 秒那次是 12 次调用、¥0.0311，
-超过 2 分钟要按幕数线性外推，未实测）。
+长视频已实测：150 秒任务连跑两次，19 幕、20/21 次调用、¥0.0512/¥0.0522、50–58 秒，
+总时长精确 150000ms，只剩 TTS 缺失。仍未验证：>150 秒（例如 3 分钟）的幕数会接近
+`max-scenes=24` 上限，180 秒正好卡在 23 幕，再长需要提高该配置。
 
 控制台已在真实浏览器里点过（headless Edge + 真实登录态页面）：风格覆盖的预览、滑块、
 「应用风格」（PATCH 200、workspaceRevision 递增）、「恢复预设」、场景卡片的「生成动画」

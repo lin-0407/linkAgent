@@ -137,6 +137,19 @@ public class StoryboardPersistence {
                 "reservationPerCallCny",price.path("reservationPerCallCny").decimalValue(),
                 "basis","CONFIGURED_ESTIMATE");
     }
+    /**
+     * 预估本次准备要预留多少次模型调用。
+     *
+     * <p>按「单幕最长 8 秒」算真实幕数：150 秒视频要 19 幕，按 5 秒估只会得到 12 幕，
+     * 授权刚够一次过，任何一幕要重写就会撞上限、整单失败。每幕再留一次重写，外加
+     * 大纲与整片检查的余量；{@code agentMaxCalls} 仍然是硬封顶。
+     */
+    static int estimatedCalls(long targetMs, int agentMaxCalls, boolean agentEnabled) {
+        if (!agentEnabled) return 1;
+        int scenes = (int) Math.max(3, Math.min(30, Math.ceil(targetMs / 8000.0)));
+        return Math.max(4, Math.min(Math.max(4, agentMaxCalls), scenes * 2 + 4));
+    }
+
     private ObjectNode preparationRequest(Brief brief,List<Asset> frozen) {
         prices.validate();
         var request=json.createObjectNode();request.put("purpose","STORYBOARD").put("briefId",brief.briefId());request.set("assets",json.valueToTree(frozen));
@@ -152,12 +165,8 @@ public class StoryboardPersistence {
                 .max(new BigDecimal("0.000001"));
         // 逐幕生成是多次计费调用：授权必须覆盖最坏情况（大纲、每一幕、修复轮次），
         // 实际结算按每次真实 token 扣，未用完的预留随运行关闭释放。
-        // 按目标时长估一个足够但不过分的调用数：幕数 + 大纲 + 修复余量。
-        // 固定按配置上限预留会把 10 秒的视频也占掉 32 次调用的预算，初稿会因为「估算过高」被挡住。
         long targetMs = codec.read(brief.documentJson()).path("targetDurationMs").asLong(30000);
-        int estimatedScenes = (int) Math.max(3, Math.min(12, Math.ceil(targetMs / 1000.0 / 5.0)));
-        // 逐幕 + 重试余量：幕数 × 2 + 4，既覆盖「每幕一次重写」，也不会为短视频预留过多。
-        int maxCalls = agentEnabled ? Math.max(4, Math.min(agentMaxCalls, estimatedScenes * 2 + 4)) : 1;
+        int maxCalls = estimatedCalls(targetMs, agentMaxCalls, agentEnabled);
         BigDecimal reservation = perCall.multiply(BigDecimal.valueOf(maxCalls));
         var textConfiguration=generator.configuration();
         request.putObject("price").put("model",textConfiguration.modelName()).put("textConfigurationFingerprint",textConfiguration.fingerprint()).put("usdToCny",rate).put("inputUsdPerMillion",prices.getTextInputUsdPerMillionTokens()).put("outputUsdPerMillion",prices.getTextOutputUsdPerMillionTokens()).put("maxOutputTokens",4096).put("inputTokenUpperBound",inputUpper).put("maxCalls",maxCalls).put("reservationPerCallCny",perCall).put("reservationCny",reservation).put("basis","CONFIGURED_ESTIMATE");
