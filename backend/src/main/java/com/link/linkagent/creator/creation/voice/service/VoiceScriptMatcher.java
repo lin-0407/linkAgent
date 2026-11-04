@@ -15,6 +15,10 @@ import java.util.List;
 @Component
 public class VoiceScriptMatcher {
 
+    /** 渲染器每条字幕最多两行；按这个长度拆，编译期就不会再因文字溢出被拒。 */
+    static final int RENDER_CUE_MAX_CHARS = 20;
+    private static final String BOUNDARIES = "，。！？；：、,.!?;: ";
+
     public record Match(double ratio, List<Cue> cues, String transcript, String problemCode, String message) { }
 
     public Match compare(String expected, List<Segment> segments, long audioDurationMs, long sceneDurationMs,
@@ -40,7 +44,7 @@ public class VoiceScriptMatcher {
             }
             // 只合并紧邻且总长不超限的片段，避免把长静音算进同一句字幕。
             if (!cues.isEmpty() && start - cues.getLast().endMs() <= 400
-                    && text.length() + cues.getLast().text().length() <= 120) {
+                    && text.length() + cues.getLast().text().length() <= RENDER_CUE_MAX_CHARS) {
                 Cue previous = cues.removeLast();
                 cues.add(new Cue(previous.startMs(), end, previous.text() + text));
             } else {
@@ -49,14 +53,57 @@ public class VoiceScriptMatcher {
         }
         if (cues.isEmpty())
             return new Match(0, List.of(), transcript.toString(), "VOICE_AUDIO_NO_SPEECH", "实际音频没有可绑定到镜头的字幕时间");
+        // ASR 常把整段旁白返回成一个段落。渲染器只允许两行字幕，所以在这里按标点/字数拆成短句；
+        // 时间仍取自该段落的真实音频区间并按字符比例细分，不凭文字伪造时间轴、也不要求作者手改文稿。
+        List<Cue> renderable = splitLongCues(cues);
         // 超出条数时不删词也不挪时间，交给作者缩短文稿后重新生成。
-        if (cues.size() > maxCues)
+        if (renderable.size() > maxCues)
             return new Match(0, List.of(), transcript.toString(), "VOICE_CUE_COUNT_EXCEEDED", "单场景字幕条数超过上限，请缩短文稿后重新生成");
-        for (Cue cue : cues)
-            if (cue.text().length() > 120)
-                return new Match(0, List.of(), transcript.toString(), "VOICE_CUE_TEXT_TOO_LONG", "单条字幕超过 120 字符，请拆分文稿后重新生成");
         double ratio = similarity(normalize(expected), normalize(transcript.toString()));
-        return new Match(ratio, List.copyOf(cues), transcript.toString(), null, null);
+        return new Match(ratio, List.copyOf(renderable), transcript.toString(), null, null);
+    }
+
+    /** 长字幕按标点优先、字数兜底拆分；每条时间轴都落在原 cue 的真实音频区间内且单调不重叠。 */
+    static List<Cue> splitLongCues(List<Cue> cues) {
+        List<Cue> result = new ArrayList<>();
+        for (Cue cue : cues) {
+            String text = cue.text() == null ? "" : cue.text();
+            if (text.length() <= RENDER_CUE_MAX_CHARS) { result.add(cue); continue; }
+            List<String> parts = new ArrayList<>();
+            StringBuilder buffer = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                buffer.append(ch);
+                boolean boundary = BOUNDARIES.indexOf(ch) >= 0;
+                if (buffer.length() >= RENDER_CUE_MAX_CHARS
+                        || (boundary && buffer.length() >= RENDER_CUE_MAX_CHARS / 2)) {
+                    String part = buffer.toString().trim();
+                    if (!part.isEmpty()) parts.add(part);
+                    buffer.setLength(0);
+                }
+            }
+            String tail = buffer.toString().trim();
+            if (!tail.isEmpty()) parts.add(tail);
+            if (parts.size() > 1) {
+                int last = parts.size() - 1;
+                if (parts.get(last).length() <= 2
+                        && parts.get(last - 1).length() + parts.get(last).length() <= RENDER_CUE_MAX_CHARS + 2) {
+                    parts.set(last - 1, parts.get(last - 1) + parts.get(last));
+                    parts.remove(last);
+                }
+            }
+            if (parts.isEmpty()) { result.add(cue); continue; }
+            long begin = cue.startMs(), finish = Math.max(cue.startMs() + 1, cue.endMs()), span = finish - begin;
+            int total = parts.stream().mapToInt(String::length).sum();
+            int consumed = 0;
+            for (int i = 0; i < parts.size(); i++) {
+                long from = begin + span * consumed / Math.max(1, total);
+                consumed += parts.get(i).length();
+                long to = i == parts.size() - 1 ? finish : begin + span * consumed / Math.max(1, total);
+                result.add(new Cue(from, Math.max(from + 1, to), parts.get(i)));
+            }
+        }
+        return result;
     }
 
     /** 只保留文字与数字，忽略标点、空白和大小写，避免格式差异被当成内容不一致。 */

@@ -36,7 +36,7 @@ import java.util.function.BooleanSupplier;
 @Component
 public class AssetMediaPreparer {
     public static final long MAX_SOURCE_BYTES = 1024L * 1024 * 1024;
-    public static final long MAX_DURATION_MS = 20 * 60 * 1000L;
+    public static final long MAX_DURATION_MS = 2 * 60 * 60 * 1000L;
     private static final long MAX_OUTPUT_BYTES = 2L * 1024 * 1024 * 1024;
     private static final long MAX_PIXELS = 3840L * 2160;
     private static final int MAX_OUTPUT_TEXT = 256 * 1024;
@@ -236,7 +236,7 @@ public class AssetMediaPreparer {
             throw failure("UNSUPPORTED_MEDIA", "首发仅支持单声道或立体声音轨，请先明确下混方案");
         long duration = image ? 0 : duration(root);
         if (!image && duration <= 0) throw failure("INVALID_MEDIA", "素材实际时长无法可靠识别");
-        if (duration > MAX_DURATION_MS) throw failure("LIMIT_EXCEEDED", "素材时长超过 20 分钟上限");
+        if (duration > MAX_DURATION_MS) throw failure("LIMIT_EXCEEDED", "素材时长超过 2 小时上限");
         return new Media(duration, width, height, audio != null, visual, audio);
     }
 

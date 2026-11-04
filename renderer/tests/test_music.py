@@ -182,8 +182,8 @@ class MusicTest(MusicFixture, unittest.TestCase):
         self.music.update(fadeInMs=1600, fadeOutMs=500)
         self.assert_invalid("淡入淡出总时长")
 
-    def test_music_source_and_selection_keep_twenty_minute_import_limit(self):
-        self.music.update(sourceStartMs=1198001, sourceEndMs=1200001)
+    def test_music_source_and_selection_keep_two_hour_import_limit(self):
+        self.music.update(sourceStartMs=7198001, sourceEndMs=7200001)
         self.assert_invalid("整数超出")
         self.music.update(sourceStartMs=1000, sourceEndMs=3000)
         write_wave(self.root / "music.wav", 1201, amplitude=0, rate=8000, channels=1)

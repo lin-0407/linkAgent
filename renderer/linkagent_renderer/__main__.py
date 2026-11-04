@@ -30,6 +30,8 @@ def main():
     command.add_argument("--ffmpeg", default="ffmpeg")
     command.add_argument("--ffprobe", default="ffprobe")
     command.add_argument("--timeout-seconds", type=int, default=600)
+    # 片段缓存放在持久卷上：放在临时目录会在容器重建后失效，等于每次全片重编。
+    command.add_argument("--segment-cache", default="")
     check = commands.add_parser("check-env")
     check.add_argument("--font", type=Path, required=True)
     check.add_argument("--ffmpeg", default="ffmpeg")
@@ -45,7 +47,8 @@ def main():
         from .engine import render
         if not 1 <= args.timeout_seconds <= 3600:
             raise RenderError("INVALID_INPUT", "超时范围应为 1 到 3600 秒")
-        result = render(args.input, args.work_root, args.output_dir, args.font, args.ffmpeg, args.ffprobe, args.timeout_seconds)
+        result = render(args.input, args.work_root, args.output_dir, args.font, args.ffmpeg, args.ffprobe,
+                        args.timeout_seconds, args.segment_cache or None)
         print(json.dumps({"status": "COMPLETED", "manifest": "manifest.json", "inputHash": result["inputHash"]}))
         return 0
     except RenderError as error:

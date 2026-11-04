@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.model;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
@@ -12,7 +13,7 @@ public final class StoryboardModels {
     private StoryboardModels() { }
     public record BriefInput(@NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotBlank @Size(max=200) String topic,@NotBlank @Size(max=500) String coreMessage,
-            @NotBlank @Size(max=200) String audience,@Min(1000) @Max(180000) long targetDurationMs,
+            @NotBlank @Size(max=200) String audience,@Min(MIN_DURATION_MS) @Max(MAX_DURATION_MS) long targetDurationMs,
             @NotBlank @Pattern(regexp="TTS|USER_NARRATION|SOURCE|NO_DIALOGUE|MIXED") String dialogueMode,
             @NotBlank @Pattern(regexp="USER_PROVIDED|FICTION") String contentKind,
             @NotNull @Size(max=32) List<@NotNull @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String> assetIds,
@@ -37,13 +38,13 @@ public final class StoryboardModels {
         }
     }
     public record BackgroundMusic(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String assetId,
-            @Min(0) long sourceInMs,@Min(1) @Max(1200000) long sourceOutMs,
+            @Min(0) long sourceInMs,@Min(1) @Max(MAX_DURATION_MS) long sourceOutMs,
             @NotNull @DecimalMin("-36") @DecimalMax("0") @Digits(integer=2,fraction=1) BigDecimal gainDb,
             @Min(0) @Max(10000) int fadeInMs,@Min(0) @Max(10000) int fadeOutMs,
             @NotNull Boolean ducking) { }
     /** 环境声与背景音乐分开：独立音量、固定不压低，用于铺底的空间感而不是配乐。 */
     public record Ambience(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String assetId,
-            @Min(0) long sourceInMs,@Min(1) @Max(1200000) long sourceOutMs,
+            @Min(0) long sourceInMs,@Min(1) @Max(MAX_DURATION_MS) long sourceOutMs,
             @NotNull @DecimalMin("-36") @DecimalMax("0") @Digits(integer=2,fraction=1) BigDecimal gainDb,
             @Min(0) @Max(10000) int fadeInMs,@Min(0) @Max(10000) int fadeOutMs) { }
     public record Brief(String briefId,String taskId,String ownerId,int revision,String idempotencyKey,
@@ -80,7 +81,7 @@ public final class StoryboardModels {
             return text.toString();
         }
     }
-    public record Candidate(@NotNull @Size(min=1,max=48) List<@NotNull @Valid Scene> scenes,
+    public record Candidate(@NotNull @Size(min=1,max=MAX_SCENES) List<@NotNull @Valid Scene> scenes,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
             @Size(max=8) List<@NotBlank @Size(max=240) String> creativeChoices,
             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
@@ -98,7 +99,7 @@ public final class StoryboardModels {
     public record DraftSettings(
             @NotBlank @Pattern(regexp="TTS|USER_NARRATION|SOURCE|NO_DIALOGUE|MIXED") String dialogueMode,
             @NotBlank @Pattern(regexp="USER_PROVIDED|FICTION") String contentKind,
-            @Min(1000) @Max(180000) long targetDurationMs,
+            @Min(MIN_DURATION_MS) @Max(MAX_DURATION_MS) long targetDurationMs,
             @Valid BackgroundMusic backgroundMusic,@Valid Ambience ambience) { }
     public record Save(@NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotBlank @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String briefId,

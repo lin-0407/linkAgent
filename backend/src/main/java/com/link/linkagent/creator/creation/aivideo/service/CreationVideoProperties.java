@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.aivideo.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -79,7 +80,7 @@ public class CreationVideoProperties {
         if (connectTimeout == null || connectTimeout.isNegative() || connectTimeout.isZero()
                 || readTimeout == null || readTimeout.isNegative() || readTimeout.isZero())
             throw new IllegalStateException("视频请求超时配置无效");
-        if (maxScenes < 1 || maxScenes > 48) throw new IllegalStateException("视频场景数量上限无效");
+        if (maxScenes < 1 || maxScenes > MAX_SCENES) throw new IllegalStateException("视频场景数量上限无效");
         if (maxPromptCharacters < 1 || maxPromptCharacters > 600) throw new IllegalStateException("视频提示词长度上限无效");
         if (maxNormalizedBytes < 1024 * 1024 || maxNormalizedBytes > 64L * 1024 * 1024)
             throw new IllegalStateException("生成视频大小上限无效");

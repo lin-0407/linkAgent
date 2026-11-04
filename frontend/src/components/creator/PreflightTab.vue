@@ -612,8 +612,8 @@ async function beginUpload() {
     if (isDisposed || generation !== viewGeneration || currentTaskId !== taskId.value) {
       return
     }
-    if (durationSeconds > 1800) {
-      localError.value = '视频时长不能超过30分钟'
+    if (durationSeconds > 7200) {
+      localError.value = '视频时长不能超过2小时'
       return
     }
     const draft = await startOrResume(currentTaskId, file, versionName.value)

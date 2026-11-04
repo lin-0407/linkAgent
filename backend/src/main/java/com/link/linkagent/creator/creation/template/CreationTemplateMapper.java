@@ -104,6 +104,27 @@ public interface CreationTemplateMapper {
         """)
     List<CreationTemplate> bindable(@Param("storyboardId") String storyboardId);
 
+    /**
+     * 同一任务里所有可接入的模板，不限定故事板版本。
+     *
+     * <p>故事板每次保存都会生成新的 storyboard_id 与修订号，按版本号绑定意味着「改一个字，
+     * 整片已生成的画面全部作废」。改为带出同任务的候选，由 TemplateRegistry 逐幕比对场景内容：
+     * 内容没变的继续用，变了的才回落到原场景。
+     *
+     * <p>风格换过就不再接入：旧模板是按旧皮肤渲染的，继续用会让用户以为换风格没生效。
+     */
+    @Select("""
+        SELECT t.* FROM creator_creation_template t
+        JOIN creator_creation_storyboard b ON b.storyboard_id=#{storyboardId}
+        WHERE t.task_id=b.task_id AND t.owner_id=b.owner_id AND t.video_asset_id IS NOT NULL
+          AND (t.status='ACCEPTED' OR (t.confirmed=1 AND t.status IN ('WARNING','GENERATED')))
+          AND (t.style_id IS NULL OR t.style_id = COALESCE(
+                (SELECT w.visual_style FROM creator_creation_workspace w
+                  WHERE w.task_id=t.task_id AND w.owner_id=t.owner_id), t.style_id))
+        ORDER BY t.create_time DESC, t.template_id DESC
+        """)
+    List<CreationTemplate> projectable(@Param("storyboardId") String storyboardId);
+
     @Select("SELECT revision FROM creator_creation_storyboard WHERE storyboard_id=#{storyboardId}")
     Integer boardRevision(@Param("storyboardId") String storyboardId);
 

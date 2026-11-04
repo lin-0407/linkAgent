@@ -611,6 +611,10 @@ public class SceneTemplateService {
                 没有固定模板：构图、配色、节奏由这一条的内容决定，不要套上一条的做法。
 
                 ## 技术底线（不满足会被打回重写）
+                0. 只用 gsap 的 to / from / fromTo / set / timeline。不要给 timeline 添加自定义方法
+                   （例如 tl.setText(...) 会直接报 tl.setText is not a function），也不要依赖任何未提供的库。
+                0. 只用 gsap 的 to / from / fromTo / set / timeline。不要给 timeline 添加自定义方法
+                   （例如 tl.setText(...) 会直接报 tl.setText is not a function），也不要依赖任何未提供的库。
                 1. 输出完整 HTML，只用 HTML/CSS/JS 与 SVG。不要 Markdown 围栏，不要解释文字。
                 2. 允许的本地依赖只有 ./vendor/gsap.min.js 与 ./vendor/kit.css；禁止任何外部 URL、CDN、
                    字体文件、图片链接；禁止 fetch / XMLHttpRequest / WebSocket / iframe / @import / 动态 import。

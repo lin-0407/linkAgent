@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,6 +20,8 @@ public class StoryboardCompiler {
     // 只满足渲染器的非空资产契约，不会作为任何场景画面或配音使用。
     static final byte[] PLACEHOLDER = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
     private static final int FPS = 30;
+    /** 渲染器字幕最多 2 行；按最大字号 60px 保守取每条 20 字，标点处优先断开。 */
+    private static final int RENDER_CUE_MAX_CHARS = 20;
     private static final long SINGLE_LIMIT = 32L * 1024 * 1024, MUSIC_LIMIT = 64L * 1024 * 1024, TOTAL_LIMIT = 256L * 1024 * 1024;
     private final ObjectMapper json;
     /** 模板投影是可选能力：未开启媒体能力时按纯故事板编译，测试也可以直接构造。 */
@@ -98,15 +101,15 @@ public class StoryboardCompiler {
     private List<Problem> inspect(JsonNode brief, Candidate candidate, List<Asset> supplied) {
         var issues = new ArrayList<Problem>();
         if (brief == null || !brief.isObject() || !brief.path("targetDurationMs").canConvertToLong()
-                || brief.path("targetDurationMs").asLong() < 1000 || brief.path("targetDurationMs").asLong() > 180000) {
-            add(issues, null, "BRIEF_INVALID", "简报必须明确 1 至 180 秒的目标时长"); return issues;
+                || !validDuration(brief.path("targetDurationMs").asLong())) {
+            add(issues, null, "BRIEF_INVALID", "简报必须明确有效的目标时长（至少 1 秒）"); return issues;
         }
         // 简报选择 TTS 时不再整体拒绝；每个场景在下方场景循环里必须具备真实生成的配音音频。
         if(brief.hasNonNull("subtitleFontSize") && (!brief.path("subtitleFontSize").isIntegralNumber()
                 || brief.path("subtitleFontSize").asInt()<24 || brief.path("subtitleFontSize").asInt()>60))
             add(issues,null,"SUBTITLE_STYLE_INVALID","字幕字号须为 24 至 60 的整数");
-        if (candidate == null || candidate.scenes() == null || candidate.scenes().isEmpty() || candidate.scenes().size() > 48) {
-            add(issues, null, "SCENES_INVALID", "故事板需要 1 至 48 个场景"); return issues;
+        if (candidate == null || candidate.scenes() == null || candidate.scenes().isEmpty() || candidate.scenes().size() > MAX_SCENES) {
+            add(issues, null, "SCENES_INVALID", "故事板场景数量无效或超出工程上限"); return issues;
         }
         Map<String, Asset> assets = new HashMap<>();
         if (supplied != null) for (Asset asset : supplied) {
@@ -154,7 +157,7 @@ public class StoryboardCompiler {
             if (!video && (scene.sourceInMs() != null || scene.sourceOutMs() != null)) add(issues, sid, "CLIP_RANGE_UNUSED", "图文场景不接受视频截取区间");
             if (video) {
                 long begin = scene.sourceInMs() == null ? -1 : scene.sourceInMs(), finish = scene.sourceOutMs() == null ? -1 : scene.sourceOutMs();
-                if (begin < 0 || finish <= begin || finish > 1800000 || Math.abs((finish - begin) - duration) > 1.000001)
+                if (begin < 0 || finish <= begin || finish > MAX_DURATION_MS || Math.abs((finish - begin) - duration) > 1.000001)
                     add(issues, sid, "CLIP_DURATION_INVALID", "视频截取区间必须与量化后的场景时长相同，不会循环或变速补齐");
                 if (visual != null && finish > streamDuration(visual, "video") * 1000 + .001)
                     add(issues, sid, "CLIP_OUT_OF_RANGE", "视频截取区间超过素材的实际画面时长");
@@ -239,9 +242,9 @@ public class StoryboardCompiler {
             }
         }
         long target = brief.path("targetDurationMs").asLong();
-        if (frameCount < FPS || frameCount > FPS * 180 || Math.abs(frameCount * 1000.0 / FPS - target) > 1000.0 / FPS + .000001)
+        if (frameCount < FPS || frameCount > maxFrames(FPS) || Math.abs(frameCount * 1000.0 / FPS - target) > 1000.0 / FPS + .000001)
             add(issues, null, "TARGET_DURATION_MISMATCH", "场景总时长必须与用户目标时长一致，最多允许一帧量化误差");
-        if (cues > 200) add(issues, null, "CUES_LIMIT", "整片最多支持 200 条真实字幕");
+        if (cues > MAX_CUES) add(issues, null, "CUES_LIMIT", "整片字幕数量超出工程上限");
         String musicId = inspectMusic(brief.path("backgroundMusic"), assets, usedAssets, frameCount, issues);
         String ambienceId = inspectAmbience(brief.path("ambience"), assets, usedAssets, frameCount, issues, musicId);
         long total = 0;
@@ -277,7 +280,7 @@ public class StoryboardCompiler {
             add(issues, null, "BGM_FORMAT_INVALID", "背景音乐需要真实 48 kHz 立体声 PCM16 WAV 及可靠时长");
         JsonNode start = music.path("sourceInMs"), end = music.path("sourceOutMs");
         boolean range = start.isIntegralNumber() && start.canConvertToLong() && end.isIntegralNumber() && end.canConvertToLong()
-                && start.asLong() >= 0 && end.asLong() > start.asLong() && end.asLong() <= 1200000;
+                && start.asLong() >= 0 && end.asLong() > start.asLong() && end.asLong() <= MAX_DURATION_MS;
         if (!range || Math.abs((end.asLong() - start.asLong()) - frames * 1000.0 / FPS) > 1000.0 / FPS + .000001)
             add(issues, null, "BGM_DURATION_MISMATCH", "背景音乐区间须与全片帧长一致，最多一帧误差，不会自动循环、变速或补齐");
         if (range && end.asLong() > actualDuration * 1000 + .001)
@@ -313,7 +316,7 @@ public class StoryboardCompiler {
             add(issues, null, "AMB_FORMAT_INVALID", "环境声需要真实 48 kHz 立体声 PCM16 WAV 及可靠时长");
         JsonNode start = ambience.path("sourceInMs"), end = ambience.path("sourceOutMs");
         boolean range = start.isIntegralNumber() && start.canConvertToLong() && end.isIntegralNumber() && end.canConvertToLong()
-                && start.asLong() >= 0 && end.asLong() > start.asLong() && end.asLong() <= 1200000;
+                && start.asLong() >= 0 && end.asLong() > start.asLong() && end.asLong() <= MAX_DURATION_MS;
         if (!range || Math.abs((end.asLong() - start.asLong()) - frames * 1000.0 / FPS) > 1000.0 / FPS + .000001)
             add(issues, null, "AMB_DURATION_MISMATCH", "环境声区间须与全片帧长一致，最多一帧误差，不会自动循环、变速或补齐");
         if (range && end.asLong() > actualDuration * 1000 + .001)
@@ -341,7 +344,7 @@ public class StoryboardCompiler {
         if (width <= 0 || height <= 0 || width > 8000000 || height > 8000000 || width * height > 8000000 || !(video ? "video/mp4" : "image/png").equals(asset.contentType())
                 || !(video ? "h264" : "png").equals(picture.path("codec_name").asText()))
             add(issues, sid, "VISUAL_METADATA_INVALID", "画面须引用已规范化且解码尺寸不超过 800 万像素的素材");
-        if (video && (streamDuration(asset, "video") <= 0 || streamDuration(asset, "video") > 1800))
+        if (video && (streamDuration(asset, "video") <= 0 || streamDuration(asset, "video") > MAX_DURATION_SECONDS))
             add(issues, sid, "VIDEO_METADATA_INVALID", "视频缺少可靠实际时长");
     }
 
@@ -382,9 +385,16 @@ public class StoryboardCompiler {
                 output.putObject("voice").put("assetId", scene.narrationAssetId()).put("offsetMs", 0).put("gainDb", 0);
             }
             long startMs = Math.round(cursor * 1000.0 / FPS);
-            for (Cue cue : scene.cues()) subtitles.addObject().put("id", "cue-" + ++cueId).put("sceneId", scene.id())
-                    .put("startMs", startMs + cue.startMs()).put("endMs", startMs + cue.endMs()).put("text", cue.text())
-                    .put("audioAssetId", "NARRATION".equals(scene.audioMode()) || "TTS".equals(scene.audioMode()) ? scene.narrationAssetId() : scene.visualAssetId());
+            String cueAsset = "NARRATION".equals(scene.audioMode()) || "TTS".equals(scene.audioMode())
+                    ? scene.narrationAssetId() : scene.visualAssetId();
+            // ASR 对齐经常把整段旁白塞进一条 cue；渲染器只允许每条字幕 2 行，
+            // 这里按真实音频时间比例拆成短句，避免生成侧没约束就让用户手改文案。
+            for (Cue cue : renderCues(scene.cues())) {
+                if (cueId >= MAX_CUES) break;
+                subtitles.addObject().put("id", "cue-" + ++cueId).put("sceneId", scene.id())
+                        .put("startMs", startMs + cue.startMs()).put("endMs", startMs + cue.endMs()).put("text", cue.text())
+                        .put("audioAssetId", cueAsset);
+            }
             cursor = end;
         }
         JsonNode music = brief.path("backgroundMusic");
@@ -415,6 +425,58 @@ public class StoryboardCompiler {
                 .put("mime", "image/png").put("sha256", sha256(PLACEHOLDER));
         document.put("inputHash", CreationInputRules.renderInputHash(json, document));
         return document;
+    }
+
+    /**
+     * 把音频对齐产生的长字幕拆成渲染器放得下的短句。
+     *
+     * <p>字幕不是模型写的：生成阶段 cues 被强制清空，后续 ASR 对齐常把整段旁白
+     * 塞进一条 cue。这里在编译固定工程时按真实音频区间的时间比例细分，
+     * 不伪造新的时间轴，也不需要用户回去手改文案。
+     */
+    private List<Cue> renderCues(List<Cue> cues) {
+        if (cues == null || cues.isEmpty()) return List.of();
+        List<Cue> result = new ArrayList<>();
+        for (Cue cue : cues) {
+            if (result.size() >= MAX_CUES) break;
+            String text = cue.text() == null ? "" : cue.text().trim();
+            if (text.length() <= RENDER_CUE_MAX_CHARS) { result.add(cue); continue; }
+            List<String> parts = new ArrayList<>();
+            StringBuilder buffer = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                buffer.append(ch);
+                boolean boundary = "，。！？；：、,.!?;: ".indexOf(ch) >= 0;
+                if (buffer.length() >= RENDER_CUE_MAX_CHARS
+                        || (boundary && buffer.length() >= RENDER_CUE_MAX_CHARS / 2)) {
+                    String part = buffer.toString().trim();
+                    if (!part.isEmpty()) parts.add(part);
+                    buffer.setLength(0);
+                }
+            }
+            String tail = buffer.toString().trim();
+            if (!tail.isEmpty()) parts.add(tail);
+            // 别让末尾只剩一个孤立标点单独占一条字幕。
+            if (parts.size() > 1) {
+                int last = parts.size() - 1;
+                if (parts.get(last).length() <= 2
+                        && parts.get(last - 1).length() + parts.get(last).length() <= RENDER_CUE_MAX_CHARS + 2) {
+                    parts.set(last - 1, parts.get(last - 1) + parts.get(last));
+                    parts.remove(last);
+                }
+            }
+            if (parts.isEmpty()) { result.add(cue); continue; }
+            long begin = cue.startMs(), finish = Math.max(cue.startMs() + 1, cue.endMs()), span = finish - begin;
+            int total = parts.stream().mapToInt(String::length).sum();
+            long consumed = 0;
+            for (int i = 0; i < parts.size(); i++) {
+                long from = begin + span * consumed / Math.max(1, total);
+                consumed += parts.get(i).length();
+                long to = i == parts.size() - 1 ? finish : begin + span * consumed / Math.max(1, total);
+                result.add(new Cue(from, Math.max(from + 1, to), parts.get(i)));
+            }
+        }
+        return result;
     }
 
     static String assetPath(String id, String mime) {

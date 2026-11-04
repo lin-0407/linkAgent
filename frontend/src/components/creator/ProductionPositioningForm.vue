@@ -98,7 +98,7 @@ function submit() {
           </label>
           <label>
             <span>目标时长（秒）</span>
-            <input v-model.number="form.targetDurationSeconds" type="number" min="60" max="1800" />
+            <input v-model.number="form.targetDurationSeconds" type="number" min="60" max="7200" />
           </label>
           <label>
             <span>可用素材（每行一项）</span>

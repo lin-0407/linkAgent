@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.render;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -42,7 +43,7 @@ final class RenderArtifactVerifier {
         int width = integer(video, "width"), height = integer(video, "height");
         int fps = integer(video, "fps"), frames = integer(video, "frameCount");
         require(((width == 1280 && height == 720) || (width == 1920 && height == 1080))
-                && Set.of(24, 25, 30).contains(fps) && frames >= fps && frames <= fps * 180,
+                && Set.of(24, 25, 30).contains(fps) && frames >= fps && frames <= maxFrames(fps),
                 "工程画幅或时间线不受支持");
         return input;
     }

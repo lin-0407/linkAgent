@@ -46,15 +46,61 @@ public class TemplateRegistry implements TemplateProjector {
     private final ObjectMapper json;
     private final com.link.linkagent.creator.media.storage.ObjectStorageService storage;
     private final TransactionTemplate transactions;
+    private final com.link.linkagent.creator.creation.storyboard.mapper.StoryboardMapper boards;
+    private final com.link.linkagent.creator.creation.storyboard.service.StoryboardCodec codec;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public TemplateRegistry(CreationTemplateMapper templates, CreationAssetMapper assetMapper,
             ObjectMapper json, com.link.linkagent.creator.media.storage.ObjectStorageService storage,
-            PlatformTransactionManager manager) {
+            PlatformTransactionManager manager,
+            com.link.linkagent.creator.creation.storyboard.mapper.StoryboardMapper boards,
+            com.link.linkagent.creator.creation.storyboard.service.StoryboardCodec codec) {
         this.templates = templates;
         this.assetMapper = assetMapper;
         this.json = json;
         this.storage = storage;
         this.transactions = new TransactionTemplate(manager);
+        this.boards = boards;
+        this.codec = codec;
+    }
+
+    /** 测试与旧装配：没有故事板读取能力时只做投影，不提供覆盖统计。 */
+    public TemplateRegistry(CreationTemplateMapper templates, CreationAssetMapper assetMapper,
+            ObjectMapper json, com.link.linkagent.creator.media.storage.ObjectStorageService storage,
+            PlatformTransactionManager manager) {
+        this(templates, assetMapper, json, storage, manager, null, null);
+    }
+
+    /** 整片画面覆盖情况：多少幕会真的用上代码动画，缺哪几幕。 */
+    public record Coverage(int total, int ready, List<String> missing, String styleId) { }
+
+    public Coverage coverage(String task, String owner, String boardId) {
+        if (boards == null || codec == null) return new Coverage(0, 0, List.of(), null);
+        var board = boards.board(task, owner, boardId).orElse(null);
+        if (board == null) return new Coverage(0, 0, List.of(), null);
+        var candidate = codec.candidate(codec.read(board.documentJson()).path("candidate"));
+        var rows = templates.projectable(boardId);
+        int ready = 0;
+        List<String> missing = new ArrayList<>();
+        for (Scene scene : candidate.scenes()) {
+            if (scene == null) continue;
+            // 已经有实拍/AI 片段的场景不再套代码动画：那是把真实素材替换成示意图。
+            if ("VIDEO_CLIP".equals(scene.layout()) || "AI_VIDEO".equals(scene.layout())) { ready++; continue; }
+            if (matches(rows, scene)) ready++;
+            else missing.add(scene.id());
+        }
+        String style = rows.isEmpty() ? null : rows.getFirst().getStyleId();
+        return new Coverage(candidate.scenes().size(), ready, List.copyOf(missing), style);
+    }
+
+    private boolean matches(List<CreationTemplate> rows, Scene scene) {
+        for (CreationTemplate row : rows) {
+            if (!scene.id().equals(row.getSceneId())) continue;
+            if (!sameScene(row, scene)) continue;
+            if (row.getFrameCount() != frames(scene.durationMs())) continue;
+            return true;
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------- 投影
@@ -62,18 +108,33 @@ public class TemplateRegistry implements TemplateProjector {
     @Override
     public Projection project(String storyboardId, Candidate candidate, List<Asset> assets) {
         if (storyboardId == null || candidate == null || candidate.scenes() == null) return new Projection(candidate, assets);
-        List<CreationTemplate> bindable;
+        List<CreationTemplate> projectable;
         try {
-            bindable = templates.bindable(storyboardId);
+            projectable = templates.projectable(storyboardId);
         } catch (RuntimeException error) {
             // 读不到绑定就让整片按原场景走：这里抛错会把「看一眼故事板」也变成 500。
             log.info("模板绑定读取失败，本次按原场景渲染 故事板={} 原因={}", storyboardId, error.getClass().getSimpleName());
             return new Projection(candidate, assets);
         }
-        if (bindable.isEmpty()) return new Projection(candidate, assets);
+        if (projectable.isEmpty()) return new Projection(candidate, assets);
 
+        // 逐幕按「内容是否还是那一版」挑最新的可用模板。故事板改版不再一刀切作废：
+        // 只改了的场景回落到原画面，没改的继续用已经付过钱的动画。
+        Map<String, Scene> scenesById = new HashMap<>();
+        for (Scene scene : candidate.scenes()) if (scene != null) scenesById.put(scene.id(), scene);
         Map<String, CreationTemplate> byScene = new HashMap<>();
-        for (CreationTemplate row : bindable) byScene.putIfAbsent(row.getSceneId(), row);
+        for (CreationTemplate row : projectable) {
+            Scene scene = scenesById.get(row.getSceneId());
+            if (scene == null || byScene.containsKey(scene.id())) continue;
+            if (!sameScene(row, scene)) continue;
+            if (row.getFrameCount() != frames(scene.durationMs())) continue;
+            byScene.put(scene.id(), row);
+        }
+        if (byScene.isEmpty()) {
+            log.info("模板候选 {} 条，没有一条与当前场景内容一致，整片按原场景渲染 故事板={}", projectable.size(), storyboardId);
+            return new Projection(candidate, assets);
+        }
+        log.info("模板投影命中 {} 幕（候选 {} 条）故事板={}", byScene.size(), projectable.size(), storyboardId);
 
         List<Scene> scenes = new ArrayList<>(candidate.scenes().size());
         List<Asset> extended = new ArrayList<>(assets == null ? List.of() : assets);
@@ -122,6 +183,52 @@ public class TemplateRegistry implements TemplateProjector {
 
     static int frames(long durationMs) {
         return (int) Math.round(durationMs * 30.0 / 1000);
+    }
+
+    /**
+     * 场景内容是否还是生成模板时那一版。
+     *
+     * <p>只比「画面上会看到的输入」：标题、正文、逐句时间码、时长。
+     * 旁白音色、素材类型这些不影响片段的字段不参与，否则换个音色就把整片动画废掉。
+     */
+    boolean sameScene(CreationTemplate row, Scene scene) {
+        if (row == null || scene == null || row.getOriginalSceneJson() == null) return false;
+        com.fasterxml.jackson.databind.JsonNode stored;
+        try {
+            stored = json.readTree(row.getOriginalSceneJson());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            return false;
+        }
+        if (!scene.id().equals(stored.path("id").asText(null))) return false;
+        if (!scene.title().equals(stored.path("title").asText(null))) return false;
+        if (scene.durationMs() != stored.path("durationMs").asLong(-1)) return false;
+        if (!texts(scene.body()).equals(texts(stored.path("body")))) return false;
+        return cueTexts(scene.cues()).equals(cueTexts(stored.path("cues")));
+    }
+
+    private static List<String> texts(List<String> values) {
+        return values == null ? List.of() : values;
+    }
+
+    private static List<String> texts(com.fasterxml.jackson.databind.JsonNode array) {
+        List<String> result = new ArrayList<>();
+        if (array != null && array.isArray()) for (var item : array) result.add(item.asText(""));
+        return result;
+    }
+
+    private static List<String> cueTexts(List<com.link.linkagent.creator.creation.storyboard.model.StoryboardModels.Cue> cues) {
+        List<String> result = new ArrayList<>();
+        if (cues != null) for (var cue : cues) result.add(cue.startMs() + "-" + cue.endMs() + ":" + cue.text());
+        return result;
+    }
+
+    private static List<String> cueTexts(com.fasterxml.jackson.databind.JsonNode array) {
+        List<String> result = new ArrayList<>();
+        if (array != null && array.isArray())
+            for (var item : array)
+                result.add(item.path("startMs").asLong() + "-" + item.path("endMs").asLong() + ":"
+                        + item.path("text").asText(""));
+        return result;
     }
 
     private Asset assetOf(String task, String owner, String assetId) {

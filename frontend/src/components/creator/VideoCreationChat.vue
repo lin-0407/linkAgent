@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Paperclip, Play, Send, SlidersHorizontal, X } from '@lucide/vue'
+import { MessageCircle, MessageSquareText, MonitorPlay, Paperclip, Play, Send, SlidersHorizontal, X } from '@lucide/vue'
 import { createInteractiveTask, getInteractiveTask, uploadContextDocuments } from '@/api/creator'
 import { executionDownload } from '@/api/creationProduction'
 import { useVideoDrafts } from '@/composables/creator/useVideoDrafts'
@@ -375,38 +375,49 @@ onBeforeUnmount(() => {
     />
   </div>
   <section v-else class="video-chat" :class="{ 'has-video': !!latest }" aria-label="视频创作">
-    <header class="video-chat-header">
-      <div>
+    <header class="vc-header">
+      <div class="vc-header-copy">
         <h2>{{ task ? '一起把这条视频做完' : '把想法变成第一版视频' }}</h2>
         <p>{{ statusText }}</p>
       </div>
-      <div class="video-chat-tools">
-        <button v-if="taskId && !locked" type="button" @click="emit('skipToPreflight', taskId)">
+      <div class="vc-header-tools">
+        <button
+          v-if="taskId && !locked"
+          type="button"
+          class="vc-tool-button"
+          @click="emit('skipToPreflight', taskId)"
+        >
           已有成片
         </button>
-        <button type="button" :disabled="locked" @click="advanced = true">
-          <SlidersHorizontal :size="15" />策划工具
+        <button type="button" class="vc-tool-button" :disabled="locked" @click="advanced = true">
+          <SlidersHorizontal :size="15" :stroke-width="1.8" aria-hidden="true" />策划工具
         </button>
       </div>
     </header>
-    <div class="video-chat-workspace">
-      <div class="video-chat-dialogue">
-        <div ref="conversation" class="video-chat-messages" aria-live="polite">
-          <div v-if="!task" class="video-chat-welcome">
-            <Play :size="26" />
-            <h3>想法还模糊，也可以开始</h3>
-            <p>先说你想做什么。AI 会组织内容、选择画面并制作完整初稿，看完再一起改。</p>
+
+    <div class="vc-grid">
+      <!-- 左卡片：创作想法 -->
+      <section class="vc-card vc-idea-card" aria-label="创作想法">
+        <template v-if="!task">
+          <div class="vc-card-head">
+            <MessageSquareText :size="16" :stroke-width="1.8" aria-hidden="true" />
+            <span>创作想法</span>
           </div>
-          <article v-if="task" class="video-chat-message is-user">
+          <h3 class="vc-idea-title">想做什么样的视频?</h3>
+          <p class="vc-idea-hint">说说主题、风格，或者先给我一个模糊的想法。</p>
+        </template>
+
+        <div v-else ref="conversation" class="vc-messages" aria-live="polite">
+          <article class="vc-message is-user">
             <span>你的想法</span>
             <p>{{ task.idea }}</p>
           </article>
           <template v-for="version in versionsInOrder" :key="version.draftId">
-            <article v-if="version.instruction" class="video-chat-message is-user">
+            <article v-if="version.instruction" class="vc-message is-user">
               <span>你的修改意见</span>
               <p>{{ version.instruction }}</p>
             </article>
-            <article class="video-chat-message is-agent">
+            <article class="vc-message is-agent">
               <span>视频 V{{ version.version }}</span>
               <template v-if="version.status === 'COMPLETED'">
                 <p>这一版已经做好了。先看视频，哪里不合适，直接告诉我。</p>
@@ -419,22 +430,21 @@ onBeforeUnmount(() => {
               </p>
               <p v-else-if="version.status === 'CANCELLED'">这次制作已结束，之前的版本保留。</p>
               <p v-else>
-                {{
-                  version.draftId === latest?.draftId ? statusText : '进度已保存'
-                }}，完成后会显示可播放的视频。
+                {{ version.draftId === latest?.draftId ? statusText : '进度已保存' }}，完成后会显示可播放的视频。
               </p>
             </article>
           </template>
-          <p v-if="restoring || loading" class="video-chat-muted">正在恢复作品和制作进度…</p>
+          <p v-if="restoring || loading" class="vc-muted">正在恢复作品和制作进度…</p>
         </div>
-        <form class="video-chat-composer" @submit.prevent="makeVideo">
-          <p v-if="localError || error" class="video-chat-error" role="alert">
+
+        <form class="vc-form" @submit.prevent="makeVideo">
+          <p v-if="localError || error" class="vc-error" role="alert">
             {{ localError || error }}
           </p>
-          <p v-if="library.progress.value && working" class="video-chat-muted" role="status">
+          <p v-if="library.progress.value && working" class="vc-muted" role="status">
             {{ library.progress.value }}
           </p>
-          <div v-if="files.length" class="video-chat-files">
+          <div v-if="files.length" class="vc-files">
             <span v-for="(file, index) in files" :key="fileKey(file)"
               >{{ file.name
               }}<select
@@ -456,69 +466,86 @@ onBeforeUnmount(() => {
           </div>
           <details
             v-if="library.assets.value.length || task?.uploadedDocuments.length"
-            class="video-chat-assets"
+            class="vc-assets"
             :open="tooManyAssets || undefined"
           >
             <summary>已提供的素材和资料</summary>
             <p>本次选用 {{ selectedAssets.length }} / 32 份素材，共 {{ availableAssets.length }} 份可用；取消勾选会保留原文件。</p>
-            <div class="video-chat-asset-list">
-            <p v-for="asset in library.assets.value" :key="asset.assetId" class="video-chat-asset-row">
-              <label v-if="availableAssets.some((item) => item.assetId === asset.assetId)">
-                <input v-model="selectedAssetIds" type="checkbox" :value="asset.assetId"
-                  :aria-label="`本次使用${asset.fileName}`" :disabled="locked" @change="saveAssetSelection" />
-                {{ asset.fileName }}
-              </label>
-              <span v-else>{{ asset.fileName }}</span> ·
-              {{
-                asset.status === 'READY'
-                  ? '可使用'
-                  : asset.status === 'FAILED'
-                    ? '准备失败，本次不使用；可重新添加文件'
-                    : asset.status === 'CANCELLED'
-                      ? '已移除，本次不使用'
-                    : '正在准备'
-              }}
-            </p>
-            <p v-for="doc in task?.uploadedDocuments" :key="doc.documentId">{{ doc.fileName }}</p>
+            <div class="vc-asset-list">
+              <p v-for="asset in library.assets.value" :key="asset.assetId" class="vc-asset-row">
+                <label v-if="availableAssets.some((item) => item.assetId === asset.assetId)">
+                  <input v-model="selectedAssetIds" type="checkbox" :value="asset.assetId"
+                    :aria-label="`本次使用${asset.fileName}`" :disabled="locked" @change="saveAssetSelection" />
+                  {{ asset.fileName }}
+                </label>
+                <span v-else>{{ asset.fileName }}</span> ·
+                {{
+                  asset.status === 'READY'
+                    ? '可使用'
+                    : asset.status === 'FAILED'
+                      ? '准备失败，本次不使用；可重新添加文件'
+                      : asset.status === 'CANCELLED'
+                        ? '已移除，本次不使用'
+                        : '正在准备'
+                }}
+              </p>
+              <p v-for="doc in task?.uploadedDocuments" :key="doc.documentId">{{ doc.fileName }}</p>
             </div>
           </details>
-          <p v-if="availableAssets.length > selectedAssets.length" class="video-chat-muted">
+          <p v-if="availableAssets.length > selectedAssets.length" class="vc-muted">
             还有 {{ availableAssets.length - selectedAssets.length }} 份可用素材未选用，可展开上方列表调整。
           </p>
-          <p v-if="tooManyAssets" class="video-chat-error" role="alert">
+          <p v-if="tooManyAssets" class="vc-error" role="alert">
             本次已选择 {{ selectedAssets.length }} 份素材，最多32份；请取消部分勾选后制作。
           </p>
+
           <label class="sr-only" :for="task ? 'video-feedback' : 'video-idea'">{{
             task ? '修改意见' : '视频想法'
           }}</label>
-          <textarea
-            v-if="!task"
-            id="video-idea"
-            v-model="idea"
-            rows="4"
-            maxlength="3000"
-            :disabled="locked"
-            placeholder="比如：想做一个月亮维修员的小故事，氛围安静一点。其他细节你先来定。"
-          />
-          <textarea
-            v-else
-            id="video-feedback"
-            v-model="feedback"
-            rows="3"
-            maxlength="8000"
-            :disabled="locked"
-            :placeholder="
-              latest
-                ? '看完后告诉我怎么改，也可以补充图片、视频或资料…'
-                : '可以继续补充，也可以直接开始制作第一版…'
-            "
-          />
-          <div class="video-chat-options">
-            <label
-              >本任务累计预算上限
+          <div class="vc-input-box">
+            <textarea
+              v-if="!task"
+              id="video-idea"
+              v-model="idea"
+              rows="4"
+              maxlength="3000"
+              :disabled="locked"
+              placeholder="例如：想做一个月亮维修员的小故事，氛围安静一点，其他细节你来定。"
+            />
+            <textarea
+              v-else
+              id="video-feedback"
+              v-model="feedback"
+              rows="3"
+              maxlength="8000"
+              :disabled="locked"
+              :placeholder="
+                latest
+                  ? '看完后告诉我怎么改，也可以补充图片、视频或资料…'
+                  : '可以继续补充，也可以直接开始制作第一版…'
+              "
+            />
+            <div class="vc-input-foot">
+              <input
+                ref="uploadInput"
+                type="file"
+                multiple
+                hidden
+                accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,audio/*,.pdf,.docx,.txt,.md,.html"
+                @change="selectFiles"
+              />
+              <button type="button" class="vc-attach" :disabled="locked" @click="uploadInput?.click()">
+                <Paperclip :size="15" :stroke-width="1.8" aria-hidden="true" />添加素材
+              </button>
+              <span class="vc-resize-corner" aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <div class="vc-options">
+            <label>
+              累计预算上限
               <input
                 v-model.number="budget"
-                @input="saveVideoSettings"
                 aria-label="本任务累计预算上限"
                 type="number"
                 required
@@ -526,54 +553,56 @@ onBeforeUnmount(() => {
                 max="10000"
                 step="0.01"
                 :disabled="locked"
+                @input="saveVideoSettings"
               />
-              元</label
-            ><label
-              >目标时长
+              元
+            </label>
+            <span class="vc-option-divider" aria-hidden="true"></span>
+            <label>
+              目标时长
               <input
                 v-model.number="duration"
-                @input="saveVideoSettings"
                 aria-label="目标时长"
                 type="number"
                 required
                 min="1"
-                max="180"
+                max="7200"
                 :disabled="locked"
+                @input="saveVideoSettings"
               />
-              秒</label
-            >
+              秒
+            </label>
           </div>
-          <div class="video-chat-submit">
-            <input
-              ref="uploadInput"
-              type="file"
-              multiple
-              hidden
-              accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,audio/*,.pdf,.docx,.txt,.md,.html"
-              @change="selectFiles"
-            /><button type="button" :disabled="locked" @click="uploadInput?.click()">
-              <Paperclip :size="17" />添加素材</button
-            ><button
+
+          <div class="vc-submit-row">
+            <button
               v-if="latest && !['COMPLETED', 'CANCELLED'].includes(latest.status)"
               type="button"
+              class="vc-cancel"
               :disabled="busy || working"
               @click="p.cancel()"
             >
-              {{ latest.status === 'CANCEL_REQUESTED' ? '正在结束…' : '结束本次制作' }}</button
-            ><button v-else class="video-chat-primary" type="submit" :disabled="!canStart">
-              <Send :size="16" />{{
+              {{ latest.status === 'CANCEL_REQUESTED' ? '正在结束…' : '结束本次制作' }}
+            </button>
+            <button v-else class="vc-primary" type="submit" :disabled="!canStart">
+              <Send :size="16" :stroke-width="1.9" aria-hidden="true" />{{
                 working || busy ? '正在准备…' : latest ? '按反馈制作新版' : '制作第一版视频'
               }}
             </button>
           </div>
-          <p class="video-chat-footnote">
-            点击制作即授权在上述累计预算内准备内容并制作这一版，进度自动保存。
-          </p>
+          <p class="vc-footnote">点击制作即授权在累计预算内制作，进度自动保存。</p>
+
+          <div class="vc-card-divider" aria-hidden="true"></div>
+          <slot name="start-actions" />
         </form>
-      </div>
-      <aside class="video-chat-preview" aria-label="视频版本与改进说明">
-        <header>
-          <h3>{{ selected ? `视频 V${selected.version}` : '视频会出现在这里' }}</h3>
+      </section>
+
+      <!-- 右卡片：视频预览 -->
+      <aside class="vc-card vc-preview-card" aria-label="视频版本与改进说明">
+        <header class="vc-card-head vc-preview-head">
+          <div class="vc-card-head-title">
+            <MonitorPlay :size="16" :stroke-width="1.8" aria-hidden="true" /><span>视频预览</span>
+          </div>
           <select
             v-if="workspace?.versions.length"
             v-model="selectedDraftId"
@@ -588,46 +617,53 @@ onBeforeUnmount(() => {
             </option>
           </select>
         </header>
-        <video
-          v-if="previewUrl"
-          :key="previewUrl"
-          :src="previewUrl"
-          controls
-          playsinline
-          preload="metadata"
-          aria-label="完整视频初稿"
-          @error="onPlaybackError"
-          @play="onPlayback"
-        />
-        <div v-else class="video-chat-empty">
-          <Play :size="32" />
-          <p>
-            {{
+
+        <div class="vc-preview-stage">
+          <video
+            v-if="previewUrl"
+            :key="previewUrl"
+            :src="previewUrl"
+            controls
+            playsinline
+            preload="metadata"
+            aria-label="完整视频初稿"
+            @error="onPlaybackError"
+            @play="onPlayback"
+          />
+          <div v-else class="vc-preview-empty">
+            <span class="vc-play-ring" aria-hidden="true"><Play :size="22" :stroke-width="1.6" /></span>
+            <strong>{{ selected ? `视频 V${selected.version}` : '第一版视频会出现在这里' }}</strong>
+            <span>{{
               selected?.status === 'COMPLETED'
                 ? '正在加载视频…'
                 : latest
                   ? statusText
-                  : '先制作一版，再根据实际画面调整'
-            }}
-          </p>
+                  : '先制作一版，再根据实际画面一起调整'
+            }}</span>
+          </div>
         </div>
-        <p v-if="previewError" class="video-chat-error" role="alert">{{ previewError }}</p>
-        <div v-if="selected?.execution?.previewAvailable" class="video-chat-downloads">
-          <button type="button" @click="download('video.mp4')">下载视频</button
-          ><button type="button" @click="download('subtitles.srt')">下载字幕</button
-          ><button type="button" @click="loadPreview">重新加载视频</button>
+        <p v-if="previewError" class="vc-error" role="alert">{{ previewError }}</p>
+
+        <div v-if="selected?.execution?.previewAvailable" class="vc-downloads">
+          <button type="button" @click="download('video.mp4')">下载视频</button>
+          <button type="button" @click="download('subtitles.srt')">下载字幕</button>
+          <button type="button" @click="loadPreview">重新加载视频</button>
         </div>
         <template v-if="selected?.status === 'COMPLETED'">
-          <section v-if="selected.creativeChoices.length" class="video-chat-review">
+          <section v-if="selected.creativeChoices.length" class="vc-review">
             <h4>这一版的处理</h4>
             <p v-for="(item, index) in selected.creativeChoices" :key="index">{{ item }}</p>
           </section>
-          <section class="video-chat-review">
+          <section class="vc-review">
             <h4>看完可以再改的地方</h4>
             <p v-for="(item, index) in selected.reviewNotes" :key="index">{{ item }}</p>
             <small>这些是修改参考，可以直接继续观看和制作。</small>
           </section>
         </template>
+
+        <div class="vc-preview-foot">
+          <MessageCircle :size="15" :stroke-width="1.8" aria-hidden="true" />生成后可直接观看，再提出修改意见。
+        </div>
       </aside>
     </div>
   </section>
@@ -635,436 +671,522 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .video-chat {
-  --ink: #202630;
-  --muted: #687383;
-  --line: #e2e6ec;
-  --blue: #245bd6;
+  --vc-line: #e7e9f0;
+  --vc-blue: #355bdb;
+  --vc-blue-dark: #284ac2;
+  --vc-blue-soft: #e9edfa;
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
   width: 100%;
-  overflow: hidden;
+  max-width: 1280px;
+  flex-direction: column;
+  gap: 20px;
+  margin: 0 auto;
   color: var(--ink);
-  background: #fff;
-  text-align: left;
 }
-.video-chat-header {
+.video-chat-advanced > button {
+  margin-bottom: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--vc-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* 页面标题行 */
+.vc-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.vc-header-copy {
+  min-width: 0;
+}
+.vc-header h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.4px;
+}
+.vc-header p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.vc-header-tools {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 22px 28px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  padding-top: 2px;
 }
-.video-chat-header h2 {
-  font-size: 20px;
-  font-weight: 650;
-  margin: 0 0 6px;
-  letter-spacing: -0.3px;
-}
-.video-chat-header p,
-.video-chat-muted {
-  font-size: 13px;
-  color: var(--muted);
-  margin: 0;
-  line-height: 1.7;
-}
-.video-chat-tools {
-  display: flex;
-  gap: 12px;
-}
-.video-chat button {
+.vc-tool-button {
   display: inline-flex;
+  height: 34px;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  font: inherit;
-  font-size: 13px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: 8px 12px;
+  padding: 0 13px;
+  border: 1px solid var(--vc-line);
+  border-radius: 8px;
   background: #fff;
-  color: var(--ink);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
+}
+.vc-tool-button:hover:enabled {
+  border-color: var(--vc-blue);
+  color: var(--vc-blue);
+}
+.vc-tool-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 双卡片 */
+.vc-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.88fr) minmax(360px, 1.12fr);
+  align-items: stretch;
+  gap: 18px;
+}
+.vc-preview-card {
+  display: flex;
+  flex-direction: column;
+}
+.vc-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--vc-line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(28 38 66 / 3%);
+}
+.vc-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.vc-card-head svg {
+  color: var(--text);
+}
+.vc-idea-title {
+  margin: 20px 0 0;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.vc-idea-hint {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.vc-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+/* 输入框 + 内嵌添加素材 */
+.vc-input-box {
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.vc-input-box:focus-within {
+  border-color: var(--vc-blue);
+  box-shadow: 0 0 0 3px rgb(53 91 219 / 10%);
+}
+.vc-input-box textarea {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 12px 14px 4px;
+  border: 0;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  resize: vertical;
+  outline: none;
+}
+.vc-input-box textarea::placeholder {
+  color: #9aa1af;
+}
+.vc-input-foot {
+  display: flex;
+  align-items: center;
+  padding: 2px 12px 8px;
+}
+.vc-attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.vc-attach:hover:enabled {
+  color: var(--vc-blue);
+  background: var(--vc-blue-soft);
+}
+.vc-attach:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.vc-resize-corner {
+  width: 10px;
+  height: 10px;
+  margin-left: auto;
+  border-right: 1.5px solid #c3c9d5;
+  border-bottom: 1.5px solid #c3c9d5;
+  border-bottom-right-radius: 2px;
+}
+
+/* 预算与时长 */
+.vc-options {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.vc-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-size: 12px;
   white-space: nowrap;
 }
-.video-chat button:hover {
-  background: #f2f5fa;
-}
-.video-chat button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.video-chat :is(button, input, textarea, select):focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 3px;
-}
-.video-chat-workspace {
-  display: grid;
-  grid-template-columns: minmax(300px, 0.9fr) minmax(350px, 1.1fr);
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-.video-chat-dialogue {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  border-right: 1px solid var(--line);
-}
-.video-chat-messages {
-  flex: 1;
-  overflow: auto;
-  padding: 28px;
-  min-height: 0;
-  scrollbar-gutter: stable;
-}
-.video-chat-welcome {
-  max-width: 420px;
-  margin: 28px 0 48px;
-  line-height: 1.85;
-}
-.video-chat-welcome > svg {
-  color: var(--blue);
-}
-.video-chat-welcome h3 {
-  font-size: 19px;
-  font-weight: 600;
-  margin: 18px 0 10px;
-}
-.video-chat-welcome p {
-  color: var(--muted);
-  font-size: 14px;
-}
-.video-chat-message {
-  max-width: 70ch;
-  margin-bottom: 24px;
-  font-size: 14px;
-  line-height: 1.85;
-  overflow-wrap: anywhere;
-}
-.video-chat-message > span {
-  display: block;
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-.video-chat-message p {
-  margin: 0 0 10px;
-  white-space: pre-wrap;
-}
-.video-chat-message.is-user {
-  padding: 14px 16px;
-  background: #f2f5fa;
-  border-radius: 10px 10px 2px 10px;
-}
-.video-chat-message.is-agent {
-  padding-left: 4px;
-}
-.video-chat-composer {
-  min-height: 0;
-  max-height: 100%;
-  box-sizing: border-box;
-  overflow-y: auto;
-  padding: 18px 24px 16px;
-  border-top: 1px solid var(--line);
+.vc-options input {
+  width: 62px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
   background: #fff;
-}
-.video-chat-composer textarea {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  resize: vertical;
-  min-height: 80px;
-  max-height: 220px;
-  padding: 12px 14px;
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.8;
   color: var(--ink);
-  background: #fafbfd;
-  border: 1px solid #d7dfe9;
-  border-radius: 8px;
-}
-.video-chat-composer textarea::placeholder {
-  color: #8490a0;
-}
-.video-chat-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin: 12px 0;
+  font: inherit;
   font-size: 12px;
-  color: var(--muted);
+  text-align: center;
+  outline: none;
 }
-.video-chat-options input {
-  width: 68px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 4px;
-  color: var(--ink);
-  font: inherit;
+.vc-options input:focus {
+  border-color: var(--vc-blue);
 }
-.video-chat-submit {
+.vc-option-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--vc-line);
+}
+
+/* 主按钮 */
+.vc-submit-row {
   display: flex;
-  align-items: center;
   gap: 8px;
-  justify-content: space-between;
+  margin-top: 4px;
 }
-.video-chat .video-chat-primary {
-  background: var(--blue);
-  border-color: var(--blue);
-  color: #fff;
-  padding: 10px 16px;
-}
-.video-chat .video-chat-primary:hover {
-  background: #1949b7;
-}
-.video-chat-footnote {
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--muted);
-  margin: 10px 0 0;
-}
-.video-chat-files {
-  max-height: 84px;
-  overflow-y: auto;
+.vc-primary {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-.video-chat-files > span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  padding: 3px 8px;
-  background: #f2f5fa;
-  font-size: 12px;
-  border-radius: 4px;
-}
-.video-chat-files button {
-  padding: 2px;
-  border: 0;
-  background: none;
-}
-.video-chat-assets {
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
-.video-chat-assets p {
-  margin: 5px 0;
-}
-.video-chat-asset-list {
-  max-height: 120px;
-  overflow-y: auto;
-}
-.video-chat-asset-row label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  overflow-wrap: anywhere;
-}
-.video-chat-asset-row input[type='checkbox'] {
-  width: auto;
-  min-height: 0;
-  flex-shrink: 0;
-  margin: 0;
-}
-.video-chat-error {
-  color: #b53333;
-  font-size: 13px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-  margin: 0 0 10px;
-}
-.video-chat-preview {
-  padding: 24px 28px;
-  overflow: auto;
-  background: #f8f9fc;
-  min-width: 0;
-}
-.video-chat-preview > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 18px;
-}
-.video-chat-preview h3 {
-  font-size: 15px;
-  font-weight: 600;
-  margin: 0;
-}
-.video-chat-preview select {
-  max-width: 140px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: #fff;
-  font: inherit;
-  font-size: 12px;
-}
-.video-chat-preview video {
-  display: block;
   width: 100%;
-  max-height: 50vh;
-  aspect-ratio: 16/9;
-  background: #111;
-  border-radius: 5px;
-}
-.video-chat-empty {
-  display: flex;
-  flex-direction: column;
+  height: 44px;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  aspect-ratio: 16/9;
-  min-height: 160px;
-  background: #eef1f6;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: #7a8798;
-  text-align: center;
-  font-size: 13px;
-  padding: 16px;
-  box-sizing: border-box;
-}
-.video-chat-downloads {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 14px 0 24px;
-}
-.video-chat-review {
-  margin-top: 26px;
-  max-width: 70ch;
-}
-.video-chat-review h4 {
+  gap: 9px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--vc-blue);
+  color: #fff;
+  font: inherit;
   font-size: 14px;
-  margin: 0 0 12px;
+  font-weight: 600;
+  cursor: pointer;
 }
-.video-chat-review p {
+.vc-primary:hover:enabled {
+  background: var(--vc-blue-dark);
+}
+.vc-primary:disabled {
+  background: #8b9cdb;
+  cursor: not-allowed;
+}
+.vc-cancel {
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--vc-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--text);
   font-size: 13px;
-  line-height: 1.85;
-  margin: 0 0 9px;
-  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.video-chat-review small {
+.vc-footnote {
+  margin: -2px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+  text-align: center;
+  line-height: 1.6;
+}
+.vc-card-divider {
+  height: 1px;
+  margin: 4px 0 0;
+  background: var(--vc-line);
+}
+
+/* 错误 / 提示 / 素材 */
+.vc-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #fdecec;
+  color: var(--danger);
   font-size: 12px;
+  line-height: 1.6;
+}
+.vc-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.vc-files {
+  display: grid;
+  gap: 6px;
+}
+.vc-files > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 9px;
+  border: 1px solid var(--vc-line);
+  border-radius: 7px;
+  font-size: 11px;
+}
+.vc-files :is(select, button) {
+  border: 1px solid var(--vc-line);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.vc-assets {
+  border: 1px solid var(--vc-line);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 11px;
   color: var(--muted);
 }
-.video-chat .video-chat-options label {
+.vc-assets > summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.vc-assets p {
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
+.vc-asset-list {
+  max-height: 150px;
+  overflow: auto;
+}
+.vc-asset-row label {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
+}
+
+/* 已有任务后的对话记录 */
+.vc-messages {
+  display: grid;
+  gap: 10px;
+  max-height: 220px;
+  margin-bottom: 14px;
+  padding-right: 4px;
+  overflow: auto;
+}
+.vc-message {
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.vc-message.is-user {
+  background: #f4f6fb;
+}
+.vc-message.is-agent {
+  background: var(--vc-blue-soft);
+}
+.vc-message > span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.vc-message p {
   margin: 0;
-  font: inherit;
-  color: inherit;
+  color: var(--ink);
 }
-.video-chat .video-chat-options input {
-  box-sizing: border-box;
-  width: 76px;
-  max-width: 76px;
-  min-width: 0;
-  flex: 0 0 76px;
-  margin: 0;
-}
-.video-chat-advanced {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-}
-.video-chat-advanced > button {
-  align-self: flex-start;
-  margin: 12px 24px;
-  padding: 7px 12px;
-  border: 1px solid #d7dfe9;
+.vc-message button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 4px 9px;
+  border: 0;
   border-radius: 6px;
   background: #fff;
-  font: inherit;
-  font-size: 13px;
+  color: var(--vc-blue);
+  font-size: 11px;
+  cursor: pointer;
 }
-@media (max-width: 1000px) {
-  .video-chat-workspace {
-    grid-template-columns: minmax(250px, 1fr) minmax(280px, 1fr);
+
+/* 右卡片：预览 */
+.vc-preview-head {
+  justify-content: space-between;
+}
+.vc-card-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.vc-preview-head select {
+  max-width: 150px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--vc-line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-size: 11px;
+}
+.vc-preview-stage {
+  display: flex;
+  min-height: 250px;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  margin-top: 16px;
+  border-radius: 9px;
+  background: var(--vc-blue-soft);
+  overflow: hidden;
+}
+.vc-preview-stage video {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  background: #111827;
+}
+.vc-preview-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 36px 18px;
+  text-align: center;
+}
+.vc-play-ring {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  margin-bottom: 6px;
+  border: 2px solid #a7b2d8;
+  border-radius: 50%;
+  color: #8b98c6;
+}
+.vc-preview-empty strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+}
+.vc-preview-empty > span:last-child {
+  color: #7c859a;
+  font-size: 12px;
+}
+.vc-preview-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: auto;
+  padding-top: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.vc-downloads {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.vc-downloads button {
+  padding: 5px 10px;
+  border: 1px solid var(--vc-line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.vc-downloads button:hover {
+  color: var(--vc-blue);
+  border-color: var(--vc-blue);
+}
+.vc-review {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vc-line);
+}
+.vc-review h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.vc-review p {
+  margin: 4px 0;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.vc-review small {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+@media (max-width: 1080px) {
+  .vc-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .video-chat-header,
-  .video-chat-preview {
-    padding: 18px;
+  .vc-preview-stage {
+    min-height: 220px;
   }
-  .video-chat-messages {
-    padding: 20px;
-  }
-  .video-chat-composer {
+}
+@media (max-width: 640px) {
+  .vc-card {
     padding: 16px;
   }
-  .video-chat-tools {
-    gap: 6px;
-  }
-  .video-chat-tools button {
-    font-size: 12px;
-    padding: 6px 8px;
-  }
-}
-@media (max-width: 720px) {
-  .video-chat {
-    overflow: auto;
-  }
-  .video-chat-header {
+  .vc-header {
+    flex-direction: column;
     align-items: flex-start;
-    gap: 10px;
   }
-  .video-chat-header h2 {
-    font-size: 17px;
-  }
-  .video-chat-tools {
-    flex-direction: column;
-  }
-  .video-chat-workspace {
-    display: flex;
-    flex-direction: column;
-    overflow: visible;
-  }
-  .video-chat-dialogue {
-    border-right: 0;
-    min-height: 400px;
-    flex: none;
-  }
-  .video-chat-messages {
-    max-height: 45vh;
-  }
-  .video-chat-preview {
-    overflow: visible;
-    border-top: 1px solid var(--line);
-  }
-  .video-chat-submit {
-    flex-wrap: wrap;
-  }
-  .video-chat-preview video {
-    max-height: none;
-  }
-  .video-chat-options {
-    font-size: 11px;
-    gap: 10px;
-  }
-  .video-chat-composer textarea {
-    font-size: 16px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .video-chat-messages {
-    scroll-behavior: auto;
+  .vc-header h2 {
+    font-size: 18px;
   }
 }
 </style>

@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.voice.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -62,7 +63,7 @@ public class CreationVoiceProperties {
                 || transcribeTimeout == null || transcribeTimeout.isNegative() || transcribeTimeout.isZero()
                 || transcribePollInterval == null || transcribePollInterval.isNegative() || transcribePollInterval.isZero())
             throw new IllegalStateException("配音调用超时配置无效");
-        if (maxSceneCharacters < 1 || maxSceneCharacters > 2000 || maxScenes < 1 || maxScenes > 48)
+        if (maxSceneCharacters < 1 || maxSceneCharacters > 2000 || maxScenes < 1 || maxScenes > MAX_SCENES)
             throw new IllegalStateException("配音场景数量或文稿长度上限无效");
     }
 

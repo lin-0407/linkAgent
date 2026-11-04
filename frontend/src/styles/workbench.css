@@ -721,3 +721,28 @@ body
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 创作片场改版：页面自带顶栏与作品栏，隐藏全局工具轨，整屏交给创作首页。
+   其它路由仍保留原框架，导航入口由创作片场顶栏的「工作台」菜单承接。 */
+.surface-root-creator .workbench-topbar,
+.surface-root-creator .workbench-sidebar {
+  display: none;
+}
+.surface-root-creator .workbench-content {
+  height: 100dvh;
+  min-height: 100dvh;
+  margin-left: 0;
+  overflow: hidden;
+}
+.surface-root-creator .workbench-skip-link:focus {
+  left: 12px;
+}
+/* 全局工具轨隐藏后，状态栏不再需要为它留出 64px 缩进。 */
+.surface-root-creator .system-status-bar {
+  left: 0;
+}
+@media (max-width: 640px) {
+  .surface-root-creator .workbench-content {
+    height: 100dvh;
+  }
+}

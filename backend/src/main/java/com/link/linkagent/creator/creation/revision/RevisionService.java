@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.revision;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
@@ -105,7 +106,7 @@ public class RevisionService {
         if(differences.isEmpty())throw conflict("修改内容与原版一致，没有需要保存的变化");
         long frames=nodes.stream().mapToLong(n->Math.round(n.path("durationMs").asLong()*30.0/1000)).sum();
         long target=Math.round(frames*1000.0/30);
-        if(target<1000 || target>180000)throw conflict("修改后总时长须在 1 至 180 秒之间");
+        if(!validDuration(target))throw conflict("修改后总时长无效，请确认在 1 秒以上");
         if(document.path("targetDurationMs").asLong()!=target) {
             differences.add(new Difference(null,"targetDurationMs",document.path("targetDurationMs"),json.getNodeFactory().numberNode(target)));
             document.put("targetDurationMs",target);

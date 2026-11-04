@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -35,7 +36,7 @@ public class StoryboardPersistence {
     /** 逐幕 Agent 的实际调用上限；关闭时退回一次性生成，一次调用一笔预留。 */
     @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.enabled:true}")
     private boolean agentEnabled = true;
-    @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.max-calls:50}")
+    @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.max-calls:10000}")
     private int agentMaxCalls = 50;
     /** 测试和旧调用入口：汇率取部署配置值。 */
     public StoryboardPersistence(StoryboardMapper mapper,MediaUploadMapper media,CreatorTaskMapper tasks,CreationRuntimeMapper runs,
@@ -140,14 +141,17 @@ public class StoryboardPersistence {
     /**
      * 预估本次准备要预留多少次模型调用。
      *
-     * <p>按「单幕最长 8 秒」算真实幕数：150 秒 19 幕、180 秒 23 幕。
-     * 每幕按「首写 + 一次重写」预留，另加 4 次大纲与整片检查余量；
-     * 代码仍允许更多次重写，但总调用数由 {@code agentMaxCalls} 硬封顶，超出即按已有草稿停止。
+     * <p>按「单幕最长 8 秒」算真实幕数，并随目标时长线性增长、不再封顶：
+     * 150 秒 19 幕、180 秒 23 幕、10 分钟 75 幕。每幕按「首写 + 一次重写」预留，
+     * 另加 4 次大纲与整片检查余量。长视频的估算因此会自然撞上预算闸门；
+     * {@code agentMaxCalls} 只用于防配置写错时预留爆炸。
      */
     static int estimatedCalls(long targetMs, int agentMaxCalls, boolean agentEnabled) {
         if (!agentEnabled) return 1;
-        int scenes = (int) Math.max(3, Math.min(30, Math.ceil(targetMs / 8000.0)));
-        return Math.max(4, Math.min(Math.max(4, agentMaxCalls), scenes * 2 + 4));
+        // 幕数随目标时长线性增长、不再封顶：准备费用估算必须跟着变长，预算闸门才不会在长视频上失效。
+        long scenes = Math.max(3L, (long) Math.ceil(targetMs / 8000.0));
+        long calls = scenes * 2 + 4;
+        return (int) Math.max(4, Math.min(Math.max(4L, (long) agentMaxCalls), calls));
     }
 
     private ObjectNode preparationRequest(Brief brief,List<Asset> frozen) {
@@ -292,7 +296,7 @@ public class StoryboardPersistence {
         var current=brief(task,owner,parent.briefId());
         if(current.revision()!=mapper.briefRevision(task,owner))throw conflict("当前简报已更新，请使用最新简报的故事板调整时间线");
         long target=document.path("targetDurationMs").asLong();
-        if(target<1000 || target>180000)throw conflict("调整后的总时长必须在 1 至 180 秒之间");
+        if(!validDuration(target))throw conflict("调整后的总时长无效，请确认场景合计在 1 秒以上");
         long frames=0;
         for(var scene:candidate.scenes())frames+=Math.round(scene.durationMs()*30.0/1000);
         if(Math.round(frames*1000.0/30)!=target)throw conflict("新简报目标时长与调整后场景帧长不一致");

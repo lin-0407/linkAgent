@@ -27,7 +27,7 @@ import { useAppStore } from '@/stores/appStore'
 const SettingsDrawer = defineAsyncComponent(() => import('@/components/SettingsDrawer.vue'))
 
 const appStore = useAppStore()
-const { settingsOpen, assistantOpen, developerMode } = storeToRefs(appStore)
+const { settingsOpen, assistantOpen, developerMode, guideOpen } = storeToRefs(appStore)
 const route = useRoute()
 // 桌面侧栏和手机菜单共用入口，避免两端的功能导航逐渐不一致。
 const navigationGroups = [
@@ -53,7 +53,6 @@ const routeLabel = computed(
     navigationGroups.flatMap((group) => group.items).find((item) => item.path === route.path)
       ?.label ?? '页面未找到',
 )
-const guideOpen = ref(false)
 const mobileNavigationOpen = ref(false)
 /** 设置抽屉首次打开后常驻：既省首屏体积，又不让每次开关抽屉都重拉配置。 */
 const settingsDrawerMounted = ref(false)
@@ -63,6 +62,9 @@ watch(settingsOpen, (open) => {
 
 function closeGuide() {
   guideOpen.value = false
+}
+function openGuide() {
+  guideOpen.value = true
 }
 function closeMobileNavigation() {
   mobileNavigationOpen.value = false
@@ -133,7 +135,7 @@ watch(() => route.path, closeMobileNavigation)
         >
           <MessageCircle :size="19" :stroke-width="1.8" aria-hidden="true" /><span>创作助手</span>
         </button>
-        <button type="button" class="workbench-guide-button" @click="guideOpen = true">
+        <button type="button" class="workbench-guide-button" @click="openGuide">
           <HelpCircle :size="17" :stroke-width="1.8" aria-hidden="true" /><span>使用指南</span>
         </button>
         <span class="workbench-topbar-divider" aria-hidden="true"></span>

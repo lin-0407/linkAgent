@@ -37,8 +37,8 @@ def inspect_clips(project, ffprobe, control):
             sar = float(Fraction(video.get("sample_aspect_ratio", "1:1").replace(":", "/")))
         except (KeyError, ValueError, ZeroDivisionError, OverflowError) as error:
             raise RenderError("INVALID_VIDEO", "视频元数据无法确定") from error
-        require(math.isfinite(duration) and 0 < duration <= 1800 and math.isfinite(origin)
-                and abs(origin) <= 1800 and 0 < area <= 8_000_000 and 0 < rate <= 60
+        require(math.isfinite(duration) and 0 < duration <= 7200 and math.isfinite(origin)
+                and abs(origin) <= 7200 and 0 < area <= 8_000_000 and 0 < rate <= 60
                 and math.isfinite(sar) and 0 < sar <= 16 and area * sar <= 8_000_000
                 and video.get("codec_name") in ("h264", "hevc")
                 and video.get("disposition", {}).get("attached_pic", 0) == 0,

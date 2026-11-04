@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -191,7 +192,7 @@ public class AutomaticProductionPlanService {
         id(request.publishingSessionId()); id(request.publishingResultId()); id(request.storyboardId());
         if (request.baseVersionId() != null) id(request.baseVersionId());
         if (request.renderContentHash() == null || !request.renderContentHash().matches("[0-9a-f]{64}")
-                || request.targetDurationMs() < 1000 || request.targetDurationMs() > 180000) throw conflict("固定工程摘要或目标时长不受支持");
+                || !validDuration(request.targetDurationMs())) throw conflict("固定工程摘要或目标时长不受支持");
     }
     private String textOrReference(ObjectNode node, String field) {
         String value = node.path(field).asText(""); return value.isBlank() ? "见已确认发布方案" : value;

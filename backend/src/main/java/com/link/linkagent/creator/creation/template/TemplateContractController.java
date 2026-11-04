@@ -95,6 +95,14 @@ public class TemplateContractController {
                 .body(registry.view(taskId, "default", boardId));
     }
 
+    /** 整片画面覆盖：控制台据此提示「这一片有几幕真的用了 AI 画面」。 */
+    @GetMapping("/storyboards/{boardId}/scene-templates:coverage")
+    public ResponseEntity<TemplateRegistry.Coverage> coverage(@PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(registry.coverage(taskId, "default", boardId));
+    }
+
     @PostMapping("/storyboards/{boardId}/scene-templates/{templateId}:confirm")
     public ResponseEntity<TemplateRegistry.SceneTemplateView> confirm(@PathVariable @Pattern(regexp = ID) String taskId,
             @PathVariable @Pattern(regexp = ID) String boardId,

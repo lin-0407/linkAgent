@@ -6,7 +6,7 @@ from pathlib import Path
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from .contract import RenderError, require
+from .contract import RenderError, cjk_sc_font_index, require
 
 
 class Visuals:
@@ -17,12 +17,15 @@ class Visuals:
         if not self.font_path.is_file():
             raise RenderError("FONT_MISSING", "需要部署可用的中文字体", 3)
         try:
-            with TTFont(str(self.font_path), fontNumber=0, lazy=True) as font:
+            # TTC 的 face 0 是日文字形；简体中文成片必须显式选中 SC face。
+            self.font_index = cjk_sc_font_index(self.font_path)
+            with TTFont(str(self.font_path), fontNumber=self.font_index, lazy=True) as font:
                 coverage = font.getBestCmap()
             subtitle_size = project.document["video"].get("subtitleFontSize", 36)
             self.subtitle_line_height = round(subtitle_size * 49 / 36)
             # display 只在无正文的标题场景启用，字重与正文拉开层次。
-            self.fonts = {name: ImageFont.truetype(str(self.font_path), round(size * self.scale))
+            self.fonts = {name: ImageFont.truetype(str(self.font_path), round(size * self.scale),
+                                                   index=self.font_index)
                           for name, size in (("display", 64), ("title", 48), ("body", 30),
                                              ("subtitle", subtitle_size), ("label", 20))}
         except Exception as error:

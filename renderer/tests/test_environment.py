@@ -9,6 +9,11 @@ FONT = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
 
 
 class EnvironmentTest(unittest.TestCase):
+    def test_cjk_font_uses_simplified_chinese_face(self):
+        from linkagent_renderer.contract import cjk_sc_font_index
+        self.assertEqual(2, cjk_sc_font_index(FONT))
+        self.assertEqual(0, cjk_sc_font_index(Path("/nonexistent/single.ttf")))
+
     def invoke(self, font=FONT, ffmpeg="ffmpeg"):
         return subprocess.run([sys.executable, "-m", "linkagent_renderer", "check-env", "--font", str(font), "--ffmpeg", ffmpeg], capture_output=True, text=True, timeout=15)
 

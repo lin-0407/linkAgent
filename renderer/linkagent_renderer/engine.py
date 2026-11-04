@@ -1,5 +1,6 @@
 """固定编码、流式写帧和本地质量检查；清单是最后一步发布的成功凭据。"""
 
+import hashlib
 import json
 import math
 import os
@@ -87,6 +88,10 @@ class Control:
 
 # 场景之间做 6 帧交叉淡化，硬切会让成片显得像幻灯片。
 FADE_FRAMES = 6
+# 按幕生成片段并缓存：改一幕只重编那一幕，其余直接复用既有 mp4。
+# 关闭方式：RENDER_SEGMENT_CACHE=0（保留单趟编码路径，便于对照排查）。
+SEGMENT_CACHE = os.environ.get("RENDER_SEGMENT_CACHE", "1") != "0"
+SEGMENT_CACHE_MB = int(os.environ.get("RENDER_SEGMENT_CACHE_MB", "4096"))
 
 
 def timestamp(milliseconds):
@@ -183,7 +188,182 @@ def inspect_output(project, output, ffmpeg, ffprobe, control):
             "fullDecodePassed": True}
 
 
-def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprobe="ffprobe", timeout=600):
+def digest_text(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _encoder(path, project, ffmpeg, control):
+    """单幕片段编码器：只写画面，音轨在最后一步统一混入。"""
+    command = [ffmpeg, "-v", "error", "-nostdin", "-threads", "2", "-filter_threads", "1",
+               "-f", "rawvideo", "-pix_fmt", "rgb24", "-s:v", f"{project.width}x{project.height}",
+               "-r", str(project.fps), "-i", "pipe:0",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-threads", "2",
+               "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", str(path)]
+    return control.spawn(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+
+def _write_scene(project, visuals, scene, decoder, previous, control, sink, guard=None):
+    """把一幕的帧写进 sink；返回最后一帧，供下一幕的入场过渡使用。"""
+    first, last = scene["startFrame"], scene["endFrame"] - 1
+    try:
+        for frame in range(first, scene["endFrame"]):
+            control.check()
+            if guard:
+                guard(frame)
+            source = decoder.frame() if decoder else None
+            try:
+                image = visuals.frame(scene, frame, True, source)
+                if previous is not None and frame - first < FADE_FRAMES:
+                    mixed = Image.blend(previous, image, (frame - first + 1) / FADE_FRAMES)
+                    image.close(); image = mixed
+                try:
+                    sink(image.tobytes())
+                finally:
+                    if frame == last and previous is not image:
+                        if previous is not None:
+                            previous.close()
+                        previous = image.copy()
+                    image.close()
+            finally:
+                if source is not None:
+                    source.close()
+        if decoder:
+            decoder.finish()
+    finally:
+        if decoder:
+            decoder.close()
+    return previous
+
+
+def _segment_key(project, font_sha, scene, previous_key):
+    """
+    片段缓存键：画面输入、画幅帧率、字体、字幕样式，加上前一幕的键。
+
+    前一幕参与键是因为相邻场景之间有 6 帧交叉淡化；上一幕变了，这一幕头几帧也会变。
+    场景自带绝对起止帧，所以时间线一变，后续片段自动失效——宁可重编，也不能错位。
+    """
+    payload = {"version": VERSION, "font": font_sha, "width": project.width, "height": project.height,
+               "fps": project.fps, "video": project.document.get("video"), "scene": scene,
+               "previous": previous_key}
+    return digest_text(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+
+def _last_frame(path, ffmpeg, control, scratch):
+    """从已缓存的片段里取最后一帧，保证入场过渡与「上一幕刚渲染完」一致。"""
+    target = scratch / (path.stem + ".last.png")
+    try:
+        control.run([ffmpeg, "-v", "error", "-nostdin", "-sseof", "-0.2", "-i", str(path),
+                     "-frames:v", "1", "-y", str(target)], True)
+        if target.is_file():
+            return Image.open(target).convert("RGB")
+    except Exception:
+        return None
+    return None
+
+
+def _encode_segments(project, visuals, clips, output, font_path, ffmpeg, control, cache=None):
+    """逐幕编码到缓存片段，再无损拼接并混入音轨；返回复用了几段。"""
+    root = _cache_root(project, cache)
+    root.mkdir(parents=True, exist_ok=True)
+    font_sha = digest(Path(font_path))
+    scenes = project.document["scenes"]
+    segments, reused, previous_key, previous = [], 0, "none", None
+    # 封面不带字幕，只能单独画：从片段里截会把字幕一起截进封面。
+    cover_scene = scenes[0]
+    cover_decoder = (ClipFrames(project, cover_scene, clips[cover_scene["clip"]["assetId"]], ffmpeg, control)
+                     if "clip" in cover_scene else None)
+    try:
+        source = cover_decoder.frame() if cover_decoder else None
+        try:
+            cover = visuals.frame(cover_scene, 0, False, source)
+            cover.save(output / "cover.png"); cover.close()
+        finally:
+            if source is not None:
+                source.close()
+    finally:
+        if cover_decoder:
+            cover_decoder.close()
+    try:
+        for scene in scenes:
+            key = _segment_key(project, font_sha, scene, previous_key)
+            cached = root / f"{key}.mp4"
+            if cached.is_file() and cached.stat().st_size > 8192:
+                if previous is not None:
+                    previous.close()
+                previous = _last_frame(cached, ffmpeg, control, root)
+                segments.append(cached); reused += 1; previous_key = key
+                continue
+            partial = root / f".{key}.part.mp4"
+            decoder = (ClipFrames(project, scene, clips[scene["clip"]["assetId"]], ffmpeg, control)
+                       if "clip" in scene else None)
+            child = _encoder(partial, project, ffmpeg, control)
+            try:
+                def guard(frame):
+                    if frame % 24 == 0:
+                        require((output / "render.log").stat().st_size <= 1024**2,
+                                "渲染日志超过本次大小限制", "OUTPUT_TOO_LARGE")
+                previous = _write_scene(project, visuals, scene, decoder, previous, control,
+                                        child.stdin.write, guard)
+                child.stdin.close(); child.wait()
+            except BrokenPipeError as error:
+                control.check()
+                raise RenderError("ENCODING_FAILED", "片段编码器提前结束，详见渲染日志", 4) from error
+            control.check()
+            if child.returncode:
+                raise RenderError("ENCODING_FAILED", "片段编码失败，详见渲染日志", 4)
+            partial.replace(cached)
+            segments.append(cached); previous_key = key
+    finally:
+        if previous is not None:
+            previous.close()
+    listing = output / "_segments.txt"
+    listing.write_text("".join(f"file '{item.as_posix()}'\n" for item in segments), encoding="utf-8")
+    merged = output / "_video.only.mp4"
+    control.run([ffmpeg, "-v", "error", "-nostdin", "-f", "concat", "-safe", "0", "-i", str(listing),
+                 "-c", "copy", "-y", str(merged)], False)
+    require(merged.is_file() and merged.stat().st_size > 0, "拼接片段失败", "ENCODING_FAILED")
+    control.run([ffmpeg, "-v", "error", "-nostdin", "-i", str(merged), "-i", str(output / "_audio.wav"),
+                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                 "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-y",
+                 str(output / "_video.partial.mp4")], False)
+    merged.unlink(missing_ok=True); listing.unlink(missing_ok=True)
+    _trim_cache(root, SEGMENT_CACHE_MB * 1024 * 1024)
+    return reused
+
+
+def _trim_cache(root, limit_bytes):
+    """缓存只保留最近用到的片段；超出上限从最旧的开始删。"""
+    try:
+        files = [item for item in root.glob("*.mp4") if item.is_file()]
+        total = sum(item.stat().st_size for item in files)
+        if total <= limit_bytes:
+            return
+        for item in sorted(files, key=lambda entry: entry.stat().st_mtime):
+            if total <= limit_bytes:
+                break
+            size = item.stat().st_size
+            item.unlink(missing_ok=True)
+            total -= size
+    except OSError:
+        pass
+
+
+def _cache_root(project, configured=None):
+    """缓存放在 run 目录之外：每次尝试都是新目录，放在里面就永远命中不了。"""
+    if configured:
+        return Path(configured)
+    override = os.environ.get("RENDER_SEGMENT_CACHE_DIR")
+    if override:
+        return Path(override)
+    try:
+        run_dir = project.root.parent
+        return run_dir.parent / "_segments"
+    except Exception:
+        return project.root / "_segments"
+
+
+def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprobe="ffprobe", timeout=600,
+           segment_cache=None):
     control = Control(timeout)
     started = time.monotonic()
     project = load_project(Path(input_path), Path(work_root))
@@ -221,62 +401,69 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
             srt = "\n\n".join(f"{index}\n{timestamp(cue['startMs'])} --> {timestamp(cue['endMs'])}\n{cue['text']}"
                                 for index, cue in enumerate(cues, 1)) + "\n"
             (output / "subtitles.srt").write_text(srt, encoding="utf-8")
-            command = [ffmpeg, "-v", "error", "-nostdin", "-threads", "2", "-filter_threads", "1",
-                       "-f", "rawvideo", "-pix_fmt", "rgb24", "-s:v", f"{project.width}x{project.height}",
-                       "-r", str(project.fps), "-i", "pipe:0", "-protocol_whitelist", "file,pipe",
-                       "-i", str(output / "_audio.wav"), "-map", "0:v:0", "-map", "1:a:0",
-                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-threads", "2",
-                       "-pix_fmt", "yuv420p", "-c:a", "aac",
-                       "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-y",
-                       str(output / "_video.partial.mp4")]
-            child = control.spawn(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
-            try:
-                for scene in project.document["scenes"]:
-                    decoder = (ClipFrames(project, scene, clips[scene["clip"]["assetId"]], ffmpeg, control)
-                               if "clip" in scene else None)
-                    first = scene["startFrame"]
-                    last = scene["endFrame"] - 1
-                    try:
-                        for frame in range(first, scene["endFrame"]):
-                            control.check()
-                            if frame % 24 == 0:
-                                require((output / "render.log").stat().st_size <= 1024**2
-                                        and (not (output / "_video.partial.mp4").exists()
-                                             or (output / "_video.partial.mp4").stat().st_size <= 512 * 1024**2),
-                                        "输出或日志超过本次大小限制", "OUTPUT_TOO_LARGE")
-                            source = decoder.frame() if decoder else None
-                            try:
-                                if frame == 0:
-                                    cover = visuals.frame(scene, frame, False, source)
-                                    cover.save(output / "cover.png"); cover.close()
-                                image = visuals.frame(scene, frame, True, source)
-                                if previous is not None and frame - first < FADE_FRAMES:
-                                    mixed = Image.blend(previous, image, (frame - first + 1) / FADE_FRAMES)
-                                    image.close(); image = mixed
+            if SEGMENT_CACHE:
+                reused = _encode_segments(project, visuals, clips, output, font_path, ffmpeg, control,
+                                          segment_cache)
+                # 片段路径在内部管理过渡帧，外层不再持有上一帧。
+                previous = None
+            else:
+                command = [ffmpeg, "-v", "error", "-nostdin", "-threads", "2", "-filter_threads", "1",
+                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-s:v", f"{project.width}x{project.height}",
+                           "-r", str(project.fps), "-i", "pipe:0", "-protocol_whitelist", "file,pipe",
+                           "-i", str(output / "_audio.wav"), "-map", "0:v:0", "-map", "1:a:0",
+                           "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-threads", "2",
+                           "-pix_fmt", "yuv420p", "-c:a", "aac",
+                           "-b:a", "160k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-y",
+                           str(output / "_video.partial.mp4")]
+                child = control.spawn(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+                try:
+                    for scene in project.document["scenes"]:
+                        decoder = (ClipFrames(project, scene, clips[scene["clip"]["assetId"]], ffmpeg, control)
+                                   if "clip" in scene else None)
+                        first = scene["startFrame"]
+                        last = scene["endFrame"] - 1
+                        try:
+                            for frame in range(first, scene["endFrame"]):
+                                control.check()
+                                if frame % 24 == 0:
+                                    require((output / "render.log").stat().st_size <= 1024**2
+                                            and (not (output / "_video.partial.mp4").exists()
+                                                 or (output / "_video.partial.mp4").stat().st_size <= 512 * 1024**2),
+                                            "输出或日志超过本次大小限制", "OUTPUT_TOO_LARGE")
+                                source = decoder.frame() if decoder else None
                                 try:
-                                    child.stdin.write(image.tobytes())
+                                    if frame == 0:
+                                        cover = visuals.frame(scene, frame, False, source)
+                                        cover.save(output / "cover.png"); cover.close()
+                                    image = visuals.frame(scene, frame, True, source)
+                                    if previous is not None and frame - first < FADE_FRAMES:
+                                        mixed = Image.blend(previous, image, (frame - first + 1) / FADE_FRAMES)
+                                        image.close(); image = mixed
+                                    try:
+                                        child.stdin.write(image.tobytes())
+                                    finally:
+                                        if frame == last and previous is not image:
+                                            if previous is not None:
+                                                previous.close()
+                                            previous = image.copy()
+                                        image.close()
                                 finally:
-                                    if frame == last and previous is not image:
-                                        if previous is not None:
-                                            previous.close()
-                                        previous = image.copy()
-                                    image.close()
-                            finally:
-                                if source is not None:
-                                    source.close()
-                        if decoder:
-                            decoder.finish()
-                    finally:
-                        if decoder:
-                            decoder.close()
-                child.stdin.close()
-                child.wait()
-            except BrokenPipeError as error:
+                                    if source is not None:
+                                        source.close()
+                            if decoder:
+                                decoder.finish()
+                        finally:
+                            if decoder:
+                                decoder.close()
+                    child.stdin.close()
+                    child.wait()
+                except BrokenPipeError as error:
+                    control.check()
+                    raise RenderError("ENCODING_FAILED", "编码器提前结束，详见渲染日志", 4) from error
                 control.check()
-                raise RenderError("ENCODING_FAILED", "编码器提前结束，详见渲染日志", 4) from error
-            control.check()
-            if child.returncode:
-                raise RenderError("ENCODING_FAILED", "视频编码失败，详见渲染日志", 4)
+                if child.returncode:
+                    raise RenderError("ENCODING_FAILED", "视频编码失败，详见渲染日志", 4)
+                reused = 0
             media_quality = inspect_output(project, output / "_video.partial.mp4", ffmpeg, ffprobe, control)
         for asset in project.document["assets"]:
             require(digest(project.assets[asset["id"]]) == asset["sha256"], "渲染期间源资产发生变化", "ASSET_CHANGED")
@@ -297,6 +484,7 @@ def render(input_path, work_root, output_dir, font_path, ffmpeg="ffmpeg", ffprob
                   "inputHash": project.document["inputHash"], "fontSha256": digest(Path(font_path)),
                   "durationMs": round(project.duration_ms), "elapsedMs": round((time.monotonic() - started) * 1000),
                   "media": media_quality | levels, "files": files, "quality": quality,
+                  "segments": {"total": len(project.document["scenes"]), "reused": reused},
                   "warnings": review(project) + ["字幕文意由输入提供；本地检查不等同于 ASR 对齐或发布前完整试映"]}
         if project.document["schemaVersion"] == 2:
             result["inputSchemaVersion"] = 2

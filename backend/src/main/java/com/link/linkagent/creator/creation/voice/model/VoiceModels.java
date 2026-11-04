@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.voice.model;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.*;
@@ -11,7 +12,7 @@ public final class VoiceModels {
 
     public record Generate(@NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotNull @DecimalMin("0.000001") @Digits(integer = 12, fraction = 6) BigDecimal maxAdditionalCostCny,
-            @Size(min = 1, max = 48) List<@NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,64}") String> sceneIds) {
+            @Size(min = 1, max = MAX_SCENES) List<@NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,64}") String> sceneIds) {
         public Generate(Long revision, BigDecimal maximum) { this(revision, maximum, null); }
     }
 

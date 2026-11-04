@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.agent;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -61,11 +62,11 @@ public class StoryboardAgent {
 
     public StoryboardAgent(StoryboardCodec codec, StoryboardCompiler compiler, StoryboardDraftMapper drafts,
             ObjectMapper json, CreationAgentJournal journal,
-            @Value("${creator.creation.storyboard.agent.max-scenes:24}") int maxScenes,
+            @Value("${creator.creation.storyboard.agent.max-scenes:2000}") int maxScenes,
             @Value("${creator.creation.storyboard.agent.max-repair-rounds:2}") int maxRepairRounds,
-            @Value("${creator.creation.storyboard.agent.max-calls:32}") int maxCalls,
+            @Value("${creator.creation.storyboard.agent.max-calls:10000}") int maxCalls,
             @Value("${creator.creation.storyboard.agent.cost-per-call-cny:0.05}") BigDecimal maxCostCny,
-            @Value("${creator.creation.storyboard.agent.max-wall-seconds:1800}") long maxWallSeconds) {
+            @Value("${creator.creation.storyboard.agent.max-wall-seconds:14400}") long maxWallSeconds) {
         this.codec = codec;
         this.compiler = compiler;
         this.drafts = drafts;
@@ -133,7 +134,7 @@ public class StoryboardAgent {
                 outline = outline(session, caller, context, briefTarget, briefDialogue, briefContentKind,
                         assets, draftMode);
             long target = draftMode && outline.targetDurationMs() != null && outline.targetDurationMs() >= 1000
-                    ? Math.min(180000, outline.targetDurationMs()) : briefTarget;
+                    ? Math.min(MAX_DURATION_MS, outline.targetDurationMs()) : briefTarget;
             if (!resumedOutline) balance(outline.scenes(), target);
             state.outline = outline;
             if (!resumedOutline) session.checkpoint(json.valueToTree(Map.of(
@@ -223,7 +224,7 @@ public class StoryboardAgent {
             try {
                 Outline outline = parseOutline(raw.content());
                 long target = draftMode && outline.targetDurationMs() != null && outline.targetDurationMs() >= 1000
-                        ? Math.min(180000, outline.targetDurationMs()) : briefTarget;
+                        ? Math.min(MAX_DURATION_MS, outline.targetDurationMs()) : briefTarget;
                 // 时长由代码按帧收口，模型不需要算总账；布局先降到本次真能用的集合，再校验。
                 balance(outline.scenes(), target);
                 List<String> adjustments = normalizeLayouts(outline, assets);
@@ -268,7 +269,7 @@ public class StoryboardAgent {
         List<String> problems = new ArrayList<>();
         List<OutlineScene> scenes = outline.scenes();
         long target = draftMode && outline.targetDurationMs() != null && outline.targetDurationMs() >= 1000
-                ? Math.min(180000, outline.targetDurationMs()) : briefTarget;
+                ? Math.min(MAX_DURATION_MS, outline.targetDurationMs()) : briefTarget;
         // 单幕最长 8 秒：幕数不够时总时长一定凑不齐，先在这里拦，比逐幕写完后整片检查失败便宜。
         int minimum = Math.max(3, (int) Math.ceil(target / 8000.0));
         if (scenes.size() < minimum) problems.add("至少需要 " + minimum + " 幕（目标时长 " + target + "ms）");
@@ -848,7 +849,7 @@ public class StoryboardAgent {
 
                 规则：
                 1. id / layout / durationMs / audioMode 由大纲给定，必须原样保留。
-                2. title ≤60 字；body ≤4 条、每条 ≤90 字；narration ≤1000 字。
+                2. title ≤20 字（渲染最多 2 行）；body 最多 3 条、每条 ≤20 字（渲染每条最多 3 行、整幕正文合计最多 5 行）；narration ≤1000 字，长旁白由系统自动拆成多条短字幕，不要自己拆。
                 3. TITLE_CARD 至少 2 条正文或标题 ≥12 字；COMPARE_CARD 正好 2 条正文；
                    IMAGE_CARD / VIDEO_CLIP 的 body 必须为空数组。
                 4. 只有真实存在且类型匹配的素材才能写进 visualAssetId / narrationAssetId；
@@ -857,7 +858,7 @@ public class StoryboardAgent {
                 6. cues 必须是空数组：字幕时间由后续音频对齐产生，不能凭空写。
                 7. sourceRefs 必须引用输入里出现过的来源 id，至少一个。
                 8. TTS 文稿按每秒约 3 至 4 个汉字控制长度，给声音留余量；不要把旁白原句抄进 title/body。
-                9. body 是屏幕上的要点，不是旁白复述；每条尽量短，能在 16:9 画面里一眼读完。
+                9. body 是屏幕上的要点，不是旁白复述；每条 ≤20 字、整幕不超过 3 条，超长会在渲染期被 TEXT_OVERFLOW 拒绝。
                 10. 不要 Markdown 围栏，不要前后解释，只输出一个 JSON 对象。
                 """;
     }

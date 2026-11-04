@@ -85,7 +85,7 @@ class DifyDraftHttpTest {
         for (String body : List.of(INPUT.replace("\"budgetLimitCny\":5,", ""),
                 INPUT.replace("\"budgetLimitCny\":5", "\"budgetLimitCny\":0"),
                 INPUT.replace("\"expectedWorkspaceRevision\":-1,", ""),
-                INPUT.replace("\"targetDurationMs\":30000", "\"targetDurationMs\":180001"))) {
+                INPUT.replace("\"targetDurationMs\":30000", "\"targetDurationMs\":7200001"))) {
             assertThat(http.exchange(ROOT, HttpMethod.POST, new HttpEntity<>(body, headers), String.class)
                     .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         }

@@ -306,14 +306,28 @@ export type SceneTemplateResult = {
 export const readSceneTemplates = (task: string, board: string) =>
   get<SceneTemplateView[]>(`${root(task)}/storyboards/${id(board)}/scene-templates`)
 /** regenerate 为真时忽略已有产物重新生成；默认复用同一批输入的冻结版本，不重复花钱。 */
-export const generateSceneTemplate = (task: string, board: string, sceneId: string, regenerate = false) =>
-  post<SceneTemplateResult>(`${root(task)}/storyboards/${id(board)}/scene-templates`, { sceneId, regenerate })
+export const generateSceneTemplate = (
+  task: string,
+  board: string,
+  sceneId: string,
+  regenerate = false,
+) =>
+  post<SceneTemplateResult>(`${root(task)}/storyboards/${id(board)}/scene-templates`, {
+    sceneId,
+    regenerate,
+  })
 export const confirmSceneTemplate = (task: string, board: string, templateId: string) =>
-  post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:confirm`)
+  post<SceneTemplateView>(
+    `${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:confirm`,
+  )
 export const disableSceneTemplate = (task: string, board: string, templateId: string) =>
-  post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:disable`)
+  post<SceneTemplateView>(
+    `${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:disable`,
+  )
 export const enableSceneTemplate = (task: string, board: string, templateId: string) =>
-  post<SceneTemplateView>(`${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:enable`)
+  post<SceneTemplateView>(
+    `${root(task)}/storyboards/${id(board)}/scene-templates/${id(templateId)}:enable`,
+  )
 
 /** 只管一幕的重渲结果：mode 决定复用、按冻结 HTML 重渲还是重新生成。 */
 export type SceneRerenderResult = {
@@ -338,7 +352,20 @@ export type SceneCost = {
   costCny: number
   elapsedMs: number
 }
+export type SceneCoverage = {
+  total: number
+  ready: number
+  missing: string[]
+  styleId: string | null
+}
+/** 本片会有几幕真的用上 AI 画面；缺的幕由控制台一键补齐。 */
+export const readSceneCoverage = (task: string, board: string) =>
+  get<SceneCoverage>(`${root(task)}/storyboards/${id(board)}/scene-templates:coverage`)
+
 export const rerenderScene = (task: string, board: string, sceneId: string, mode = 'AUTO') =>
-  post<SceneRerenderResult>(`${root(task)}/storyboards/${id(board)}/scenes/${id(sceneId)}:rerender`, { mode })
+  post<SceneRerenderResult>(
+    `${root(task)}/storyboards/${id(board)}/scenes/${id(sceneId)}:rerender`,
+    { mode },
+  )
 export const readSceneCosts = (task: string, board: string) =>
   get<SceneCost[]>(`${root(task)}/storyboards/${id(board)}/scenes:usage`)

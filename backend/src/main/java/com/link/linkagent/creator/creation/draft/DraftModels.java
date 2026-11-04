@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.draft;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.link.linkagent.creator.creation.execution.ExecutionModels;
 import com.link.linkagent.creator.creation.model.CreationRuntimeModels;
@@ -14,7 +15,7 @@ public final class DraftModels {
             @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String baseDraftId,
             @NotNull @Size(max=8000) String instruction,
             @NotNull @DecimalMin("0.000001") @Digits(integer=12,fraction=6) BigDecimal budgetLimitCny,
-            @Min(1000) @Max(180000) long targetDurationMs,
+            @Min(MIN_DURATION_MS) @Max(MAX_DURATION_MS) long targetDurationMs,
             @NotNull @Size(max=32) List<@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String> assetIds) { }
     public record Draft(String draftId,String taskId,String ownerId,int version,String baseDraftId,
             String requestJson,String requestHash,String idempotencyKey,String status,String briefId,

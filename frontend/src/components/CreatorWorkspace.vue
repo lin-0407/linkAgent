@@ -2,7 +2,21 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { errorText } from '@/utils/error'
 import { storeToRefs } from 'pinia'
-import { ArrowRight, FileText, FolderOpen } from '@lucide/vue'
+import {
+  Activity,
+  ArrowRight,
+  BrainCircuit,
+  Clapperboard,
+  FileText,
+  FolderOpen,
+  HelpCircle,
+  Library,
+  Menu,
+  MessageCircle,
+  MonitorPlay,
+  RotateCcw,
+  SlidersHorizontal,
+} from '@lucide/vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/http'
 import {
@@ -20,6 +34,7 @@ import {
   getMediaFeatureStatus,
 } from '@/api/media'
 import { getCurrentProductionPlan } from '@/api/creatorProduction'
+import CreatorProfilePopover from '@/components/CreatorProfilePopover.vue'
 import NotificationToast from '@/components/NotificationToast.vue'
 import CreatorDeleteConfirmModal from '@/components/creator/CreatorDeleteConfirmModal.vue'
 import CreatorDevTestModal from '@/components/creator/CreatorDevTestModal.vue'
@@ -67,6 +82,7 @@ import type {
 } from '@/types/creator'
 import type { DraftVideo, MediaProcessingJob, PreflightReviewStatus } from '@/types/media'
 import { useCreatorStore } from '@/stores/creatorStore'
+import { useAppStore } from '@/stores/appStore'
 import { useAssistantBusinessRefresh } from '@/composables/useAssistantBusinessRefresh'
 import { useCreatorEvaluation, type CreatorEvaluationResultDraft } from '@/composables/creator/useCreatorEvaluation'
 import { useCreatorUsage } from '@/composables/creator/useCreatorUsage'
@@ -113,6 +129,17 @@ const props = withDefaults(
 )
 const route = useRoute()
 const router = useRouter()
+const appStore = useAppStore()
+const workbenchMenu = ref<HTMLDetailsElement | null>(null)
+function closeWorkbenchMenu() {
+  if (workbenchMenu.value) workbenchMenu.value.open = false
+}
+function handleDocumentClick(event: MouseEvent) {
+  const menu = workbenchMenu.value
+  if (menu?.open && !menu.contains(event.target as Node)) menu.open = false
+}
+onMounted(() => document.addEventListener('click', handleDocumentClick))
+onBeforeUnmount(() => document.removeEventListener('click', handleDocumentClick))
 
 // 仅开发环境允许通过显式查询参数进入无后端布局预览，生产构建不会响应这个入口。
 const isLayoutPreviewMode =
@@ -2137,24 +2164,64 @@ provideCreatorWorkspace({
       @close="closeSuccessToast"
     />
 
-    <header class="studio-project-bar">
+    <header class="studio-project-bar home-topbar">
       <TaskListPanel v-if="selectedTask || isTaskComposerOpen" />
-      <template v-else>
-        <div class="studio-home-identity"><span class="studio-live-mark" aria-hidden="true"></span><strong>创作片场</strong><span>想法在这里成为作品</span></div>
-        <div class="studio-home-actions">
-          <button
-            v-if="activeInteractiveTaskId"
-            type="button"
-            class="creator-ghost-button"
-            @click="startAiCreationTask"
-          >
-            新建任务
-          </button>
-          <button type="button" class="creator-ghost-button" @click="openTaskManager">
-            <FolderOpen :size="16" aria-hidden="true" />所有作品
-          </button>
-        </div>
-      </template>
+      <div v-else class="home-brand">
+        <span class="home-brand-mark" aria-hidden="true"
+          ><svg viewBox="0 0 28 28" fill="none">
+            <path
+              d="M6 3.5 23.5 14 6 24.5V3.5Z"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linejoin="round"
+            /></svg
+        ></span>
+        <strong>创作片场</strong>
+        <span class="home-brand-divider" aria-hidden="true"></span>
+        <span class="home-brand-tagline">想法在这里成为作品</span>
+      </div>
+      <div class="home-topbar-actions">
+        <button
+          v-if="!selectedTask && !isTaskComposerOpen && activeInteractiveTaskId"
+          type="button"
+          class="home-topbar-text-button"
+          @click="startAiCreationTask"
+        >
+          新建任务
+        </button>
+        <button
+          v-if="!selectedTask && !isTaskComposerOpen"
+          type="button"
+          class="home-all-works-button"
+          @click="openTaskManager"
+        >
+          <FolderOpen :size="15" :stroke-width="1.8" aria-hidden="true" />所有作品
+        </button>
+        <!-- 全局工具轨在创作片场隐藏，入口集中在这里，避免丢掉跨页面与辅助功能。 -->
+        <details ref="workbenchMenu" class="home-workbench-menu">
+          <summary aria-label="打开工作台与工具菜单">
+            <Menu :size="16" :stroke-width="1.8" aria-hidden="true" /><span>工作台</span>
+          </summary>
+          <div class="home-workbench-panel" @click="closeWorkbenchMenu">
+            <span class="home-workbench-caption">创作空间</span>
+            <RouterLink to="/creator"><Clapperboard :size="15" />创作台</RouterLink>
+            <RouterLink to="/knowledge"><Library :size="15" />参考案例</RouterLink>
+            <RouterLink to="/projects"><FolderOpen :size="15" />项目列表</RouterLink>
+            <RouterLink to="/video-analysis"><MonitorPlay :size="15" />视频分析</RouterLink>
+            <span class="home-workbench-caption">工作台管理</span>
+            <RouterLink to="/memory"><BrainCircuit :size="15" />记忆管理</RouterLink>
+            <RouterLink to="/usage-logs"><Activity :size="15" />使用日志</RouterLink>
+            <span class="home-workbench-divider" aria-hidden="true"></span>
+            <button type="button" @click="appStore.assistantOpen = !appStore.assistantOpen">
+              <MessageCircle :size="15" />创作助手
+            </button>
+            <button type="button" @click="appStore.guideOpen = true"><HelpCircle :size="15" />使用指南</button>
+            <button type="button" @click="appStore.settingsOpen = true"><SlidersHorizontal :size="15" />设置</button>
+            <span class="home-workbench-divider" aria-hidden="true"></span>
+            <div class="home-workbench-profile"><CreatorProfilePopover /></div>
+          </div>
+        </details>
+      </div>
     </header>
 
     <CreatorStudioSidebar
@@ -2236,27 +2303,23 @@ provideCreatorWorkspace({
         @pending-upload-change="handleInteractiveUploadState"
         @skip-to-preflight="handleSkipToPreflight"
         @task-created="handleInteractiveTaskCreated"
-      />
-      <div v-if="!activeInteractiveTaskId" class="studio-start-actions" aria-label="其他创建方式">
-        <button
-          v-if="hasTaskHistory"
-          type="button"
-          class="creator-start-link-action"
-          @click="openTaskManager"
-        >
-          继续最近的创作
-        </button>
-        <button type="button" class="creator-start-link-action" @click="startCreateTask">
-          <FileText :size="16" :stroke-width="1.7" aria-hidden="true" />
-          手动填写资料
-        </button>
-        <RouterLink to="/projects" class="creator-start-link-action">
-          <FolderOpen :size="16" :stroke-width="1.7" aria-hidden="true" />
-          查看全部项目
-          <ArrowRight :size="14" aria-hidden="true" />
-        </RouterLink>
-      </div>
-
+      >
+        <template #start-actions>
+          <div v-if="!activeInteractiveTaskId" class="home-start-actions" aria-label="其他创建方式">
+            <button v-if="hasTaskHistory" type="button" @click="openTaskManager">
+              <RotateCcw :size="15" :stroke-width="1.8" aria-hidden="true" />继续最近的创作
+            </button>
+            <span class="home-start-divider" aria-hidden="true"></span>
+            <button type="button" @click="startCreateTask">
+              <FileText :size="15" :stroke-width="1.8" aria-hidden="true" />手动填写资料
+            </button>
+            <RouterLink to="/projects" class="home-start-extra">
+              <FolderOpen :size="14" :stroke-width="1.8" aria-hidden="true" />查看全部项目
+              <ArrowRight :size="13" aria-hidden="true" />
+            </RouterLink>
+          </div>
+        </template>
+      </VideoCreationChat>
     </section>
 
     <div v-else class="creator-layout" :data-stage="activeStep">
@@ -2388,3 +2451,225 @@ provideCreatorWorkspace({
     />
   </section>
 </template>
+
+<style scoped>
+/* 创作片场首页外框：顶栏 + 作品栏 + 双卡片主区，底部 24px 留给系统状态栏。 */
+.workbench-content .creator-workbench-shell {
+  height: calc(100dvh - 24px);
+  min-height: 0;
+  grid-template-columns: 190px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr);
+  background: #fff;
+}
+.workbench-content .creator-workbench-shell .studio-project-bar.home-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+}
+.home-brand {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+.home-brand-mark {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  place-items: center;
+  color: var(--accent);
+}
+.home-brand-mark svg {
+  width: 22px;
+  height: 22px;
+}
+.home-brand strong {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+.home-brand-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border-strong);
+}
+.home-brand-tagline {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.home-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.home-topbar-text-button,
+.home-all-works-button {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.home-topbar-text-button {
+  border-color: transparent;
+  color: var(--muted);
+}
+.home-all-works-button:hover,
+.home-topbar-text-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+.home-workbench-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+.home-workbench-menu > summary {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  list-style: none;
+  cursor: pointer;
+}
+.home-workbench-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.home-workbench-menu > summary:hover {
+  color: var(--accent);
+  background: var(--surface-sub);
+}
+.home-workbench-panel {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 10px);
+  right: 0;
+  display: grid;
+  width: 212px;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--sh-lg);
+}
+.home-workbench-panel :is(a, button) {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.home-workbench-panel :is(a, button):hover {
+  color: var(--accent);
+  background: var(--surface-sub);
+}
+.home-workbench-caption {
+  padding: 8px 10px 4px;
+  color: var(--faint);
+  font-size: 10px;
+}
+.home-workbench-divider {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--border);
+}
+.home-workbench-profile {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+.workbench-content .creator-workbench-shell .studio-start-screen {
+  display: block;
+  min-height: 0;
+  padding: 26px 30px 30px;
+  overflow: auto;
+  background: #fff;
+}
+.home-start-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.home-start-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.home-start-actions :is(button, a):hover {
+  color: var(--accent);
+}
+.home-start-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--border-strong);
+}
+.home-start-actions .home-start-extra {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+}
+.workbench-content .creator-workbench-shell:has(.studio-sidebar.is-collapsed) {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+@media (max-width: 900px) {
+  .home-brand-tagline,
+  .home-brand-divider {
+    display: none;
+  }
+  .workbench-content .creator-workbench-shell .studio-start-screen {
+    padding: 20px 16px 24px;
+  }
+}
+@media (max-width: 640px) {
+  .workbench-content .creator-workbench-shell {
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px minmax(0, 1fr);
+  }
+  .workbench-content .creator-workbench-shell .studio-sidebar {
+    display: none;
+  }
+  .workbench-content .creator-workbench-shell .studio-start-screen {
+    grid-column: 1;
+  }
+}
+</style>

@@ -65,14 +65,28 @@ class VoiceScriptMatcherTest {
     }
 
     @Test
-    void tooManySegmentsOrTooLongCueRequiresAuthorAction() {
+    void tooManyCuesStillRequiresAuthorAction() {
         List<Segment> many = new ArrayList<>();
         // 间隔超过合并阈值，确保确实是 120 条独立字幕而不是被合并成一条。
         for (int index = 0; index < 120; index++) many.add(new Segment(index * 1000L, index * 1000L + 300, "字", null, null, "zh"));
         assertThat(matcher.compare("字", many, 120000, 200000, 100).problemCode()).isEqualTo("VOICE_CUE_COUNT_EXCEEDED");
+    }
 
+    @Test
+    void longAsrCueIsSplitIntoRenderableShortCuesInsideItsRealAudioSpan() {
         String longText = "一".repeat(150);
-        var tooLong = matcher.compare(longText, List.of(new Segment(0, 1000, longText, null, null, "zh")), 1000, 2000, 100);
-        assertThat(tooLong.problemCode()).isEqualTo("VOICE_CUE_TEXT_TOO_LONG");
+        var match = matcher.compare(longText, List.of(new Segment(0, 1000, longText, null, null, "zh")), 1000, 2000, 100);
+        assertThat(match.problemCode()).isNull();
+        assertThat(match.cues()).hasSizeGreaterThan(1);
+        assertThat(match.cues()).allSatisfy(cue -> assertThat(cue.text().length()).isLessThanOrEqualTo(20));
+        assertThat(match.cues().getFirst().startMs()).isEqualTo(0);
+        assertThat(match.cues().getLast().endMs()).isEqualTo(1000);
+        long previousEnd = -1;
+        for (var cue : match.cues()) {
+            assertThat(cue.startMs()).isGreaterThanOrEqualTo(previousEnd);
+            assertThat(cue.endMs()).isGreaterThan(cue.startMs());
+            assertThat(cue.endMs()).isLessThanOrEqualTo(1000);
+            previousEnd = cue.endMs();
+        }
     }
 }

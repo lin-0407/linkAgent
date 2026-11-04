@@ -11,8 +11,10 @@ export const useAppStore = defineStore(
     const settingsOpen = ref(false)
     const assistantOpen = ref(false)
     const developerMode = ref(false)
+    // 创作片场自带顶栏，使用指南需要从新顶栏的下拉入口打开，故提升到全局状态。
+    const guideOpen = ref(false)
 
-    return { settingsOpen, assistantOpen, developerMode }
+    return { settingsOpen, assistantOpen, developerMode, guideOpen }
   },
   {
     persist: {

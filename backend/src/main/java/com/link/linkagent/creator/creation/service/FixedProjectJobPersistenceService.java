@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.creation.mapper.CreationRuntimeMapper;
@@ -69,8 +70,8 @@ public class FixedProjectJobPersistenceService {
             var fps = video.path("fps"); var frames = video.path("frameCount");
             if (!fps.isIntegralNumber() || !fps.canConvertToInt() || !java.util.Set.of(24, 25, 30).contains(fps.intValue())
                     || !frames.isIntegralNumber() || !frames.canConvertToInt()
-                    || frames.intValue() < fps.intValue() || frames.intValue() > fps.intValue() * 180
-                    || target.get() < 1000 || target.get() > 180000)
+                    || frames.intValue() < fps.intValue() || frames.intValue() > maxFrames(fps.intValue())
+                    || !validDuration(target.get()))
                 throw conflict("自动制作工程时长参数无效");
             // 只容纳一帧量化误差，不能用另一段实际长度悄悄替代用户确认的目标。
             if (Math.abs(frames.longValue() * 1000 - target.get() * fps.longValue()) > 1000)

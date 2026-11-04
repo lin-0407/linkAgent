@@ -16,6 +16,8 @@ public class FixedProjectRendererProperties {
     private String fontPath = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
     private String ffmpegPath = "ffmpeg";
     private String ffprobePath = "ffprobe";
+    // 片段缓存放在持久卷上，容器重建后仍可复用已渲染的幕。
+    private String segmentCache = "";
     private Duration timeout = Duration.ofSeconds(600);
 
     public boolean isEnabled() { return enabled; }
@@ -31,6 +33,8 @@ public class FixedProjectRendererProperties {
     public String getFfmpegPath() { return ffmpegPath; }
     public void setFfmpegPath(String value) { ffmpegPath = value; }
     public String getFfprobePath() { return ffprobePath; }
+    public String getSegmentCache() { return segmentCache; }
+    public void setSegmentCache(String value) { segmentCache = value; }
     public void setFfprobePath(String value) { ffprobePath = value; }
     public Duration getTimeout() { return timeout; }
     public void setTimeout(Duration value) { timeout = value; }

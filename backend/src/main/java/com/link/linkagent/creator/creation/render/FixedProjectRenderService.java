@@ -98,10 +98,17 @@ public class FixedProjectRenderService {
             if (!Files.isRegularFile(module.resolve("linkagent_renderer/__main__.py")))
                 throw failure("ENVIRONMENT_MISSING", "未安装固定工程渲染模块");
             long seconds = Math.max(1, (properties.getTimeout().toMillis() + 999) / 1000);
-            List<String> command = List.of(properties.getPythonPath(), "-m", "linkagent_renderer", "render",
+            List<String> command = new java.util.ArrayList<>(List.of(
+                    properties.getPythonPath(), "-m", "linkagent_renderer", "render",
                     "--input", input.toString(), "--work-root", attempt.toString(), "--output-dir", output.toString(),
                     "--font", properties.getFontPath(), "--ffmpeg", properties.getFfmpegPath(),
-                    "--ffprobe", properties.getFfprobePath(), "--timeout-seconds", Long.toString(seconds));
+                    "--ffprobe", properties.getFfprobePath(), "--timeout-seconds", Long.toString(seconds)));
+            if (properties.getSegmentCache() != null && !properties.getSegmentCache().isBlank()) {
+                // 按幕缓存的片段放这里：改一幕只重编那一幕，其余直接拼接复用。
+                Files.createDirectories(Path.of(properties.getSegmentCache()));
+                command.add("--segment-cache");
+                command.add(properties.getSegmentCache());
+            }
             ProcessBuilder builder = new ProcessBuilder(command).directory(module.toFile()).redirectErrorStream(true);
             Map<String, String> environment = builder.environment();
             environment.keySet().removeIf(key -> !SYSTEM_ENV.contains(key.toUpperCase(Locale.ROOT)));

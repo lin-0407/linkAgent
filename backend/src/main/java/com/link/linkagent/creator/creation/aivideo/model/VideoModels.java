@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.aivideo.model;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import jakarta.validation.constraints.*;
 
@@ -19,7 +20,7 @@ public final class VideoModels {
             @NotNull @DecimalMin("0.000001") @Digits(integer = 12, fraction = 6) BigDecimal maxAdditionalCostCny,
             @NotBlank @Pattern(regexp = "SELECTED|ALL") String scope,
             Boolean regenerate,
-            @Size(min = 1, max = 48) List<@NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,64}") String> sceneIds) {
+            @Size(min = 1, max = MAX_SCENES) List<@NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,64}") String> sceneIds) {
         public Generate(Long revision, BigDecimal maximum, String scope, Boolean regenerate) {
             this(revision, maximum, scope, regenerate, null);
         }

@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.*;
@@ -46,7 +47,7 @@ public class StoryboardWorker implements AutoCloseable {
         voiceAvailable=false时不能安排TTS；自有录音用NARRATION素材，现成视频可选SOURCE或MIXED并保留原声。未指定声音时可沿用默认。
         虚构故事用FICTION，并在creativeChoices说明；真实介绍用USER_PROVIDED，不补造事实。只引用catalog中的素材身份。
         配乐和环境声只能引用MUSIC素材，读取其normalized元数据确定真实区间；区间长度必须等于全片时长，未指定区间时从0开始。音频不够长时先不添加并在reviewNotes说明，保证本版仍可播放，不提交短区间或要求用户先补素材。未要求配乐时可不添加；增益建议-18dB，配乐ducking=true。
-        最新反馈没有改变总时长时沿用brief.targetDurationMs，否则按反馈选择；所有镜头时长之和必须等于draftSettings.targetDurationMs，总长限制1至180秒。
+        最新反馈没有改变总时长时沿用brief.targetDurationMs，否则按反馈选择；所有镜头时长之和必须等于draftSettings.targetDurationMs，总长只要求不少于 1 秒，能否生成由预算决定。
         NO_DIALOGUE的图文镜头需有足够的可见文字承载内容，不能只写看不见的narration。TTS文稿按每秒约三至四个汉字控制长度，给声音留出余量。
         creativeChoices简短说明本版自行选择的内容、结构和风格，reviewNotes说明作品可能需要改进之处；每项最多240字，各最多8项。没有问题可返回空数组。这两项只随成片展示，不影响执行。
         sources.draft不存在时，draftSettings必须为null，继续严格遵守原有简报，不重新选择制作方式。
@@ -120,7 +121,7 @@ public class StoryboardWorker implements AutoCloseable {
                         maxCalls,caller(run,price,perCall,preparedTextCall,lost));
                 long briefTarget=request.path("context").path("brief").path("targetDurationMs").asLong();
                 long draftTarget=candidate.draftSettings()==null?0:candidate.draftSettings().targetDurationMs();
-                long target=draftTarget>=1000&&draftTarget<=180000?draftTarget:briefTarget;
+                long target=validDuration(draftTarget)?draftTarget:briefTarget;
                 if(StoryboardModelOutput.framesOf(candidate)!=Math.round(target*30.0/1000))
                     throw new IllegalStateException("DURATION_NOT_ALIGNED");
                 persistence.finish(job,run,candidate,frozen);
@@ -181,7 +182,7 @@ public class StoryboardWorker implements AutoCloseable {
             // 按错误的基准重排时长会在保存阶段再次冲突。
             long briefTarget=request.path("context").path("brief").path("targetDurationMs").asLong();
             long draftTarget=root.path("draftSettings").path("targetDurationMs").asLong();
-            long target=draft && draftTarget>=1000 && draftTarget<=180000 ? draftTarget : briefTarget;
+            long target=draft && validDuration(draftTarget) ? draftTarget : briefTarget;
             var candidate=StoryboardModelOutput.fitDuration(codec.candidate(root),target);
             if(StoryboardModelOutput.framesOf(candidate)!=Math.round(target*(double)StoryboardModelOutput.FPS/1000))
                 throw new IllegalStateException("DURATION_NOT_ALIGNED");

@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.service;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -115,14 +116,14 @@ public class StoryboardAudioService {
                 double available=number(stream(assets.get(scene.visualAssetId()),"video").path("duration"),0)*1000;
                 if(available<=0)throw conflict("视频素材缺少可靠实际时长，无法确认延长后的截取区间");
                 if(out>available+.001)throw conflict("延长后的视频区间超出素材实际时长，请补充视频或缩短文稿后重新生成");
-                if(out>1800000)throw conflict("延长后的视频区间超过工程允许的最大截取时间");
+                if(out>MAX_DURATION_MS)throw conflict("延长后的视频区间超过工程允许的最大截取时间");
             }
             scenes.add(new Scene(scene.id(),scene.layout(),scene.title(),scene.body(),scene.narration(),
                     adjustment.durationMs(),scene.visualAssetId(),in,out,scene.fit(),scene.audioMode(),
                     scene.narrationAssetId(),scene.cues(),scene.sourceRefs(),scene.visualPrompt()));
         }
         long totalFrames=0;for(var scene:scenes)totalFrames+=frames(scene.durationMs());
-        if(totalFrames<FPS || totalFrames>FPS*180)throw conflict("调整后的总时长必须在 1 至 180 秒之间");
+        if(totalFrames<FPS || totalFrames>maxFrames(FPS))throw conflict("调整后的总时长无效，请确认场景合计在 1 秒以上");
         long target=Math.round(totalFrames*1000.0/FPS);
         ObjectNode document=(ObjectNode)codec.read(brief.documentJson()).deepCopy();
         document.put("targetDurationMs",target);
@@ -134,7 +135,7 @@ public class StoryboardAudioService {
             if(available<=0)throw conflict("背景音乐素材缺少可靠时长，无法随总时长调整");
             if(end>available+.001)
                 throw conflict("背景音乐区间需要重新选择：随总时长延展到 "+end+"ms 会超出素材实际时长");
-            if(end>1200000)throw conflict("背景音乐区间超过允许的最大 20 分钟");
+            if(end>MAX_DURATION_MS)throw conflict("背景音乐区间超过工程允许的最大长度");
             if(music.path("fadeInMs").asLong()+music.path("fadeOutMs").asLong()>end-start)
                 throw conflict("背景音乐淡入淡出总长超过新的音乐区间");
             ((ObjectNode)music).put("sourceOutMs",end);
@@ -146,7 +147,7 @@ public class StoryboardAudioService {
             if(available<=0)throw conflict("环境声素材缺少可靠时长，无法随总时长调整");
             if(end>available+.001)
                 throw conflict("环境声区间需要重新选择：随总时长延展到 "+end+"ms 会超出素材实际时长");
-            if(end>1200000)throw conflict("环境声区间超过允许的最大 20 分钟");
+            if(end>MAX_DURATION_MS)throw conflict("环境声区间超过工程允许的最大长度");
             if(ambience.path("fadeInMs").asLong()+ambience.path("fadeOutMs").asLong()>end-start)
                 throw conflict("环境声淡入淡出总长超过新的环境声区间");
             ((ObjectNode)ambience).put("sourceOutMs",end);

@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.production.model;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -22,7 +23,7 @@ public record CreateProductionPlanRequest(
         @Size(max = 1000)
         String corePromise,
         @Min(60)
-        @Max(1800)
+        @Max(MAX_DURATION_SECONDS)
         Integer targetDurationSeconds,
         @Size(max = 20)
         List<@NotBlank @Size(max = 255) String> availableAssets,

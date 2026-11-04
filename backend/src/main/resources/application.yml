@@ -245,12 +245,12 @@ creator:
     storyboard:
       agent:
         enabled: ${STORYBOARD_AGENT_ENABLED:true}
-        max-scenes: ${STORYBOARD_AGENT_MAX_SCENES:24}
+        max-scenes: ${STORYBOARD_AGENT_MAX_SCENES:2000}
         max-repair-rounds: ${STORYBOARD_AGENT_MAX_REPAIR_ROUNDS:2}
-        # 150 秒 19 幕预留 42 次，180 秒 23 幕预留 50 次；覆盖每幕首写 + 一次重写。
-        max-calls: ${STORYBOARD_AGENT_MAX_CALLS:50}
+        # 幕数随时长线性增长、不再封顶；这里只防配置写错时预留爆炸，实际次数由预算授权决定。
+        max-calls: ${STORYBOARD_AGENT_MAX_CALLS:10000}
         cost-per-call-cny: ${STORYBOARD_AGENT_COST_PER_CALL_CNY:0.05}
-        max-wall-seconds: ${STORYBOARD_AGENT_MAX_WALL_SECONDS:1800}
+        max-wall-seconds: ${STORYBOARD_AGENT_MAX_WALL_SECONDS:14400}
     worker:
       # 仅推进作者已明确授权的制作，预算初始化不等于授权执行。
       enabled: ${CREATOR_CREATION_WORKER_ENABLED:false}
@@ -302,9 +302,9 @@ creator:
     # P0 前后端共享同一固定值，不对外开放环境变量调整，
     # 避免服务端和浏览器端的分片协议不一致导致上传失败。
     max-file-bytes: 1500000000
-    # 单视频时长上限毫秒，默认 1800000ms = 30 分钟。
-    # P0-1 阶段 ffprobe 探测后生效；P0-0 阶段仅声明不校验。
-    max-duration-ms: 1800000
+    # 单视频素材时长上限毫秒，默认 7200000ms = 2 小时，仅防数值溢出。
+    # 成片能生成多长不由此决定，由任务累计预算决定。
+    max-duration-ms: 7200000
     # ----- 上传子配置 -----
     upload:
       # 单分片目标字节数，默认 16 MiB = 16777216。
@@ -322,6 +322,8 @@ creator:
     processing:
       # ffprobe 用于读取成片元信息，不修改视频文件；容器镜像通过 ffmpeg 包提供该命令。
       ffprobe-path: ${CREATOR_MEDIA_FFPROBE_PATH:ffprobe}
+      # 片段缓存：放在持久卷上，改一幕只重编那一幕。
+      segment-cache: ${CREATOR_RENDER_SEGMENT_CACHE:/var/lib/linkagent-media-work/creation/_segments}
       # FFmpeg 使用参数列表执行，避免 shell 注入和路径转义问题。
       ffmpeg-path: ${CREATOR_MEDIA_FFMPEG_PATH:ffmpeg}
       # 探测只读取媒体元信息，超时通常说明对象存储回源或文件结构异常。

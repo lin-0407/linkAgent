@@ -132,16 +132,18 @@ export function useAutomaticProduction(
           'CANCELLING',
         ].includes(a.status) || a.cleanupPending,
     )
-    if (
-      !disposed &&
-      failures < 3 &&
-      (executions.value.some((e) => active(e.status)) ||
-        (!!preparation.value && pendingRun(preparation.value.run.status)) ||
-        pendingAssets)
-    ) {
+    // WAITING_USER 是稳定态，但用户点「结束本次制作」后状态只体现在列表里。
+    // 以前这里不轮询、且失败 3 次就彻底停，界面会永久停在「需要处理」且按钮一直灰。
+    const hasWaiting = executions.value.some((e) => e.status === 'WAITING_USER')
+    const needsFollow =
+      executions.value.some((e) => active(e.status)) ||
+      (hasWaiting && failures > 0) ||
+      (!!preparation.value && pendingRun(preparation.value.run.status)) ||
+      pendingAssets
+    if (!disposed && needsFollow) {
       timer = setTimeout(() => {
         void refresh(false)
-      }, 2500)
+      }, failures > 0 ? 8000 : 2500)
     }
   }
   async function refresh(initial = false, force = false) {
@@ -205,10 +207,18 @@ export function useAutomaticProduction(
       if (current(task, token) && requestVersion === loadVersion) {
         failures++
         error.value = errorText(reason, '制作状态读取失败，请点击刷新重试')
+        // 聚合刷新里任一接口失败都不该让「结束本次制作」看起来没生效：
+        // 单独把执行列表拉回来，状态一变页面立刻解锁。
+        try {
+          const list = await api.listExecutions(task)
+          if (current(task, token) && requestVersion === loadVersion) executions.value = list
+        } catch {
+          // 保留上一次状态，等下一次轮询重试
+        }
       }
     } finally {
+      refreshing = false
       if (current(task, token) && requestVersion === loadVersion) {
-        refreshing = false
         loading.value = false
         schedule()
       }
@@ -239,7 +249,8 @@ export function useAutomaticProduction(
         await refresh(false, true)
       }
     } finally {
-      if (current(task, token)) busy.value = false
+      // 任务切换/组件卸载时也必须复位，否则按钮会永久停在「正在处理」的禁用态。
+      busy.value = false
     }
   }
   function key(task: string, action: string, payload: unknown) {
@@ -517,7 +528,7 @@ export function useAutomaticProduction(
       if (!board.value || !timing.value) return
       if (dirty.value || briefDirty.value) throw new Error('请先保存简报与场景，再采纳时长建议')
       // 停在“需要处理”的制作会锁住故事板。采纳本身就是对它的答复，这里自动收尾；
-      // 已生成的配音与素材都保留，重新确认时会复用，不会重新合成。
+      // 采纳本身就是对暂停制作的答复：先收尾，再保存新版本；后续重新确认会重新生成配音。
       const pending = executions.value.find((e) => e.status === 'WAITING_USER')
       if (pending) {
         await api.cancelExecution(task, pending.executionId)

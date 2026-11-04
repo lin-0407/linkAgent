@@ -74,6 +74,29 @@ class RendererTest(unittest.TestCase):
         self.document["subtitles"].append(second_cue)
         self.save()
 
+    def test_reuses_unchanged_scene_segments(self):
+        """改一幕只重编那一幕：其余片段直接复用，成片仍然是完整时长。"""
+        self.long_project()
+        cache = self.root / "segment-cache"
+        previous = os.environ.get("RENDER_SEGMENT_CACHE_DIR")
+        os.environ["RENDER_SEGMENT_CACHE_DIR"] = str(cache)
+        try:
+            first = render(self.input, self.root, self.root / "seg-a", FONT)
+            self.assertEqual({"total": 2, "reused": 0}, first["segments"])
+            second = render(self.input, self.root, self.root / "seg-b", FONT)
+            self.assertEqual({"total": 2, "reused": 2}, second["segments"])
+            # 第二幕改标题：第一幕复用，第二幕重编。
+            self.document["scenes"][1]["title"] = "改过的标题"
+            self.save()
+            third = render(self.input, self.root, self.root / "seg-c", FONT)
+            self.assertEqual({"total": 2, "reused": 1}, third["segments"])
+            self.assertEqual(50000, third["durationMs"])
+        finally:
+            if previous is None:
+                os.environ.pop("RENDER_SEGMENT_CACHE_DIR", None)
+            else:
+                os.environ["RENDER_SEGMENT_CACHE_DIR"] = previous
+
     def test_valid_local_contract(self):
         self.assertEqual(2000, self.project().duration_ms)
 

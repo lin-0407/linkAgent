@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from .contract import RenderError
+from .contract import RenderError, cjk_sc_font_index
 
 
 def check_environment(font_path, ffmpeg, ffprobe):
@@ -15,11 +15,12 @@ def check_environment(font_path, ffmpeg, ffprobe):
     if not Path(font_path).is_file():
         raise RenderError("FONT_MISSING", "需要部署可用的中文字体", 3)
     try:
-        with TTFont(str(font_path), fontNumber=0, lazy=True) as font:
+        index = cjk_sc_font_index(font_path)
+        with TTFont(str(font_path), fontNumber=index, lazy=True) as font:
             coverage = font.getBestCmap() or {}
         if any(ord(c) not in coverage for c in "中文测试字幕"):
             raise RenderError("FONT_GLYPH_MISSING", "部署字体缺少中文字符", 3)
-        ImageFont.truetype(str(font_path), 36)
+        ImageFont.truetype(str(font_path), 36, index=index)
         Image.new("RGB", (1, 1))
     except RenderError:
         raise

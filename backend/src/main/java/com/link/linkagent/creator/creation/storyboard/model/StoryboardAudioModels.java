@@ -1,4 +1,5 @@
 package com.link.linkagent.creator.creation.storyboard.model;
+import static com.link.linkagent.creator.creation.CreationLimits.*;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -29,7 +30,7 @@ public final class StoryboardAudioModels {
             @Min(1) @Max(30000) long durationMs) { }
 
     public record TimelineApply(@NotNull @Min(0) Long expectedWorkspaceRevision,
-            @NotNull @Size(min=1,max=48) List<@NotNull @Valid TimelineAdjustment> adjustments) { }
+            @NotNull @Size(min=1,max=MAX_SCENES) List<@NotNull @Valid TimelineAdjustment> adjustments) { }
 
     public record AppliedAdjustment(String sceneId, String proposalCode, long previousDurationMs, long durationMs) { }
 

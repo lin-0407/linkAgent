@@ -3636,8 +3636,9 @@ body .workbench-content .creator-workbench-shell .auto-run-costs dd {
   font-size: 11px;
 }
 
-/* 右栏 */
-.studio-monitor-heading {
+/* 右栏：折叠区标题即开关，箭头指方向；三块功能同构，收哪块都不会丢上下文。
+   选择器带满层级，压过 details > summary 的通用样式。 */
+body .workbench-content .creator-workbench-shell .studio-production-monitor .studio-monitor-heading {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3646,11 +3647,97 @@ body .workbench-content .creator-workbench-shell .auto-run-costs dd {
   color: #7b8598;
   border-bottom: 1px solid #b7c3d8;
   font-size: 11px;
+  font-weight: 400;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
 }
-.studio-monitor-heading strong {
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading::-webkit-details-marker {
+  display: none;
+}
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading:hover {
+  color: #3b465c;
+}
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading
+  strong {
   font-weight: 400;
 }
-body .workbench-content .creator-workbench-shell .studio-production-monitor > .auto-budget {
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading:focus-visible {
+  outline: 2px solid #9db6df;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.monitor-fold {
+  margin: 0 0 16px;
+}
+.monitor-fold:last-child {
+  margin-bottom: 0;
+}
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading
+  .monitor-fold__meta {
+  margin-left: auto;
+  color: #a3adbe;
+  font-size: 10px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading
+  .monitor-fold__chevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  margin-right: 2px;
+  color: #a3adbe;
+  font-size: 0;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease;
+}
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .studio-monitor-heading
+  .monitor-fold__meta
+  + .monitor-fold__chevron {
+  margin-left: 0;
+}
+body
+  .workbench-content
+  .creator-workbench-shell
+  .studio-production-monitor
+  .monitor-fold[open]
+  > .studio-monitor-heading
+  .monitor-fold__chevron {
+  transform: rotate(45deg);
+}
+body .workbench-content .creator-workbench-shell .studio-production-monitor .auto-budget {
   margin: 0;
   padding: 0 0 16px;
   background: none;
@@ -3723,7 +3810,7 @@ body
   .creator-workbench-shell
   .studio-production-monitor
   .auto-library
-  > summary.section-heading {
+  > summary.studio-monitor-heading {
   min-height: 0;
   margin-bottom: 8px;
   color: #7b8598;
@@ -3734,7 +3821,7 @@ body
   .creator-workbench-shell
   .studio-production-monitor
   .auto-library
-  > summary.section-heading
+  > summary.studio-monitor-heading
   strong {
   color: #7b8598;
   font-size: 11px;
@@ -4589,7 +4676,7 @@ body .workbench-content .creator-workbench-shell .auto-run .auto-error {
 }
 
 /* 右栏制作进度：故事板准备与视频制作合成一条时间线，替代原先堆在画布底部的过程块。 */
-body .workbench-content .creator-workbench-shell .studio-production-monitor > .auto-progress {
+body .workbench-content .creator-workbench-shell .studio-production-monitor .auto-progress {
   margin: 0 0 16px;
   padding: 0 0 16px;
   border-bottom: 1px solid #dfe6f2;
@@ -4777,7 +4864,7 @@ body .workbench-content .creator-workbench-shell .auto-progress .auto-player .au
 }
 
 /* 右栏制作进度：故事板准备与视频制作合成一条时间线，替代原先堆在画布底部的过程块。 */
-body .workbench-content .creator-workbench-shell .studio-production-monitor > .auto-progress {
+body .workbench-content .creator-workbench-shell .studio-production-monitor .auto-progress {
   margin: 0 0 16px;
   padding: 0 0 16px;
   border-bottom: 1px solid #dfe6f2;
@@ -4964,54 +5051,7 @@ body .workbench-content .creator-workbench-shell .auto-progress .auto-player .au
   margin-top: 8px;
 }
 
-/* 进度面板收尾：素材标题去掉原生三角，删除与主操作拉开距离。 */
-body
-  .workbench-content
-  .creator-workbench-shell
-  .studio-production-monitor
-  .auto-library
-  > summary.section-heading {
-  list-style: none;
-  cursor: pointer;
-}
-body
-  .workbench-content
-  .creator-workbench-shell
-  .studio-production-monitor
-  .auto-library
-  > summary.section-heading::-webkit-details-marker {
-  display: none;
-}
-body
-  .workbench-content
-  .creator-workbench-shell
-  .studio-production-monitor
-  .auto-library
-  > summary.section-heading
-  strong::before {
-  display: inline-block;
-  width: 0;
-  height: 0;
-  margin-right: 7px;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-left: 5px solid #a3adbe;
-  content: '';
-  vertical-align: 0;
-}
-body
-  .workbench-content
-  .creator-workbench-shell
-  .studio-production-monitor
-  .auto-library[open]
-  > summary.section-heading
-  strong::before {
-  margin-right: 6px;
-  border-top: 5px solid #a3adbe;
-  border-right: 4px solid transparent;
-  border-bottom: 0;
-  border-left: 4px solid transparent;
-}
+/* 进度面板收尾：右栏三块标题统一用 .monitor-fold__chevron，删除与主操作拉开距离。 */
 .auto-step-delete {
   margin-left: auto;
 }
@@ -5627,3 +5667,40 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
 .auto-style-color button { padding: 4px 8px; font-size: var(--fs-xs); white-space: nowrap; }
 .auto-style-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 .auto-style-actions small { flex-basis: 100%; color: var(--muted); font-size: var(--fs-xs); }
+
+/* 画面来源：这一片到底用了 AI 画面还是文字卡，必须在开始制作前看到。 */
+.auto-screen-source {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 4px 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #d7e6da;
+  background: #f5faf6;
+  font-size: 12px;
+  color: #245c40;
+}
+.auto-screen-source strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.auto-screen-source p {
+  margin: 2px 0 0;
+  line-height: 1.6;
+}
+.auto-screen-source .muted {
+  color: #5f7a6c;
+}
+.auto-screen-source.is-warn {
+  border-color: #e8d3a3;
+  background: #fdf8ee;
+  color: #6b4d16;
+}
+.auto-screen-source.is-warn .muted {
+  color: #8a7442;
+}
+.auto-screen-source button {
+  flex: none;
+}

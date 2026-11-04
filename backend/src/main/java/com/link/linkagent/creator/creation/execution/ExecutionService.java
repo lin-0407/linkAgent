@@ -298,6 +298,7 @@ public class ExecutionService {
             case "VOICE_AUDIO_PREPARE_FAILED" -> "配音音频已生成，但规范化转码失败，本次没有写入素材。请查看后端运行日志里的 ffmpeg 原因。";
             case "VOICE_STORAGE_UNAVAILABLE" -> "配音音频已生成，但写入对象存储失败。请检查媒体存储的密钥、Bucket 与网络后重新确认。";
             case "SAMPLE_STORAGE_UNAVAILABLE" -> "连接对象存储失败（网络中断或超时），本次没有产生费用。请检查网络或配置 MEDIA_S3_PROXY 后重新确认。";
+            case "TEXT_OVERFLOW" -> "画面文字超出安全区域：字幕超过 2 行或正文过长。请缩短该幕字幕/正文，或把字幕字号调小后重新确认。";
             case "VOICE_PERSIST_FAILED" -> "配音音频已生成，但素材登记落库失败，通常是运行执行权或状态已变化。请查看后端运行日志后重新确认。";
             default -> stageFallback(code);
         };

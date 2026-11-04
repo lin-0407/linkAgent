@@ -49,6 +49,32 @@ def identifier(value):
     return value
 
 
+def cjk_sc_font_index(path):
+    """返回字体文件里简体中文字形的 face 序号。
+
+    Noto Sans CJK 以 .ttc 分发，face 0 是 JP（日文）字形；PIL 的
+    ImageFont.truetype(path, size) 默认取 index=0，会让「复 / 息 / 列」
+    等汉字显示成日式写法。字形覆盖检查与实际绘制必须使用同一个 face。
+    单字体文件（.ttf/.otf）没有 face 概念，返回 0。
+    """
+    if Path(path).suffix.lower() not in (".ttc", ".otc"):
+        return 0
+    from fontTools.ttLib import TTCollection
+    collection = None
+    try:
+        collection = TTCollection(str(path), lazy=True)
+        for index, font in enumerate(collection.fonts):
+            family = font["name"].getDebugName(1) or ""
+            if "SC" in family.split() or family.endswith(" SC"):
+                return index
+        return 0
+    except Exception:
+        return 0
+    finally:
+        if collection is not None and hasattr(collection, "close"):
+            collection.close()
+
+
 def digest(path):
     result = hashlib.sha256()
     with path.open("rb") as source:
@@ -154,7 +180,8 @@ def load_project(input_path, work_root):
     height = integer(video["height"], 1, 1080)
     fps = integer(video["fps"], 24, 30)
     require((width, height) in ((1280, 720), (1920, 1080)) and fps in (24, 25, 30), "不支持的画幅或帧率")
-    count = integer(video["frameCount"], fps, fps * 180)
+    # 2 小时技术上限（防帧数溢出）；成片长度由任务预算决定，不是业务限制。
+    count = integer(video["frameCount"], fps, fps * 7200)
     require(video["codec"] == "h264" and video["audioSampleRate"] == 48000
             and video["fontId"] == "cjk_sans", "不支持的编码或字体配置")
     music = document.get("backgroundMusic")
@@ -162,7 +189,7 @@ def load_project(input_path, work_root):
     if music is not None:
         fields(music, ("assetId", "sourceStartMs", "sourceEndMs", "gainDb", "fadeInMs", "fadeOutMs", "ducking"))
         music_id = identifier(music["assetId"])
-        begin, finish = integer(music["sourceStartMs"], 0, 1200000), integer(music["sourceEndMs"], 1, 1200000)
+        begin, finish = integer(music["sourceStartMs"], 0, 7200000), integer(music["sourceEndMs"], 1, 7200000)
         require(finish > begin and abs((finish - begin) * fps - count * 1000) <= 1000,
                 "音乐选区时长须对应整片，最多允许一帧误差，不循环或变速补齐")
         require(type(music["gainDb"]) in (int, float) and math.isfinite(music["gainDb"])
@@ -176,7 +203,7 @@ def load_project(input_path, work_root):
     if ambience is not None:
         fields(ambience, ("assetId", "sourceStartMs", "sourceEndMs", "gainDb", "fadeInMs", "fadeOutMs"))
         ambience_id = identifier(ambience["assetId"])
-        begin, finish = integer(ambience["sourceStartMs"], 0, 1200000), integer(ambience["sourceEndMs"], 1, 1200000)
+        begin, finish = integer(ambience["sourceStartMs"], 0, 7200000), integer(ambience["sourceEndMs"], 1, 7200000)
         require(finish > begin and abs((finish - begin) * fps - count * 1000) <= 1000,
                 "环境声选区时长须对应整片，最多允许一帧误差，不循环或变速补齐")
         require(type(ambience["gainDb"]) in (int, float) and math.isfinite(ambience["gainDb"])
@@ -251,7 +278,7 @@ def load_project(input_path, work_root):
         require(ambience["sourceEndMs"] * rate <= samples * 1000,
                 "环境声选区超过源音频实际范围，不能循环或补时", "AMB_OUT_OF_RANGE")
     scenes, cursor, scene_ids, voice_windows = document["scenes"], 0, set(), {}
-    require(type(scenes) is list and 0 < len(scenes) <= 48, "场景数量不正确")
+    require(type(scenes) is list and 0 < len(scenes) <= 2000, "场景数量不正确")
     for scene in scenes:
         fields(scene, ("id", "startFrame", "endFrame", "layout", "background", "title", "body", "voice"),
                ("imageAssetId", "clip") if version == 2 else ("imageAssetId",))
@@ -285,7 +312,7 @@ def load_project(input_path, work_root):
             fields(clip, ("assetId", "sourceStartMs", "sourceEndMs", "fit", "audioMode", "gainDb"))
             identifier(clip["assetId"])
             require(clip["assetId"] in video_assets, "片段需要有效视频资产")
-            begin, finish = integer(clip["sourceStartMs"], 0, 1800000), integer(clip["sourceEndMs"], 1, 1800000)
+            begin, finish = integer(clip["sourceStartMs"], 0, 7200000), integer(clip["sourceEndMs"], 1, 7200000)
             require(finish > begin and abs((finish - begin) * fps - (end - start) * 1000) <= fps,
                     "视频截取时长必须对应场景，不自动变速或补帧凑时长")
             require(clip["fit"] in ("CONTAIN", "COVER") and clip["audioMode"] in ("MUTE", "ORIGINAL", "MIX"), "片段显示或声音模式不受支持")
@@ -315,7 +342,7 @@ def load_project(input_path, work_root):
         voice_windows[sid] = (voice["assetId"], voice_start, voice_end)
     require(cursor == count, "场景总帧数与工程不一致")
     subtitles, last_end, cue_ids = document["subtitles"], 0, set()
-    require(type(subtitles) is list and (0 if version == 2 else 1) <= len(subtitles) <= 200, "字幕数量不正确")
+    require(type(subtitles) is list and (0 if version == 2 else 1) <= len(subtitles) <= 20000, "字幕数量不正确")
     covered_scenes = set()
     for cue in subtitles:
         fields(cue, ("id", "sceneId", "startMs", "endMs", "text", "audioAssetId"))
@@ -323,7 +350,7 @@ def load_project(input_path, work_root):
         cid = identifier(cue["id"])
         require(cid not in cue_ids and cue["sceneId"] in voice_windows, "字幕 ID 重复或场景不存在")
         cue_ids.add(cid)
-        begin, finish = integer(cue["startMs"], 0, 180000), integer(cue["endMs"], 1, 180000)
+        begin, finish = integer(cue["startMs"], 0, 7200000), integer(cue["endMs"], 1, 7200000)
         asset_id, voice_start, voice_end = voice_windows[cue["sceneId"]]
         require(begin >= last_end and finish > begin and finish <= count * 1000 / fps, "字幕越界、重叠或顺序错误")
         require(cue["audioAssetId"] == asset_id and begin >= math.floor(voice_start)

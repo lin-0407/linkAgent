@@ -25,7 +25,7 @@ public class CreatorMediaProperties {
     /** 单个媒体文件最大字节数；默认 1.5GB，与 OSS 分片上传 10000 片上限匹配 */
     private long maxFileBytes = 1_500_000_000L;
     /** 单个媒体文件最大时长毫秒；默认 30 分钟 */
-    private long maxDurationMs = 1_800_000L;
+    private long maxDurationMs = 7_200_000L;
     /** 上传子配置（分片大小、签名 TTL） */
     private final Upload upload = new Upload();
     /** 媒体处理子配置（ffprobe 路径、超时、Provider 短签 TTL） */
