@@ -163,7 +163,7 @@ class PhaseZeroStaleResultTest {
         when(taskMapper.listMaterialsByTaskId("task-1")).thenReturn(
                 List.of(material("第一版文稿")),
                 List.of(material("第二版文稿")));
-        when(llmService.chat(anyString(), anyString())).thenReturn("{\"contentSummary\":\"摘要\"}");
+        when(llmService.chat(anyString(), anyString())).thenReturn("{\"contentSummary\":\"摘要\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}");
 
         PrePublishSuggestionService service = new PrePublishSuggestionService(
                 taskMapper,

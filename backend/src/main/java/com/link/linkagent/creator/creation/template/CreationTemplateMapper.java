@@ -135,6 +135,18 @@ public interface CreationTemplateMapper {
         """)
     int reopen(@Param("templateId") String templateId);
 
+    /**
+     * 生成进程崩溃会留下没有产物的 GENERATING 行。
+     * 超过恢复窗口后先标失败，再由 reopen 重新占用；只更新仍处于 GENERATING 的原行，避免覆盖并发完成。
+     */
+    @Update("""
+        UPDATE creator_creation_template SET status='FAILED',failure_code='GENERATION_STALE',
+            failure_message='生成进程中断，已超过恢复窗口'
+        WHERE template_id=#{templateId} AND status='GENERATING' AND update_time < #{cutoff}
+        """)
+    int failStaleGenerating(@Param("templateId") String templateId,
+            @Param("cutoff") java.time.LocalDateTime cutoff);
+
     /** Agent 的用量记在账本里；选中的版本把整轮费用与决策轮次回填，列表才能显示真实成本。 */
     @Update("""
         UPDATE creator_creation_template SET agent_rounds=#{rounds},llm_cost_cny=#{cost},

@@ -55,12 +55,15 @@ public class SceneRerenderService {
             throws Exception {
         Mode mode = parse(requestedMode);
         var preparation = templates.prepare(task, owner, boardId, sceneId);
-        var current = current(task, owner, boardId, sceneId, preparation.frames());
+        var current = current(task, owner, boardId, sceneId, preparation.revision(), preparation.frames());
         // 只有明确要求 REUSE 才无条件返回。AUTO 必须走一遍规格比较：
         // 「有当前版本」不等于「当前版本还符合现在的风格与依赖」，否则按钮点了等于没点。
-        if (mode == Mode.REUSE) return reuse(task, owner, sceneId, current);
+        if (mode == Mode.REUSE) {
+            if (current == null) throw new IllegalStateException("当前没有可复用的版本，请先重新生成");
+            return reuse(task, owner, sceneId, current);
+        }
         if (mode == Mode.REBUILD || mode == Mode.AUTO) {
-            var snapshot = latestWithHtml(task, owner, boardId, sceneId, preparation.frames());
+            var snapshot = latestWithHtml(task, owner, boardId, sceneId, preparation.revision(), preparation.frames());
             if (snapshot == null) return regenerate(task, owner, boardId, sceneId,
                     "没有可复用的历史版本，改为重新生成");
             // 必须用「按当前风格重新归一化后」的 HTML 算规格：只比原始 HTML 会漏掉风格覆盖，
@@ -116,17 +119,22 @@ public class SceneRerenderService {
             registry.supersede(storyboardId, sceneId, row.getTemplateId());
     }
 
-    private CreationTemplate current(String task, String owner, String boardId, String sceneId, int frames) {
+    private CreationTemplate current(String task, String owner, String boardId, String sceneId, long revision,
+            int frames) {
         return registry.byBoard(task, owner, boardId).stream()
                 .filter(row -> sceneId.equals(row.getSceneId()))
+                // 故事板一改，旧修订的模板就不再是这一幕的当前版本，即使帧长刚好相同。
+                .filter(row -> row.getStoryboardRevision() == revision)
                 .filter(CreationTemplate::bindable)
                 .filter(row -> row.getVideoAssetId() != null && frames == row.getFrameCount())
                 .findFirst().orElse(null);
     }
 
-    private CreationTemplate latestWithHtml(String task, String owner, String boardId, String sceneId, int frames) {
+    private CreationTemplate latestWithHtml(String task, String owner, String boardId, String sceneId, long revision,
+            int frames) {
         return registry.byBoard(task, owner, boardId).stream()
                 .filter(row -> sceneId.equals(row.getSceneId()))
+                .filter(row -> row.getStoryboardRevision() == revision)
                 .filter(row -> row.getHtml() != null && !row.getHtml().isBlank())
                 .filter(row -> frames == row.getFrameCount())
                 .filter(row -> !CreationTemplate.FAILED.equals(row.getStatus()))

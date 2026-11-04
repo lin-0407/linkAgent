@@ -303,7 +303,7 @@ class PhaseZeroTransactionBoundaryTest {
         when(taskMapper.listMaterialsByTaskId("task-1")).thenReturn(List.of(material("本视频文稿")));
         when(llmService.chat(anyString(), anyString())).thenAnswer(invocation -> {
             modelCallHadTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
-            return "{\"contentSummary\":\"摘要\"}";
+            return "{\"contentSummary\":\"摘要\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}";
         });
         when(suggestionMapper.upsert(any(CreatorSuggestionRecord.class))).thenAnswer(invocation -> {
             saveHadTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());

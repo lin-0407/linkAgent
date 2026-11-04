@@ -235,9 +235,9 @@ public class SceneTemplateService {
         var row = slot.template();
         // 每次提交都用独立任务名：相同模板并发时不会共用一个工作目录。
         String job = "tpl" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20);
-        renderer.submit(job, html, preparation.width(), preparation.height(), preparation.fps(),
-                preparation.durationMs());
         try {
+            renderer.submit(job, html, preparation.width(), preparation.height(), preparation.fps(),
+                    preparation.durationMs());
             Object rendered = renderer.render(job);
             if (rendered instanceof TemplateRenderClient.Failure failure) {
                 registry.fail(row.getTemplateId(), failure.code(), truncate(failure.message(), 480), attempt,
@@ -281,6 +281,19 @@ public class SceneTemplateService {
                     completion, cost);
             return new Outcome(null, "ARTIFACT_INVALID", false, "产物校验未通过：" + error.getMessage(),
                     List.of(error.getMessage()), error.code(), null);
+        } catch (Exception error) {
+            // 上传、存储或数据库异常也必须落 FAILED；否则这一行会永远停在 GENERATING。
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            try {
+                registry.fail(row.getTemplateId(), "SCENE_TEMPLATE_RENDER_ERROR",
+                        truncate(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage(), 480),
+                        attempt, System.currentTimeMillis() - startedAt, generationMode, agentRunId, attempt,
+                        prompt, completion, cost);
+            } catch (RuntimeException markError) {
+                log.warn("模板失败状态写入失败 模板={} 原因={}", row.getTemplateId(),
+                        markError.getClass().getSimpleName());
+            }
+            throw error;
         } finally {
             renderer.discard(job);
         }
@@ -291,10 +304,9 @@ public class SceneTemplateService {
      * 全部可用的检查通过才是 ACCEPTED；有任一检查判定不通过是 WARNING；检查环境缺失是 GENERATED（未检查）。
      */
     static String describe(TemplateArtifactVerifier.Quality quality, VisionReviewer.Verdict verdict) {
-        boolean visionOk = !verdict.checked() || verdict.passed();
-        boolean qualityOk = !quality.checked() || quality.passed();
-        if (visionOk && qualityOk) return CreationTemplate.ACCEPTED;
+        // 未执行不等于通过：任一检查缺失都只能落「未检查」，必须由用户确认后才能接入整片。
         if (!quality.checked() || !verdict.checked()) return CreationTemplate.GENERATED;
+        if (quality.passed() && verdict.passed()) return CreationTemplate.ACCEPTED;
         return CreationTemplate.WARNING;
     }
 

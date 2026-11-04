@@ -93,7 +93,7 @@ class PrePublishSuggestionServiceTest {
                 org.mockito.ArgumentMatchers.eq(com.link.linkagent.core.AgentExecutionMode.PLAN_EXECUTE)))
                 .thenReturn(new com.link.linkagent.dto.AgentChatResponse(null,"实际取证：用户材料明确给出使用边界",null,1,List.of(),
                         com.link.linkagent.core.AgentExecutionMode.PLAN_EXECUTE,null,List.of()));
-        var llm=new CapturingLlmService("{\"contentSummary\":\"基于材料生成的方案\"}");
+        var llm=new CapturingLlmService("{\"contentSummary\":\"基于材料生成的方案\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}");
         var service=new PrePublishSuggestionService(taskMapper,suggestions,
                 new CreatorPreferenceService(new TrackingCreatorPreferenceMapper()),emptyContextService(),null,
                 llm,agent,new ObjectMapper(),placeholderPromptService(),null,null,TestTransactions.directTemplate());
@@ -145,7 +145,7 @@ class PrePublishSuggestionServiceTest {
         taskMapper.materials = List.of(createMaterialRecord());
 
         FakeCreatorSuggestionMapper suggestionMapper = new FakeCreatorSuggestionMapper();
-        CapturingLlmService llmService = new CapturingLlmService("{\"contentSummary\":\"摘要\"}");
+        CapturingLlmService llmService = new CapturingLlmService("{\"contentSummary\":\"摘要\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}");
 
         PrePublishSuggestionService service = new PrePublishSuggestionService(
                 taskMapper,
@@ -179,7 +179,7 @@ class PrePublishSuggestionServiceTest {
         taskMapper.materials = List.of(createMaterialRecord());
 
         FakeCreatorSuggestionMapper suggestionMapper = new FakeCreatorSuggestionMapper();
-        CapturingLlmService llmService = new CapturingLlmService("{\"contentSummary\":\"摘要\"}");
+        CapturingLlmService llmService = new CapturingLlmService("{\"contentSummary\":\"摘要\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}");
 
         PrePublishSuggestionService service = new PrePublishSuggestionService(
                 taskMapper,
@@ -233,7 +233,7 @@ class PrePublishSuggestionServiceTest {
                   "descriptionSuggestion": "简介建议",
                   "actionableRevisionPlan": [
                     {
-                      "priority": "HIGH",
+                      "priority": "MEDIUM",
                       "target": "开头",
                       "problem": "问题",
                       "action": "动作",
@@ -273,7 +273,7 @@ class PrePublishSuggestionServiceTest {
         FakeCreatorTaskMapper taskMapper = new FakeCreatorTaskMapper();
         taskMapper.taskRecord = createTaskRecord();
         taskMapper.materials = List.of(createMaterialRecord());
-        CapturingLlmService llmService = new CapturingLlmService("{\"contentSummary\":\"摘要\"}");
+        CapturingLlmService llmService = new CapturingLlmService("{\"contentSummary\":\"摘要\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}");
         StubPromptService promptService = new StubPromptService() {
             @Override
             public String render(String key, Map<String, String> vars) {
@@ -316,7 +316,7 @@ class PrePublishSuggestionServiceTest {
                 suggestionMapper,
                 new CreatorPreferenceService(new TrackingCreatorPreferenceMapper()),
                 emptyContextService(),
-                new CapturingLlmService("{\"contentSummary\":\"候选摘要\"}"),
+                new CapturingLlmService("{\"contentSummary\":\"候选摘要\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}"),
                 new ObjectMapper(),
                 new StubPromptService(),
                 TestTransactions.directTemplate()

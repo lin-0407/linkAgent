@@ -68,7 +68,7 @@ public class PrePublishSelfCheck {
                 index++;
                 String title = item.isTextual() ? item.asText() : text(item, "title", "text");
                 if (title == null || title.isBlank()) critical.add("第 " + index + " 条标题为空");
-                if (item.isObject()) checkEvidence(item, "第 " + index + " 条标题", known, critical);
+                if (item.isObject()) checkEvidence(item, "第 " + index + " 条标题", known, critical, false);
             }
         }
 
@@ -81,9 +81,7 @@ public class PrePublishSelfCheck {
                 String action = text(item, "action", "description", "content", "step");
                 if (action == null || action.isBlank()) critical.add("第 " + index + " 条修改没有具体动作");
                 boolean high = "HIGH".equalsIgnoreCase(item.path("priority").asText(""));
-                if (item.isObject()) checkEvidence(item, "第 " + index + " 条修改", known, critical);
-                if (high && item.path("evidenceIds").isArray() && item.path("evidenceIds").isEmpty())
-                    critical.add("第 " + index + " 条高优先级修改没有引用证据");
+                if (item.isObject()) checkEvidence(item, "第 " + index + " 条修改", known, critical, high);
             }
         }
 
@@ -113,14 +111,23 @@ public class PrePublishSelfCheck {
             if (title != null && !title.isBlank()) texts.add(new FactGuard.SceneText("title", "", List.of(title), ""));
         }
         FactGuard.Report facts = FactGuard.check(brief, source, texts);
-        warnings.addAll(facts.violations());
+        // 数字是发布方案里最容易编造的事实；自检要求「可追溯」，不能只提示后照常保存。
+        critical.addAll(facts.violations());
 
         return new Report(List.copyOf(critical), List.copyOf(warnings));
     }
 
-    private void checkEvidence(JsonNode item, String where, Set<String> known, List<String> critical) {
+    private void checkEvidence(JsonNode item, String where, Set<String> known, List<String> critical,
+            boolean required) {
         JsonNode ids = item.path("evidenceIds");
-        if (!ids.isArray() || ids.isEmpty()) return;
+        if (!ids.isArray()) {
+            if (required) critical.add(where + "为高优先级修改，但没有 evidenceIds 字段");
+            return;
+        }
+        if (ids.isEmpty()) {
+            if (required) critical.add(where + "高优先级修改没有引用证据");
+            return;
+        }
         for (JsonNode id : ids) {
             String value = id.asText("");
             if (!value.isBlank() && !known.contains(value))

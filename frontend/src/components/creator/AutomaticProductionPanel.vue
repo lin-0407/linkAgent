@@ -1252,6 +1252,16 @@ function refresh() {
                       停止准备
                     </button>
                   </div>
+                  <div v-else-if="preparationStep.tone === 'danger'" class="auto-step-actions">
+                    <button
+                      class="auto-text-button"
+                      type="button"
+                      :disabled="busy"
+                      @click="p.resumePreparation"
+                    >
+                      继续上次准备
+                    </button>
+                  </div>
                 </div>
               </li>
               <li class="auto-step" :data-tone="makingStep.tone">

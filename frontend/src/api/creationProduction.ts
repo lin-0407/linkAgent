@@ -80,6 +80,14 @@ export const prepareStoryboard = (
   )
 export const currentPreparation = (task: string) =>
   get<Preparation | null>(`${root(task)}/storyboard-preparations/current`)
+export const resumeStoryboardPreparation = (
+  task: string,
+  run: string,
+  expectedWorkspaceRevision: number,
+) =>
+  post<Preparation>(`${root(task)}/storyboard-preparations/${id(run)}:resume`, {
+    expectedWorkspaceRevision,
+  })
 export const cancelCreationRun = (task: string, run: string) =>
   post(`${root(task)}/runs/${id(run)}:cancel`)
 export const listAssets = (task: string, offset = 0) =>

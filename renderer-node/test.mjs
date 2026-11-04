@@ -7,7 +7,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractJson, scan, validJob } from "./lib.mjs";
+import { extractJson, reportFindings, scan, validJob } from "./lib.mjs";
 
 test("检查报告缺失时必须返回 null，而不是空报告", () => {
   assert.equal(extractJson(""), null);
@@ -31,6 +31,13 @@ test("同级嵌套对象必须整体返回，不能只拿到最后一段", () =>
   const output = "{\"streams\":[{\"codec_type\":\"video\"}],\"format\":{\"duration\":\"2.0\"}}";
   assert.deepEqual(extractJson(output), { streams: [{ codec_type: "video" }], format: { duration: "2.0" } });
   assert.equal(extractJson(output).streams.length, 1);
+});
+
+test("结构不可识别的检查报告必须判失败", () => {
+  assert.equal(reportFindings({}), null);
+  assert.equal(reportFindings({ ok: true }), null);
+  assert.equal(reportFindings({ lint: { findings: [] } }).length, 0);
+  assert.equal(reportFindings({ lint: { findings: [{ severity: "error", code: "E1", message: "遮挡" }] } }).length, 1);
 });
 
 test("外部依赖与联网调用一律拦下", () => {

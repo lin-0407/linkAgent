@@ -4,6 +4,10 @@
 > P0（模板接整片、侧车可靠性、质量门与入口）、P1（模板 Agent、故事板 Agent、修订校验、发布前自检）、
 > P2（风格覆盖、场景级重渲与按幕费用）均已实现。Agent 默认开启，固定循环与一次性生成保留为部署开关。
 > 本文档用于交接：已完成的部分有哪些、为什么这么做、每一步的验收标准与已知坑。
+>
+> 2026-11-04 审查修复：质量门/审片未执行或解析失败一律落「未检查」，不再当作通过；
+> 单幕重渲只认当前故事板修订；崩溃留下的 `GENERATING` 超过 20 分钟自动恢复；
+> 新增失败运行的原地续跑接口；故事板调用上限调到 50，覆盖 180 秒 + 每幕一次重写。
 
 ---
 
@@ -161,7 +165,7 @@ docker compose up -d backend frontend
 | `creator.template.agent.fallback-to-loop` | `true` | 仅「没有任何合格版本」时回退；基础设施异常不回退 |
 | `creator.template.agent.max-rounds/max-tokens/max-cost-cny/max-wall-seconds` | `5 / 60000 / 0.30 / 900` | 模板 Agent 四维硬上限 |
 | `creator.creation.storyboard.agent.enabled` | `true` | 关闭后退回一次性生成 |
-| `creator.creation.storyboard.agent.max-scenes/max-calls` | `24 / 40` | 大纲最多幕数与总调用硬上限；40 覆盖 19 幕 + 每幕一次重写 |
+| `creator.creation.storyboard.agent.max-scenes/max-calls` | `24 / 50` | 大纲最多幕数与总调用硬上限；50 覆盖 180 秒 23 幕 + 每幕一次重写 |
 | `creator.creation.storyboard.agent.max-repair-rounds` | `2` | 单幕与整片修复轮次 |
 | `creator.creation.storyboard.agent.cost-per-call-cny` | `0.05` | 账本估算单价，用于停止判断；真实扣费仍按 token 结算 |
 | `creator.revision.model-interpret-enabled` | `true` | 固定写法命中不了时是否调用模型兜底 |
@@ -207,6 +211,7 @@ docker compose up -d backend frontend
 | POST | `/creation/storyboards/{id}/scene-templates/{tid}:disable` | 停用：整片回到原场景，不删历史 |
 | POST | `/creation/storyboards/{id}/scene-templates/{tid}:enable` | 重新启用已停用版本 |
 | GET | `/creation/scene-templates:status` | 侧车是否就绪 + 侧车版本 + 依赖哈希 |
+| POST | `/creation/storyboard-preparations/{runId}:resume` | 失败/取消后原地续跑 `{expectedWorkspaceRevision}`；沿用大纲、草稿与原授权 |
 
 ---
 
@@ -233,8 +238,9 @@ docker compose up -d backend frontend
     热更新 `/app/*.mjs` 再 `docker restart`，不必等镜像。
 17. **多轮计费必须一次调用一个 charge key**：续跑时如果沿用固定序号，第二次会撞上已结算的 key 并报
     `ALREADY_SENT`；改用每次随机 key，宁可对「真实发生过的调用」重复记账，也不要漏记。
-18. **授权必须覆盖最坏调用数**：故事板准备改成逐幕后，`reservationCny` 是「单次上界 × 调用上限」；
-    按目标时长估幕数（`ceil(秒/5)+6`），不要固定按 32 次预留，否则 10 秒的视频会因为估算过高被预算挡住。
+18. **授权按「一次通过 + 每幕一次重写」预留**：`reservationCny` 是「单次上界 × 调用上限」；
+    按 8 秒一幕估算（`ceil(秒/8) × 2 + 4`，默认上限 50），不要固定按上限预留，否则短视频会被估高。
+    代码仍允许更多修复轮次，但总调用以 `max-calls` 硬封顶；超出后保留草稿并停止，不再声称覆盖无限重试。
 19. **Agent 的 token 只能记一处**：Agent 模式下模板行只记状态与轮次，token/费用记在步骤日志；
     两边都记会让「按幕费用」翻倍。
 20. **只有 ACCEPTED 或已确认的版本能替换当前版本**：多轮生成后如果拿 WARNING 去 `supersede`，
@@ -269,8 +275,8 @@ docker compose up -d backend frontend
 31. **长视频的调用预留要按 8 秒最短幕长估**：生成阶段单幕最多 8 秒，150 秒必然要 19 幕；
     原来按 `ceil(秒/5)` 再 `min(12)` 封顶，只估出 12 幕（28 次调用），`maxCalls=32` 只比一次过
     （20 次）多 8 次——任何一幕要重写就会 `BUDGET_EXCEEDED` 整单失败。改成按 8 秒算幕数、
-    每幕留一次重写（19×2+4=42），配置上限提到 40。短视频不受影响（30 秒仍是 12 次预留）。
-32. **长视频的实际费用远低于预留**：150 秒预留按最坏情况算到接近 2 元，实际只花 0.05 元。
+    每幕留一次重写（19×2+4=42），配置上限提到 50（180 秒 23 幕需要 50 次）。短视频不受影响（30 秒仍是 12 次预留）。
+32. **长视频的实际费用远低于预留**：150 秒按 42 次估算约 2.1 元，实际只花 0.05 元。
     预留是「最坏情况上界」，不要拿它当报价给用户看；给用户的估算应该用「幕数 × 单幕实测价」。
 33. **侧栏里写死两列会算出 0 宽**：`grid-template-columns: minmax(200px,260px) minmax(0,1fr)` 在 320px
     侧栏里，第二列被算成 `0px`，控件宽度为 0、按钮被推到视口外（实测按钮右边界 1647 > 视口 1600）。
@@ -349,8 +355,11 @@ Jackson 直接抛异常。改成 POJO 后可正常解析（见坑 27）。**这�
 3. **整片检查**：`StoryboardCompiler.check` 全片跑一次；语音/视频素材缺失属于「待准备」，
    文字、布局、时长、事实问题按幕定向修复，最多 2 轮；仍不通过则整单失败，草稿保留可续跑。
 4. **计费**：每次模型调用独立 `charge_key`、独立预留与结算；授权按「单次上界 × 调用上限」预留，
-   调用上限按目标时长估算（`ceil(秒/5)+6`，最多 32），未用完的预留随运行关闭释放。
-5. **验收**：局部违规可修复且不引入其他幕违规；失败保留已生成幕；最终必须通过一次全片检查。
+   调用上限按 8 秒一幕估成 `ceil(秒/8) × 2 + 4`（默认最多 50），覆盖每幕一次重写；
+   更多重试共享剩余硬上限，超出后停止。未用完的预留随运行关闭释放。
+5. **续跑**：失败或取消后调用 `POST /storyboard-preparations/{runId}:resume` 原地重开同一运行，
+   沿用授权、大纲与逐幕草稿；已结束任务续跑会重置本次尝试的轮次，但 token、费用和授权总额继续累加。
+6. **验收**：局部违规可修复且不引入其他幕违规；失败保留已生成幕；最终必须通过一次全片检查。
 
 实测（67.7 秒、TTS、无图片素材）：大纲 9 幕、每幕 5.5–8 秒、总时长精确 67733ms；
 12 次调用、7399 输入 token / 3979 输出 token、费用 0.031082 元，用时约 40 秒。

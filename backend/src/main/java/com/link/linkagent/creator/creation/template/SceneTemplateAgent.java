@@ -228,6 +228,10 @@ public class SceneTemplateAgent {
         } catch (RuntimeException error) {
             session.finish(CreationAgentModels.Status.FAILED, error.getClass().getSimpleName());
             throw error;
+        } catch (Exception error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            session.finish(CreationAgentModels.Status.FAILED, error.getClass().getSimpleName());
+            throw error;
         }
 
         Integer preferred = null;

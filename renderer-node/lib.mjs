@@ -44,6 +44,26 @@ export function extractJson(text) {
   return null;
 }
 
+/**
+ * 把检查报告收敛成 findings；返回 null 表示报告结构不可识别，必须按失败处理。
+ * 只看「能不能 JSON.parse」不够：`{}` 或任意对象都能解析，却没有任何检查结论。
+ */
+export function reportFindings(report) {
+  if (!report || typeof report !== "object" || Array.isArray(report)) return null;
+  let sections = 0;
+  const findings = [];
+  for (const [section, value] of Object.entries(report)) {
+    if (!value || typeof value !== "object" || !Array.isArray(value.findings)) continue;
+    sections += 1;
+    for (const finding of value.findings) {
+      if (finding?.severity !== "error") continue;
+      const where = finding.selector ? ` @ ${finding.selector}` : "";
+      findings.push(`[${section}/${finding.code}]${where} ${finding.message}`.slice(0, 400));
+    }
+  }
+  return sections === 0 ? null : findings;
+}
+
 /** 静态检查的第二道门：上游已过滤一次，侧车再挡一次，避免上游规则被改松后直接进浏览器。 */
 export function scan(html) {
   const cleaned = String(html || "")

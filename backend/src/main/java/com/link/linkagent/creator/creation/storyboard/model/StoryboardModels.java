@@ -109,6 +109,7 @@ public final class StoryboardModels {
             @NotNull @DecimalMin("0.000001") @Digits(integer=12,fraction=6) BigDecimal maxAdditionalCostCny) { }
     public record EstimateInput(@NotNull @Min(0) Long expectedWorkspaceRevision,
             @NotBlank @Pattern(regexp="[A-Za-z0-9_-]{1,64}") String briefId) { }
+    public record ResumePreparation(@NotNull @Min(0) Long expectedWorkspaceRevision) { }
     public record Board(String storyboardId,String taskId,String ownerId,int revision,String briefId,
             String parentStoryboardId,String runId,String idempotencyKey,String requestHash,String documentHash,
             String documentJson,String assetSnapshotJson,LocalDateTime createTime) { }

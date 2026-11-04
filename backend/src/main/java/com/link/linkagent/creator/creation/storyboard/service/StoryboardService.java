@@ -23,6 +23,14 @@ public class StoryboardService {
     public List<BoardView> boards(String task,String owner,int offset,int limit){requireTask(task,owner);return mapper.boards(task,owner,offset,limit).stream().map(this::view).toList();}
     public BoardView board(String task,String owner,String id){requireTask(task,owner);return view(mapper.board(task,owner,id).orElseThrow(()->conflict("故事板不存在")));}
     public Map<String,Object> generate(String task,String owner,String key,Generate input){var job=persistence.generate(task,owner,key,input);return preparation(task,owner,job.runId());}
+    public Map<String,Object> resume(String task,String owner,String runId,ResumePreparation input){
+        var job=mapper.job(task,owner,runId).orElseThrow(()->conflict("故事板准备运行不存在"));
+        if(job.storyboardId()!=null)throw conflict("这次准备已经产出故事板，无需续跑");
+        var brief=persistence.brief(task,owner,job.briefId());
+        if(brief.revision()!=mapper.briefRevision(task,owner))throw conflict("简报已更新，旧准备不能续跑，请重新估算");
+        runtime.resumePreparation(task,owner,runId,input.expectedWorkspaceRevision());
+        return preparation(task,owner,runId);
+    }
     public Map<String,Object> estimate(String task,String owner,EstimateInput input){return persistence.estimate(task,owner,input);}
     public Map<String,Object> currentPreparation(String task,String owner){requireTask(task,owner);return mapper.latestJob(task,owner).map(j->preparation(task,owner,j.runId())).orElse(null);}
     public Map<String,Object> preparation(String task,String owner,String run){requireTask(task,owner);var job=mapper.job(task,owner,run).orElseThrow(()->conflict("故事板准备运行不存在"));var result=new LinkedHashMap<String,Object>();result.put("run",runtime.getRun(task,owner,run));result.put("storyboardId",job.storyboardId());result.put("fullProductionAvailable",job.storyboardId()!=null && runtime.snapshot(task,owner).executionAvailable());return result;}

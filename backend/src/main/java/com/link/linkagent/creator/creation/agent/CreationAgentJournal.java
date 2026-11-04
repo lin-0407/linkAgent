@@ -89,9 +89,12 @@ public class CreationAgentJournal {
                     Status.RUNNING, mode, 0, 0, 0, BigDecimal.ZERO, toJson(budget), null, null, null, null);
             runs.insert(run);
         } else {
+            // 用户主动续跑已结束的任务时，从 0 开始本次尝试的轮次；token 与费用仍累加，
+            // 真正的金额上限不会因此扩大。进程崩溃后的自动接管（状态仍为 RUNNING）不重置。
+            int rounds = Status.RUNNING.equals(previous.status()) ? previous.roundCount() : 0;
             run = new Run(previous.runId(), previous.taskId(), previous.ownerId(), previous.subjectType(),
                     previous.subjectId(), sceneId == null ? previous.sceneId() : sceneId, Status.RUNNING, mode,
-                    previous.roundCount(), previous.promptTokens(), previous.completionTokens(),
+                    rounds, previous.promptTokens(), previous.completionTokens(),
                     previous.costCny() == null ? BigDecimal.ZERO : previous.costCny(), toJson(budget),
                     previous.stateJson(), null, previous.createTime(), previous.updateTime());
             runs.update(run);

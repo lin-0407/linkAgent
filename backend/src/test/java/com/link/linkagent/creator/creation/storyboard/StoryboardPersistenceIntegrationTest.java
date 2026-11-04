@@ -507,10 +507,15 @@ class StoryboardPersistenceIntegrationTest {
         assertThat(value.path("inputTokenUpperBound").asLong()).isGreaterThan(4096);
         assertThat(value.path("model").asText()).isEqualTo("configured-test-text-model");
         assertThat(value.path("basis").asText()).isEqualTo("CONFIGURED_ESTIMATE");
+        // 逐幕准备按「单次上界 × 调用上限」授权；估算必须覆盖最坏情况，不能只报一次调用。
         var expectedCost = prices.getTextInputUsdPerMillionTokens().multiply(BigDecimal.valueOf(value.path("inputTokenUpperBound").asLong()))
                 .add(prices.getTextOutputUsdPerMillionTokens().multiply(new BigDecimal("4096")))
-                .multiply(prices.getUsdToCny()).divide(new BigDecimal("1000000"), 6, RoundingMode.CEILING);
+                .multiply(prices.getUsdToCny()).divide(new BigDecimal("1000000"), 6, RoundingMode.CEILING)
+                .multiply(BigDecimal.valueOf(value.path("maxCalls").asInt(1)));
         assertThat(value.path("estimatedMaxAdditionalCostCny").decimalValue()).isEqualByComparingTo(expectedCost);
+        assertThat(value.path("maxCalls").asInt()).isGreaterThan(1);
+        assertThat(value.path("reservationPerCallCny").decimalValue()
+                .multiply(BigDecimal.valueOf(value.path("maxCalls").asInt()))).isEqualByComparingTo(expectedCost);
         assertThat(codec.write(estimate)).doesNotContain("bucketName", "objectKey", "isolated-storyboard", "users/default/", "signature");
         assertThat(revision(task)).isEqualTo(expected);
         assertThat(runs.workspace(task, "default").orElseThrow().activeRunId()).isNull();

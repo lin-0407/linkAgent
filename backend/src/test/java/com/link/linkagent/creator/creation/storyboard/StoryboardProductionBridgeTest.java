@@ -31,7 +31,7 @@ class StoryboardProductionBridgeTest {
         when(board.briefId()).thenReturn("brief-1");when(board.documentJson()).thenReturn("board-json");when(brief.documentJson()).thenReturn("brief-json");
         when(persistence.brief("task-1","default","brief-1")).thenReturn(brief);when(persistence.frozen(board)).thenReturn(List.of());
         when(codec.read("board-json")).thenReturn(doc);when(codec.read("brief-json")).thenReturn(briefDoc);when(codec.candidate(doc.path("candidate"))).thenReturn(candidate);
-        when(compiler.check("board-1",briefDoc,candidate,List.of())).thenReturn(new Check(true,List.of(),1000,"b".repeat(64)));
+        when(compiler.check("board-1",briefDoc,candidate,List.of(),30)).thenReturn(new Check(true,List.of(),1000,"b".repeat(64)));
         when(compiler.compile(eq("board-1"),eq(briefDoc),eq(candidate),eq(List.of()),eq("run-1"),anyString())).thenReturn(json.createObjectNode());
         when(runs.run("task-1","default","run-1")).thenReturn(Optional.of(run));when(run.kind()).thenReturn("FULL");when(run.status()).thenReturn("QUEUED");
         when(run.requestJson()).thenReturn("run-json");when(codec.read("run-json")).thenReturn(json.createObjectNode().put("storyboardId","board-1").put("renderContentHash","b".repeat(64)));

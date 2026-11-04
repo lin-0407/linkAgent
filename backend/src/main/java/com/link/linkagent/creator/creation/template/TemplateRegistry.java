@@ -167,6 +167,18 @@ public class TemplateRegistry implements TemplateProjector {
                 CreationTemplate row = sameSpec.get();
                 // 这份 HTML 已经渲染成功过：直接复用，不再让模型重写同一份代码。
                 if (row.getVideoAssetId() != null) return new Slot(row, true);
+                // 崩溃可能留下没有产物的 GENERATING；超过恢复窗口先标失败，再按原记录重试。
+                if (CreationTemplate.GENERATING.equals(row.getStatus())) {
+                    java.time.LocalDateTime cutoff = java.time.LocalDateTime.now().minusMinutes(20);
+                    boolean stale = row.getUpdateTime() == null || row.getUpdateTime().isBefore(cutoff);
+                    if (!stale)
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "这一幕的动画正在生成，请稍后刷新");
+                    if (templates.failStaleGenerating(row.getTemplateId(), cutoff) != 1)
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "模板状态已变化，请刷新后重试");
+                    if (templates.reopen(row.getTemplateId()) != 1)
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "模板状态已变化，请刷新后重试");
+                    return new Slot(templates.find(task, owner, row.getTemplateId()).orElse(row), false);
+                }
                 // 之前失败或被人停用：重新打开原记录。再插一行会撞 (故事板, 场景, 规格) 唯一键。
                 if (CreationTemplate.FAILED.equals(row.getStatus()) || CreationTemplate.DISABLED.equals(row.getStatus())) {
                     if (templates.reopen(row.getTemplateId()) != 1)

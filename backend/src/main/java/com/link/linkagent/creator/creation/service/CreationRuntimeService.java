@@ -249,6 +249,30 @@ public class CreationRuntimeService {
         return startLocked(taskId, ownerId, "FULL", key, expectedRevision + 1, approval.approvalId(), input, null);
     }
 
+    /**
+     * 原地恢复失败的故事板准备：沿用 run_id、授权、Agent 大纲和逐幕草稿。
+     * 新 run 虽然能重新生成，但草稿是按 run_id 存的，换号等于把已经写好的幕全部丢掉。
+     */
+    public Run resumePreparation(String taskId, String ownerId, String runId, long expectedRevision) {
+        lock(taskId, ownerId);
+        checkConfiguration();
+        var original = run(taskId, ownerId, runId);
+        if (!"PREPARE".equals(original.kind()) || !"STORYBOARD".equals(purpose(original.requestJson())))
+            throw conflict("只有失败或取消的故事板准备可以续跑");
+        var current = initialized(taskId, ownerId);
+        if (runId.equals(current.activeRunId())
+                && Set.of("QUEUED", "RUNNING").contains(original.status())) return original;
+        if (!Set.of("FAILED", "CANCELLED").contains(original.status()))
+            throw conflict("仅失败或已取消的故事板准备可以续跑");
+        revision(current, expectedRevision);
+        idle(taskId, ownerId, current);
+        if (mapper.resumeFailedPreparation(taskId, ownerId, runId) != 1)
+            throw conflict("运行状态已变化，请刷新后重试");
+        if (mapper.activate(taskId, ownerId, runId, expectedRevision) != 1)
+            throw conflict("工作区已变化，请刷新后重试");
+        return run(taskId, ownerId, runId);
+    }
+
     public Run retry(String taskId, String ownerId, String originalRunId, String key, long expectedRevision) {
         lock(taskId, ownerId); media.lockTaskDraftVersions(taskId, ownerId);
         checkConfiguration();

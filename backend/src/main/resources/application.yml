@@ -247,8 +247,8 @@ creator:
         enabled: ${STORYBOARD_AGENT_ENABLED:true}
         max-scenes: ${STORYBOARD_AGENT_MAX_SCENES:24}
         max-repair-rounds: ${STORYBOARD_AGENT_MAX_REPAIR_ROUNDS:2}
-        # 19 幕的 150 秒视频实测 20 次调用；上限要给「每幕重写一次」留余量，不能只按一次过算。
-        max-calls: ${STORYBOARD_AGENT_MAX_CALLS:40}
+        # 150 秒 19 幕预留 42 次，180 秒 23 幕预留 50 次；覆盖每幕首写 + 一次重写。
+        max-calls: ${STORYBOARD_AGENT_MAX_CALLS:50}
         cost-per-call-cny: ${STORYBOARD_AGENT_COST_PER_CALL_CNY:0.05}
         max-wall-seconds: ${STORYBOARD_AGENT_MAX_WALL_SECONDS:1800}
     worker:

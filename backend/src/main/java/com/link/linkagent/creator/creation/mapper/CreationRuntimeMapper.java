@@ -103,6 +103,19 @@ public interface CreationRuntimeMapper {
     @Update("UPDATE creator_creation_run SET status='QUEUED', stage='QUEUED', dependency_id=NULL, run_revision=run_revision+1 WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND run_id=#{runId} AND status='WAITING_DEPENDENCY' AND run_revision=#{revision}")
     int wake(@Param("taskId") String taskId, @Param("ownerId") String ownerId, @Param("runId") String runId, @Param("revision") long revision);
 
+    /**
+     * 只允许失败/取消的故事板准备原地重开：沿用 run_id 才能继续读已落库的逐幕草稿和 Agent 大纲，
+     * 同时继续使用原授权，不能借恢复扩大预算。
+     */
+    @Update("""
+            UPDATE creator_creation_run SET status='QUEUED', stage='QUEUED', lease_owner=NULL,
+                lease_expires_at=NULL, completed_at=NULL, error_code=NULL, run_revision=run_revision+1
+            WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND run_id=#{runId}
+                AND kind='PREPARE' AND status IN ('FAILED','CANCELLED')
+            """)
+    int resumeFailedPreparation(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
+            @Param("runId") String runId);
+
     @Select(TOTALS)
     Totals totals(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
     @Select(TOTALS + " AND approval_id=#{approvalId}")

@@ -58,7 +58,8 @@ class CreatorWorkflowServiceTest {
                 mock(RuntimeSettingService.class),
                 mock(CreatorPreferenceService.class),
                 mock(CreatorProfileService.class),
-                enabledMediaProperties()
+                enabledMediaProperties(),
+                new ManuscriptDraftValidator()
         );
 
         CreatorTaskRecord taskRecord = new CreatorTaskRecord();
@@ -156,7 +157,8 @@ class CreatorWorkflowServiceTest {
                 runtimeSettingService,
                 preferenceService,
                 profileService,
-                mediaProperties
+                mediaProperties,
+                new ManuscriptDraftValidator()
         );
 
         // 媒体能力关闭时，确认动作不能把任务推进到旧的反馈链路。
@@ -211,7 +213,8 @@ class CreatorWorkflowServiceTest {
                 runtimeSettingService,
                 preferenceService,
                 profileService,
-                enabledMediaProperties()
+                enabledMediaProperties(),
+                new ManuscriptDraftValidator()
         );
 
         // 构造一个已具备材料、处于等待用户输入状态的正常发布前会话，
@@ -276,7 +279,8 @@ class CreatorWorkflowServiceTest {
                 runtimeSettingService,
                 preferenceService,
                 profileService,
-                enabledMediaProperties()
+                enabledMediaProperties(),
+                new ManuscriptDraftValidator()
         );
 
         CreatorTaskRecord taskRecord = new CreatorTaskRecord();
@@ -332,7 +336,8 @@ class CreatorWorkflowServiceTest {
                 runtimeSettingService,
                 preferenceService,
                 profileService,
-                enabledMediaProperties()
+                enabledMediaProperties(),
+                new ManuscriptDraftValidator()
         );
 
         CreatorTaskRecord taskRecord = new CreatorTaskRecord();
@@ -392,7 +397,8 @@ class CreatorWorkflowServiceTest {
                 runtimeSettingService,
                 preferenceService,
                 profileService,
-                enabledMediaProperties()
+                enabledMediaProperties(),
+                new ManuscriptDraftValidator()
         );
 
         CreatorTaskRecord taskRecord = new CreatorTaskRecord();
@@ -438,7 +444,8 @@ class CreatorWorkflowServiceTest {
                 mock(RuntimeSettingService.class),
                 mock(CreatorPreferenceService.class),
                 mock(CreatorProfileService.class),
-                enabledMediaProperties()
+                enabledMediaProperties(),
+                new ManuscriptDraftValidator()
         );
 
         CreatorTaskRecord taskRecord = new CreatorTaskRecord();

@@ -123,13 +123,16 @@ public class VisionReviewer {
                 """.formatted(count, sceneTitle == null || sceneTitle.isBlank() ? "（未命名）" : sceneTitle);
     }
 
-    private Verdict parse(String text) {
+    Verdict parse(String text) {
         if (text == null || text.isBlank()) return Verdict.skipped("审片返回为空");
         int begin = text.indexOf('{'), end = text.lastIndexOf('}');
-        if (begin < 0 || end <= begin) return new Verdict(true, true, List.of(), text.trim());
+        if (begin < 0 || end <= begin) return Verdict.skipped("审片结论不是 JSON");
         try {
             JsonNode node = JSON.readTree(text.substring(begin, end + 1));
-            boolean ok = node.path("ok").asBoolean(true);
+            // 缺少字段、字段类型不对都视为「没检查」：不能把无法解释的模型输出当成通过。
+            if (!node.path("ok").isBoolean() || !node.path("issues").isArray())
+                return Verdict.skipped("审片结论缺少 ok/issues 字段");
+            boolean ok = node.path("ok").asBoolean(false);
             List<String> issues = new ArrayList<>();
             for (var item : node.path("issues")) {
                 String value = item.asText("").strip();
@@ -137,7 +140,7 @@ public class VisionReviewer {
             }
             return new Verdict(true, ok && issues.isEmpty(), List.copyOf(issues), text.trim());
         } catch (IOException error) {
-            return new Verdict(true, true, List.of(), text.trim());
+            return Verdict.skipped("审片结论 JSON 无法解析");
         }
     }
 }

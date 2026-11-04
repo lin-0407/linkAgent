@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { extractJson, scan, validJob } from "./lib.mjs";
+import { extractJson, reportFindings, scan, validJob } from "./lib.mjs";
 
 const WORK = process.env.RENDER_WORK || "/work";
 // 绝对路径：子进程的 cwd 是任务目录，相对路径会去任务目录里找模块。
@@ -141,14 +141,10 @@ async function inspect(cwd, signal) {
     return { ok: false, code: "CHECK_UNREADABLE",
       findings: [`布局检查没有输出可解析的报告（退出码 ${result.code}）`], elapsedMs };
   }
-  const findings = [];
-  for (const [section, value] of Object.entries(report)) {
-    if (!value || typeof value !== "object" || !Array.isArray(value.findings)) continue;
-    for (const finding of value.findings) {
-      if (finding.severity !== "error") continue;
-      const where = finding.selector ? ` @ ${finding.selector}` : "";
-      findings.push(`[${section}/${finding.code}]${where} ${finding.message}`.slice(0, 400));
-    }
+  const findings = reportFindings(report);
+  if (findings === null) {
+    return { ok: false, code: "CHECK_UNREADABLE",
+      findings: [`布局检查报告没有可识别的 findings 段（退出码 ${result.code}）`], elapsedMs };
   }
   if (findings.length === 0 && result.code !== 0) findings.push(`布局检查退出码 ${result.code}，报告为空`);
   return { ok: findings.length === 0, code: findings.length === 0 ? "OK" : "CHECK_FAILED", findings, elapsedMs };
@@ -208,9 +204,8 @@ function render(job, signal) {
         check: { ok: false, findings: statics, elapsedMs: 0 } });
       return;
     }
-    const gate = meta.check === false
-      ? Promise.resolve({ ok: true, findings: [], elapsedMs: 0 })
-      : inspect(cwd, signal);
+    // 检查没有调用方可关闭的开关：即使 meta.json 被改写，也必须先过布局检查。
+    const gate = inspect(cwd, signal);
     gate.then((report) => {
       if (!report.ok) {
         resolve({ ok: false, code: report.code || "CHECK_FAILED",

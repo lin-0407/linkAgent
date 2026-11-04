@@ -35,8 +35,8 @@ public class StoryboardPersistence {
     /** 逐幕 Agent 的实际调用上限；关闭时退回一次性生成，一次调用一笔预留。 */
     @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.enabled:true}")
     private boolean agentEnabled = true;
-    @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.max-calls:32}")
-    private int agentMaxCalls = 32;
+    @org.springframework.beans.factory.annotation.Value("${creator.creation.storyboard.agent.max-calls:50}")
+    private int agentMaxCalls = 50;
     /** 测试和旧调用入口：汇率取部署配置值。 */
     public StoryboardPersistence(StoryboardMapper mapper,MediaUploadMapper media,CreatorTaskMapper tasks,CreationRuntimeMapper runs,
             CreationWorkspaceMapper workspace,CreationRuntimeService runtime,CreationAssetService assets,StoryboardCodec codec,
@@ -140,9 +140,9 @@ public class StoryboardPersistence {
     /**
      * 预估本次准备要预留多少次模型调用。
      *
-     * <p>按「单幕最长 8 秒」算真实幕数：150 秒视频要 19 幕，按 5 秒估只会得到 12 幕，
-     * 授权刚够一次过，任何一幕要重写就会撞上限、整单失败。每幕再留一次重写，外加
-     * 大纲与整片检查的余量；{@code agentMaxCalls} 仍然是硬封顶。
+     * <p>按「单幕最长 8 秒」算真实幕数：150 秒 19 幕、180 秒 23 幕。
+     * 每幕按「首写 + 一次重写」预留，另加 4 次大纲与整片检查余量；
+     * 代码仍允许更多次重写，但总调用数由 {@code agentMaxCalls} 硬封顶，超出即按已有草稿停止。
      */
     static int estimatedCalls(long targetMs, int agentMaxCalls, boolean agentEnabled) {
         if (!agentEnabled) return 1;
@@ -163,8 +163,8 @@ public class StoryboardPersistence {
                 .add(prices.getTextOutputUsdPerMillionTokens().multiply(BigDecimal.valueOf(4096)))
                 .multiply(rate).divide(new BigDecimal("1000000"),6,RoundingMode.CEILING)
                 .max(new BigDecimal("0.000001"));
-        // 逐幕生成是多次计费调用：授权必须覆盖最坏情况（大纲、每一幕、修复轮次），
-        // 实际结算按每次真实 token 扣，未用完的预留随运行关闭释放。
+        // 逐幕生成是多次计费调用：授权覆盖「大纲 + 每幕首写 + 每幕一次重写」，
+        // 更多重试共享剩余硬上限；实际结算按每次真实 token 扣，未用完的预留随运行关闭释放。
         long targetMs = codec.read(brief.documentJson()).path("targetDurationMs").asLong(30000);
         int maxCalls = estimatedCalls(targetMs, agentMaxCalls, agentEnabled);
         BigDecimal reservation = perCall.multiply(BigDecimal.valueOf(maxCalls));

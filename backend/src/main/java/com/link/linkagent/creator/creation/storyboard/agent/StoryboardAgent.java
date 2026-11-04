@@ -160,6 +160,7 @@ public class StoryboardAgent {
                         brief, target);
                 drafts.upsert(new StoryboardDraftMapper.Draft(runId, task, owner, brief.path("briefId").asText(""),
                         index, scene.id(), "DRAFTED", codec.write(scene), session.round(), null, null, null));
+                state.resumed.add(scene.id());
                 scenes.add(scene);
             }
 
@@ -294,6 +295,16 @@ public class StoryboardAgent {
         for (int index = 1; index < scenes.size(); index++) {
             if (Objects.equals(scenes.get(index - 1).layout(), scenes.get(index).layout()))
                 problems.add("相邻幕不能使用同一个布局：" + (index) + " 与 " + (index + 1));
+        }
+        // 有足够多可用布局时，4 幕以上不能只靠两种卡片交替；没有图片/视频时只要求可用的那几种。
+        Set<String> usable = new HashSet<>(Set.of("TITLE_CARD", "COMPARE_CARD"));
+        if (assets.stream().anyMatch(asset -> "IMAGE".equals(asset.kind())))
+            usable.addAll(Set.of("IMAGE_CARD", "SPLIT_CARD"));
+        if (assets.stream().anyMatch(asset -> "VIDEO_CLIP".equals(asset.kind())))
+            usable.add("VIDEO_CLIP");
+        if (scenes.size() >= 4 && usable.size() >= 3) {
+            long distinct = scenes.stream().map(OutlineScene::layout).filter(usable::contains).distinct().count();
+            if (distinct < 3) problems.add("4 幕以上至少需要 3 种可用布局，当前只有 " + distinct + " 种");
         }
         // 布局引用了图片/视频，但素材目录里没有对应类型：让大纲先降级，比逐幕失败便宜。
         for (int index = 0; index < scenes.size(); index++) {

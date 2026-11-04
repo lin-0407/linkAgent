@@ -419,6 +419,21 @@ export function useAutomaticProduction(
       if (preparation.value) await api.cancelCreationRun(task, preparation.value.run.runId)
       check()
     }, '准备取消失败')
+  const resumePreparation = () =>
+    perform(async (task, check) => {
+      if (!preparation.value) return
+      const snapshot = await api.readRuntime(task)
+      check()
+      const result = await api.resumeStoryboardPreparation(
+        task,
+        preparation.value.run.runId,
+        snapshot.workspaceRevision,
+      )
+      check()
+      preparation.value = result
+      followLatest = true
+      notice.value = '已继续上次准备，已完成的幕会直接复用，不重复调用模型'
+    }, '故事板续跑失败')
   const showPreview = (execution: Execution) =>
     perform(async (task, check) => {
       const result = await api.executionDownload(task, execution.executionId, 'video.mp4')
@@ -681,6 +696,7 @@ export function useAutomaticProduction(
     cancel,
     remove,
     cancelPreparation,
+    resumePreparation,
     showPreview,
     download,
     refreshPreview,
