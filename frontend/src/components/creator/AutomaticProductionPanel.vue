@@ -149,11 +149,7 @@ async function generateMissingScreens() {
           false,
         )
         // 质量门与审片都跑过、只有警告的版本直接接入；没检查过的仍留给人确认。
-        if (
-          generated.status === 'WARNING' &&
-          generated.qualityChecked &&
-          generated.visionChecked
-        )
+        if (generated.status === 'WARNING' && generated.qualityChecked && generated.visionChecked)
           await confirmSceneTemplate(
             selectedTaskId.value,
             current.storyboardId,
@@ -440,7 +436,7 @@ function runStage(execution: Execution) {
 }
 const layoutLabels: Record<string, string> = {
   VIDEO_CLIP: '实拍片段',
-  AI_VIDEO: 'AI 画面',
+  AI_VIDEO: 'AI 视频',
   IMAGE_CARD: '图片卡',
   TITLE_CARD: '标题卡',
   COMPARE_CARD: '对比卡',
@@ -1073,7 +1069,7 @@ function refresh() {
               </ul>
               <p>
                 这里基于已保存的故事板版本做工程体检；本次制作中生成的配音要等制作完成才会写入新版本。
-                它与下方「时长建议」是两项独立检查。AI 配音和 AI 画面会在确认的范围内自动准备。
+                它与下方「时长建议」是两项独立检查。AI 配音和 AI 视频片段会在确认的范围内自动准备。
               </p>
             </div>
             <section v-if="timing && showTiming" ref="timingPanel" class="auto-timing">
@@ -1117,19 +1113,18 @@ function refresh() {
               :class="{ 'is-warn': !screenCoverage || screenCoverage.ready < screenCoverage.total }"
             >
               <div>
-                <strong>本片画面</strong>
-                <p v-if="!screenCoverage">正在读取这一版会用到的画面…</p>
-                <p v-else-if="screenCoverage.ready === screenCoverage.total">
-                  全部 {{ screenCoverage.total }} 幕由 AI 生成动画。
-                </p>
+                <strong>本片动画</strong>
+                <p v-if="!screenCoverage">正在读取这一版的画面来源…</p>
                 <p v-else>
-                  {{ screenCoverage.ready }}/{{ screenCoverage.total }} 幕使用 AI 动画，其余
-                  {{ screenCoverage.total - screenCoverage.ready }} 幕仍是文字卡。
+                  代码动画 {{ screenCoverage.ready }} 幕 · 文字卡
+                  {{ screenCoverage.missing.length }} 幕<template v-if="screenCoverage.footage"
+                    >· 实拍／AI 视频素材 {{ screenCoverage.footage }} 幕</template
+                  >
                 </p>
                 <p class="muted">
                   {{
                     screenNote ||
-                    '画面属于工程内容：补齐或重做之后要重新查看制作范围，否则整片仍按旧画面渲染。'
+                    '代码动画＝模型为这一幕写 HTML/GSAP，由本地渲染器逐帧出片，不是 AI 视频模型。画面属于工程内容，补齐后要重新查看制作范围。'
                   }}
                 </p>
               </div>
@@ -1170,7 +1165,7 @@ function refresh() {
             <p>
               {{ quote.sceneIds.length }} 个场景，实际范围约
               {{ (quote.durationMs / 1000).toFixed(2) }} 秒；需准备配音
-              {{ quote.voiceSceneIds.length }} 个场景、AI 画面
+              {{ quote.voiceSceneIds.length }} 个场景、AI 视频片段
               {{ quote.videoSceneIds.length }} 个场景。
             </p>
             <p>
@@ -1260,7 +1255,7 @@ function refresh() {
                   </p>
                 </div>
                 <p v-if="proposal.plan">
-                  需要准备配音 {{ proposal.plan.voiceSceneIds.length }} 个场景、AI 画面
+                  需要准备配音 {{ proposal.plan.voiceSceneIds.length }} 个场景、AI 视频片段
                   {{ proposal.plan.videoSceneIds.length }} 个场景；可复用
                   {{ proposal.plan.reusedAssetIds.length }} 份素材。{{
                     proposal.plan.rebuildTimeline ? '将按新场景顺序与时长重建时间线。' : ''

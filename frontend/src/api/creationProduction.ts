@@ -355,10 +355,12 @@ export type SceneCost = {
 export type SceneCoverage = {
   total: number
   ready: number
+  /** 本身已有实拍或 AI 视频素材的幕，不参与代码动画覆盖。 */
+  footage: number
   missing: string[]
   styleId: string | null
 }
-/** 本片会有几幕真的用上 AI 画面；缺的幕由控制台一键补齐。 */
+/** 本片会有几幕用「模型写 HTML/GSAP、侧车渲染」的代码动画；缺的幕由控制台一键补齐。 */
 export const readSceneCoverage = (task: string, board: string) =>
   get<SceneCoverage>(`${root(task)}/storyboards/${id(board)}/scene-templates:coverage`)
 

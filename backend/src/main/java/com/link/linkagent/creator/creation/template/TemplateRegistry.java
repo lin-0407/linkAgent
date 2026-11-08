@@ -71,26 +71,30 @@ public class TemplateRegistry implements TemplateProjector {
         this(templates, assetMapper, json, storage, manager, null, null);
     }
 
-    /** 整片画面覆盖情况：多少幕会真的用上代码动画，缺哪几幕。 */
-    public record Coverage(int total, int ready, List<String> missing, String styleId) { }
+    /**
+     * 整片画面来源：多少幕用「模型写 HTML/GSAP、侧车渲染」的代码动画，
+     * 多少幕仍是渲染器画的文字卡，多少幕本身已有实拍或 AI 视频素材。
+     */
+    public record Coverage(int total, int ready, int footage, List<String> missing, String styleId) { }
 
     public Coverage coverage(String task, String owner, String boardId) {
-        if (boards == null || codec == null) return new Coverage(0, 0, List.of(), null);
+        if (boards == null || codec == null) return new Coverage(0, 0, 0, List.of(), null);
         var board = boards.board(task, owner, boardId).orElse(null);
-        if (board == null) return new Coverage(0, 0, List.of(), null);
+        if (board == null) return new Coverage(0, 0, 0, List.of(), null);
         var candidate = codec.candidate(codec.read(board.documentJson()).path("candidate"));
         var rows = templates.projectable(boardId);
-        int ready = 0;
+        int ready = 0, footage = 0;
         List<String> missing = new ArrayList<>();
         for (Scene scene : candidate.scenes()) {
             if (scene == null) continue;
-            // 已经有实拍/AI 片段的场景不再套代码动画：那是把真实素材替换成示意图。
-            if ("VIDEO_CLIP".equals(scene.layout()) || "AI_VIDEO".equals(scene.layout())) { ready++; continue; }
+            // 已经有实拍或 AI 视频素材的场景不再套代码动画：那是把真实素材替换成示意图。
+            // 它们既不算「代码动画已就绪」，也不该被说成文字卡，单独计数。
+            if ("VIDEO_CLIP".equals(scene.layout()) || "AI_VIDEO".equals(scene.layout())) { footage++; continue; }
             if (matches(rows, scene)) ready++;
             else missing.add(scene.id());
         }
         String style = rows.isEmpty() ? null : rows.getFirst().getStyleId();
-        return new Coverage(candidate.scenes().size(), ready, List.copyOf(missing), style);
+        return new Coverage(candidate.scenes().size(), ready, footage, List.copyOf(missing), style);
     }
 
     private boolean matches(List<CreationTemplate> rows, Scene scene) {
