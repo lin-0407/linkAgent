@@ -132,9 +132,10 @@ public class StoryboardTextGenerator {
             if (reasoningEffort == null) {
                 options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
             } else {
-                // 思考内容也算输出 token，调用方已经把上限提高，避免 HTML 被推理截断。
+                // 思考内容也算输出 token；显式把 max_tokens 一起放进请求体，
+                // 避免客户端字段名差异导致上限没生效、正文被推理挤成空字符串。
                 options.setExtraBody(Map.of("thinking", Map.of("type", "enabled"),
-                        "reasoning_effort", reasoningEffort));
+                        "reasoning_effort", reasoningEffort, "max_tokens", maxOutputTokens));
             }
         }
         long started = System.nanoTime();

@@ -112,7 +112,7 @@ const templateError = ref('')
 // 整片画面来源：0 幕就意味着这一片全是文字卡，必须在开始制作前说清楚。
 const screenCoverage = ref<SceneCoverage | null>(null)
 // 思考档位只作用于「AI 写 HTML/GSAP」这一步：low 快、max 细但更慢、也更费输出 token。
-const effort = ref<'low' | 'high' | 'max'>('high')
+const effort = ref<'low' | 'high' | 'max'>('max')
 const screenBusy = ref(false)
 const screenNote = ref('')
 async function refreshCoverage() {

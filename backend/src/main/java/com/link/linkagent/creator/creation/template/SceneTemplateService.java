@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -115,7 +116,11 @@ public class SceneTemplateService {
      */
     public Result generate(String task, String owner, String boardId, String sceneId, boolean regenerate,
             String effort) throws Exception {
-        String reasoningEffort = DeepSeekThinkingProperties.normalizeReasoningEffort(effort);
+        // 思考必须开启：关掉推理后模型处理长提示与自检规则的能力明显下降。
+        // 没显式选档位就按默认最高强度，不再回落到「关闭思考」。
+        String reasoningEffort = Objects.requireNonNullElse(
+                DeepSeekThinkingProperties.normalizeReasoningEffort(effort),
+                DeepSeekThinkingProperties.DEFAULT_REASONING_EFFORT);
         Preparation preparation = prepare(task, owner, boardId, sceneId);
         if (!regenerate) {
             var reusable = registry.reusable(task, owner, boardId, sceneId, preparation.cacheKey());
@@ -136,14 +141,16 @@ public class SceneTemplateService {
             // 自由模式最后一次改用结构化提示词兜底：宁可这一条保守，也不要整幕生不出来。
             boolean kitFallback = preparation.style().free() && attempt == attempts;
             String system = systemPrompt(preparation, kitFallback);
-            var raw = reasoningEffort == null
-                    ? generator.generate(system, prompt, 8000)
-                    : generator.generateWithEffort(system, prompt, 16000, null, reasoningEffort);
-            // 实测：开启思考后模型偶尔只给推理不给正文，整轮就白跑。
-            // 兜底重发一次关闭思考的请求——宁可这一轮不用思考，也不能把这一幕判死。
-            if (reasoningEffort != null && (raw.content() == null || raw.content().isBlank())) {
-                notes.add("思考档位下返回空内容，已改用关闭思考重试");
-                raw = generator.generate(system, prompt, 8000);
+            var raw = generator.generateWithEffort(system, prompt, 16000, null, reasoningEffort);
+            // 实测：思考吃掉输出预算时会只给推理不给正文。先抬高上限重试，仍然为空才降级，
+            // 正常路径始终保留思考，避免为了兜底把模型能力砍掉。
+            if (raw.content() == null || raw.content().isBlank()) {
+                notes.add("思考档位下返回空内容，已提高输出上限重试");
+                raw = generator.generateWithEffort(system, prompt, 32000, null, reasoningEffort);
+                if (raw.content() == null || raw.content().isBlank()) {
+                    notes.add("提高上限后仍为空，改用关闭思考重试");
+                    raw = generator.generate(system, prompt, 8000);
+                }
             }
             var outcome = render(preparation, unwrap(raw.content()), attempt, started, null, "LOOP",
                     raw.inputTokens(), raw.outputTokens());

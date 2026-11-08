@@ -42,8 +42,10 @@ public class SceneTemplateGenerator {
      */
     public SceneTemplateService.Result generate(String task, String owner, String boardId, String sceneId,
             boolean regenerate, String effort) throws Exception {
-        String normalized = com.link.linkagent.llm.DeepSeekThinkingProperties.normalizeReasoningEffort(effort);
-        if (normalized == null) return dispatch(task, owner, boardId, sceneId, regenerate, null);
+        // 缺省也走思考（默认最高强度）：这条链路靠模型自检与重写，关掉推理降质明显。
+        String normalized = java.util.Objects.requireNonNullElse(
+                com.link.linkagent.llm.DeepSeekThinkingProperties.normalizeReasoningEffort(effort),
+                com.link.linkagent.llm.DeepSeekThinkingProperties.DEFAULT_REASONING_EFFORT);
         return com.link.linkagent.llm.DeepSeekThinkingOptionsFactory.withReasoningEffort(normalized,
                 () -> dispatch(task, owner, boardId, sceneId, regenerate, normalized));
     }
