@@ -36,6 +36,8 @@ public class SceneTemplateService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_HTML_BYTES = 96 * 1024;
     private static final int MAX_ATTEMPTS = 3;
+    /** 缺省思考档位：max 单次调用可达 6 分钟，high 是能力与可等待时间的折中。 */
+    static final String DEFAULT_EFFORT = "high";
     /** ffprobe 只读元数据，给 30 秒足够；真正的渲染超时在客户端侧配置。 */
     private static final long PROBE_TIMEOUT_SECONDS = 30;
     /** 注入块的标记：重渲复用旧 HTML 时先删掉上一份注入，避免样式块越叠越多、旧变量反覆盖。 */
@@ -119,8 +121,7 @@ public class SceneTemplateService {
         // 思考必须开启：关掉推理后模型处理长提示与自检规则的能力明显下降。
         // 没显式选档位就按默认最高强度，不再回落到「关闭思考」。
         String reasoningEffort = Objects.requireNonNullElse(
-                DeepSeekThinkingProperties.normalizeReasoningEffort(effort),
-                DeepSeekThinkingProperties.DEFAULT_REASONING_EFFORT);
+                DeepSeekThinkingProperties.normalizeReasoningEffort(effort), DEFAULT_EFFORT);
         Preparation preparation = prepare(task, owner, boardId, sceneId);
         if (!regenerate) {
             var reusable = registry.reusable(task, owner, boardId, sceneId, preparation.cacheKey());

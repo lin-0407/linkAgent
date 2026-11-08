@@ -152,8 +152,11 @@ public class SceneTemplateAgent {
                 }
                 session.nextRound();
                 String input = userPrompt(preparation, contract, history, session, candidates);
+                // 思考必须开启：这里的第四个参数是 disableThinking，之前写死 true，
+                // 等于无论设置页与生成按钮选什么都强制关闭推理，模型能力被砍掉一大截。
+                // 单次上限同步提高，给推理留出预算。
                 StructuredCallResult<Decision> call = llm.chatStructuredWithUsage(system, input, Decision.class,
-                        true, 8000);
+                        false, 16000);
                 Decision decision = call.entity();
                 Usage usage = session.usage(call.promptTokens(), call.completionTokens(),
                         call.elapsedMs() == null ? 0 : call.elapsedMs());
