@@ -33,14 +33,31 @@ public class SceneTemplateGenerator {
 
     public SceneTemplateService.Result generate(String task, String owner, String boardId, String sceneId,
             boolean regenerate) throws Exception {
-        if (!agentEnabled) return service.generate(task, owner, boardId, sceneId, regenerate);
+        return generate(task, owner, boardId, sceneId, regenerate, null);
+    }
+
+    /**
+     * effort = low / high / max：只覆盖本次生成期间发出的模型请求，不改设置页的全局默认值。
+     * Agent 与固定循环共用同一个覆盖，避免两条路径对同一档位给出不同结果。
+     */
+    public SceneTemplateService.Result generate(String task, String owner, String boardId, String sceneId,
+            boolean regenerate, String effort) throws Exception {
+        String normalized = com.link.linkagent.llm.DeepSeekThinkingProperties.normalizeReasoningEffort(effort);
+        if (normalized == null) return dispatch(task, owner, boardId, sceneId, regenerate, null);
+        return com.link.linkagent.llm.DeepSeekThinkingOptionsFactory.withReasoningEffort(normalized,
+                () -> dispatch(task, owner, boardId, sceneId, regenerate, normalized));
+    }
+
+    private SceneTemplateService.Result dispatch(String task, String owner, String boardId, String sceneId,
+            boolean regenerate, String effort) throws Exception {
+        if (!agentEnabled) return service.generate(task, owner, boardId, sceneId, regenerate, effort);
         try {
             return agent.generate(task, owner, boardId, sceneId, regenerate);
         } catch (SceneTemplateAgent.NoCandidate noCandidate) {
             if (!fallbackToLoop) throw noCandidate;
             log.info("模板 Agent 无合格版本，回退固定循环 任务={} 场景={} 原因={}", task, sceneId,
                     noCandidate.getMessage());
-            return service.generate(task, owner, boardId, sceneId, true);
+            return service.generate(task, owner, boardId, sceneId, true, effort);
         }
     }
 }

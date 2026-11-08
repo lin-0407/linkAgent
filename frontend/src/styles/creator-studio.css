@@ -5704,3 +5704,26 @@ body .workbench-content .creator-workbench-shell .auto-brief form textarea {
 .auto-screen-source button {
   flex: none;
 }
+
+/* 思考档位：只影响「AI 写 HTML/GSAP」这一步，放在生成按钮旁边。 */
+.auto-screen-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.auto-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: inherit;
+  white-space: nowrap;
+}
+.auto-effort select {
+  padding: 5px 6px;
+  font-size: 12px;
+  border: 1px solid #d7dee8;
+  background: #fff;
+  color: #2b3443;
+}

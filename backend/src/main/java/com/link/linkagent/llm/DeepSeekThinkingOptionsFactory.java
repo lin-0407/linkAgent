@@ -9,6 +9,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
+import java.util.concurrent.Callable;
 
 /**
  * 统一构造 DeepSeek 思考参数。
@@ -19,6 +20,12 @@ import java.util.Map;
 @Component
 public class DeepSeekThinkingOptionsFactory {
 
+    /**
+     * 单次调用临时覆盖思考强度。生成按钮选 low/high/max 时只影响这一批请求，
+     * 不改设置页里的全局默认值；ThreadLocal 保证并发请求互不干扰。
+     */
+    private static final ThreadLocal<String> OVERRIDE = new ThreadLocal<>();
+
     private final DeepSeekThinkingProperties properties;
     private final RuntimeSettingService runtimeSettingService;
 
@@ -26,6 +33,23 @@ public class DeepSeekThinkingOptionsFactory {
                                           RuntimeSettingService runtimeSettingService) {
         this.properties = properties;
         this.runtimeSettingService = runtimeSettingService;
+    }
+
+    /**
+     * 在指定思考强度下执行一段调用，结束后恢复原值。
+     * effort 为空或非法时按原逻辑走全局设置，避免把脏值发到接口。
+     */
+    public static <T> T withReasoningEffort(String effort, Callable<T> action) throws Exception {
+        String normalized = DeepSeekThinkingProperties.normalizeReasoningEffort(effort);
+        String previous = OVERRIDE.get();
+        if (normalized == null) OVERRIDE.remove();
+        else OVERRIDE.set(normalized);
+        try {
+            return action.call();
+        } finally {
+            if (previous == null) OVERRIDE.remove();
+            else OVERRIDE.set(previous);
+        }
     }
 
     /**
@@ -114,12 +138,16 @@ public class DeepSeekThinkingOptionsFactory {
     }
 
     private boolean isEnabled() {
+        // 显式选了强度就代表要用思考，即使设置页把思考总开关关了。
+        if (OVERRIDE.get() != null) return true;
         return runtimeSettingService == null
                 ? properties.isEnabled()
                 : runtimeSettingService.isDeepSeekThinkingEnabled();
     }
 
     private String reasoningEffort() {
+        String override = OVERRIDE.get();
+        if (override != null) return override;
         LlmUsageContext context = LlmUsageContext.current();
         if (context != null) {
             // 只有评测的最终答题需要最高强度；记忆维护和批改使用 low，异步任务沿用已有场景传递。

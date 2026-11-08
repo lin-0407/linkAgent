@@ -111,6 +111,8 @@ const templateBusyScene = ref<string | null>(null)
 const templateError = ref('')
 // 整片画面来源：0 幕就意味着这一片全是文字卡，必须在开始制作前说清楚。
 const screenCoverage = ref<SceneCoverage | null>(null)
+// 思考档位只作用于「AI 写 HTML/GSAP」这一步：low 快、max 细但更慢、也更费输出 token。
+const effort = ref<'low' | 'high' | 'max'>('high')
 const screenBusy = ref(false)
 const screenNote = ref('')
 async function refreshCoverage() {
@@ -233,9 +235,15 @@ async function runSceneTemplate(
   templateBusyScene.value = sceneId
   try {
     if (action === 'generate') {
-      await generateSceneTemplate(selectedTaskId.value, current.storyboardId, sceneId, Boolean(row))
+      await generateSceneTemplate(
+        selectedTaskId.value,
+        current.storyboardId,
+        sceneId,
+        Boolean(row),
+        effort.value,
+      )
     } else if (action === 'rerender') {
-      await rerenderScene(selectedTaskId.value, current.storyboardId, sceneId, 'AUTO')
+      await rerenderScene(selectedTaskId.value, current.storyboardId, sceneId, 'AUTO', effort.value)
     } else if (row) {
       if (action === 'confirm')
         await confirmSceneTemplate(selectedTaskId.value, current.storyboardId, row.templateId)
@@ -1128,15 +1136,25 @@ function refresh() {
                   }}
                 </p>
               </div>
-              <button
-                v-if="screenCoverage && screenCoverage.missing.length"
-                class="creator-secondary-action"
-                type="button"
-                :disabled="screenBusy || locked || dirty"
-                @click="generateMissingScreens"
-              >
-                {{ screenBusy ? '生成中…' : `补齐 ${screenCoverage.missing.length} 幕` }}
-              </button>
+              <div class="auto-screen-actions">
+                <label class="auto-effort">
+                  思考
+                  <select v-model="effort" :disabled="screenBusy">
+                    <option value="low">low</option>
+                    <option value="high">high</option>
+                    <option value="max">max</option>
+                  </select>
+                </label>
+                <button
+                  v-if="screenCoverage && screenCoverage.missing.length"
+                  class="creator-secondary-action"
+                  type="button"
+                  :disabled="screenBusy || locked || dirty"
+                  @click="generateMissingScreens"
+                >
+                  {{ screenBusy ? '生成中…' : `补齐 ${screenCoverage.missing.length} 幕` }}
+                </button>
+              </div>
             </div>
             <div class="make-actions">
               <div>

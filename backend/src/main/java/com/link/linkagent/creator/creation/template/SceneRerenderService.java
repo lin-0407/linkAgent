@@ -53,6 +53,12 @@ public class SceneRerenderService {
 
     public Result rerender(String task, String owner, String boardId, String sceneId, String requestedMode)
             throws Exception {
+        return rerender(task, owner, boardId, sceneId, requestedMode, null);
+    }
+
+    /** effort 只影响「重新生成」这一路；复用与按冻结 HTML 重渲不调用模型。 */
+    public Result rerender(String task, String owner, String boardId, String sceneId, String requestedMode,
+            String effort) throws Exception {
         Mode mode = parse(requestedMode);
         var preparation = templates.prepare(task, owner, boardId, sceneId);
         var current = current(task, owner, boardId, sceneId, preparation.revision(), preparation.frames());
@@ -65,7 +71,7 @@ public class SceneRerenderService {
         if (mode == Mode.REBUILD || mode == Mode.AUTO) {
             var snapshot = latestWithHtml(task, owner, boardId, sceneId, preparation.revision(), preparation.frames());
             if (snapshot == null) return regenerate(task, owner, boardId, sceneId,
-                    "没有可复用的历史版本，改为重新生成");
+                    "没有可复用的历史版本，改为重新生成", effort);
             // 必须用「按当前风格重新归一化后」的 HTML 算规格：只比原始 HTML 会漏掉风格覆盖，
             // 用户换了强调色却得到「无需重渲」，等于什么都没发生。
             String normalized = templates.normalizeFor(preparation, snapshot.getHtml());
@@ -86,11 +92,12 @@ public class SceneRerenderService {
                     outcome.reused(), result.videoUrl(), result.expiresAt(), BigDecimal.ZERO, 1,
                     System.currentTimeMillis() - started, "按冻结 HTML 重渲，未调用模型");
         }
-        return regenerate(task, owner, boardId, sceneId, null);
+        return regenerate(task, owner, boardId, sceneId, null, effort);
     }
 
-    private Result regenerate(String task, String owner, String boardId, String sceneId, String note) throws Exception {
-        var result = generator.generate(task, owner, boardId, sceneId, true);
+    private Result regenerate(String task, String owner, String boardId, String sceneId, String note,
+            String effort) throws Exception {
+        var result = generator.generate(task, owner, boardId, sceneId, true, effort);
         // mode 必须描述「实际发生了什么」：Agent 命中同一份输入的冻结版本时会直接复用，
         // 这时报 REGENERATE 会让界面显示「重新生成」，与「没花钱、没渲染」的事实相反。
         String actualMode = result.reused() ? Mode.REUSE.name() : Mode.REGENERATE.name();

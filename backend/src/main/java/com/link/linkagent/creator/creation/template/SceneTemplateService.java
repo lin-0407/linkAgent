@@ -1,5 +1,7 @@
 package com.link.linkagent.creator.creation.template;
 
+import com.link.linkagent.llm.DeepSeekThinkingProperties;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -94,7 +96,7 @@ public class SceneTemplateService {
             String generationMode, int agentRounds, java.math.BigDecimal costCny) { }
 
     public Result generate(String task, String owner, String boardId, String sceneId) throws Exception {
-        return generate(task, owner, boardId, sceneId, false);
+        return generate(task, owner, boardId, sceneId, false, null);
     }
 
     /**
@@ -104,6 +106,16 @@ public class SceneTemplateService {
      * 只有全部通过（或用户后续确认）才允许被整片编译投影。生成失败不会留下可引用的片段。
      */
     public Result generate(String task, String owner, String boardId, String sceneId, boolean regenerate) throws Exception {
+        return generate(task, owner, boardId, sceneId, regenerate, null);
+    }
+
+    /**
+     * effort = low / high / max 时启用思考并指定强度；为空则沿用原来的关闭思考。
+     * 思考内容也占输出预算，所以开启时把单次上限从 8000 提到 16000。
+     */
+    public Result generate(String task, String owner, String boardId, String sceneId, boolean regenerate,
+            String effort) throws Exception {
+        String reasoningEffort = DeepSeekThinkingProperties.normalizeReasoningEffort(effort);
         Preparation preparation = prepare(task, owner, boardId, sceneId);
         if (!regenerate) {
             var reusable = registry.reusable(task, owner, boardId, sceneId, preparation.cacheKey());
@@ -123,7 +135,16 @@ public class SceneTemplateService {
             if (preparation.style().free() && rejection == null) prompt = prompt + compositionHint();
             // 自由模式最后一次改用结构化提示词兜底：宁可这一条保守，也不要整幕生不出来。
             boolean kitFallback = preparation.style().free() && attempt == attempts;
-            var raw = generator.generate(systemPrompt(preparation, kitFallback), prompt, 8000);
+            String system = systemPrompt(preparation, kitFallback);
+            var raw = reasoningEffort == null
+                    ? generator.generate(system, prompt, 8000)
+                    : generator.generateWithEffort(system, prompt, 16000, null, reasoningEffort);
+            // 实测：开启思考后模型偶尔只给推理不给正文，整轮就白跑。
+            // 兜底重发一次关闭思考的请求——宁可这一轮不用思考，也不能把这一幕判死。
+            if (reasoningEffort != null && (raw.content() == null || raw.content().isBlank())) {
+                notes.add("思考档位下返回空内容，已改用关闭思考重试");
+                raw = generator.generate(system, prompt, 8000);
+            }
             var outcome = render(preparation, unwrap(raw.content()), attempt, started, null, "LOOP",
                     raw.inputTokens(), raw.outputTokens());
             if (!outcome.usable()) {

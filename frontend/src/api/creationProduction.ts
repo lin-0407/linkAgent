@@ -311,10 +311,12 @@ export const generateSceneTemplate = (
   board: string,
   sceneId: string,
   regenerate = false,
+  effort?: string,
 ) =>
   post<SceneTemplateResult>(`${root(task)}/storyboards/${id(board)}/scene-templates`, {
     sceneId,
     regenerate,
+    effort: effort || null,
   })
 export const confirmSceneTemplate = (task: string, board: string, templateId: string) =>
   post<SceneTemplateView>(
@@ -364,10 +366,16 @@ export type SceneCoverage = {
 export const readSceneCoverage = (task: string, board: string) =>
   get<SceneCoverage>(`${root(task)}/storyboards/${id(board)}/scene-templates:coverage`)
 
-export const rerenderScene = (task: string, board: string, sceneId: string, mode = 'AUTO') =>
+export const rerenderScene = (
+  task: string,
+  board: string,
+  sceneId: string,
+  mode = 'AUTO',
+  effort?: string,
+) =>
   post<SceneRerenderResult>(
     `${root(task)}/storyboards/${id(board)}/scenes/${id(sceneId)}:rerender`,
-    { mode },
+    { mode, effort: effort || null },
   )
 export const readSceneCosts = (task: string, board: string) =>
   get<SceneCost[]>(`${root(task)}/storyboards/${id(board)}/scenes:usage`)

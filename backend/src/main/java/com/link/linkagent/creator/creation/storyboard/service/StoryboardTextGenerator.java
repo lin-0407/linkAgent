@@ -87,11 +87,26 @@ public class StoryboardTextGenerator {
     }
 
     public Raw generate(String system, String input, int maxOutputTokens) {
-        return generate(system, input, maxOutputTokens, modelSnapshot());
+        return generate(system, input, maxOutputTokens, modelSnapshot(), null);
     }
 
     public Raw generate(String system, String input, int maxOutputTokens, String expectedFingerprint) {
         return prepare(expectedFingerprint).generate(system, input, maxOutputTokens);
+    }
+
+    /**
+     * 带思考强度的生成：effort 为 low/high/max 时开启思考，为空则沿用原来的「关闭思考」。
+     * 模板生成链路用它响应「生成按钮旁边的思考档位」，其它调用保持原行为。
+     */
+    public Raw generateWithEffort(String system, String input, int maxOutputTokens,
+            String expectedFingerprint, String effort) {
+        var snapshot = modelSnapshot();
+        if (expectedFingerprint != null && !expectedFingerprint.isBlank()
+                && !expectedFingerprint.equals(snapshot.configurationFingerprint())) {
+            throw new IllegalStateException("MODEL_CHANGED");
+        }
+        return generate(system, input, maxOutputTokens, snapshot,
+                DeepSeekThinkingProperties.normalizeReasoningEffort(effort));
     }
 
     /** 在记账为已发送之前固定已授权的客户端，设置页切换只影响下一次准备。 */
@@ -101,10 +116,11 @@ public class StoryboardTextGenerator {
                 || !expectedFingerprint.equals(snapshot.configurationFingerprint())) {
             throw new IllegalStateException("MODEL_CHANGED");
         }
-        return (system, input, maxOutputTokens) -> generate(system, input, maxOutputTokens, snapshot);
+        return (system, input, maxOutputTokens) -> generate(system, input, maxOutputTokens, snapshot, null);
     }
 
-    private Raw generate(String system, String input, int maxOutputTokens, RuntimeTextModelClient.ModelSnapshot snapshot) {
+    private Raw generate(String system, String input, int maxOutputTokens,
+            RuntimeTextModelClient.ModelSnapshot snapshot, String reasoningEffort) {
         if (system == null || system.isBlank() || input == null || input.isBlank() || maxOutputTokens <= 0) {
             throw new IllegalArgumentException("故事板文本和输出上限不能为空");
         }
@@ -113,7 +129,13 @@ public class StoryboardTextGenerator {
         OpenAiChatOptions options = OpenAiChatOptions.builder().model(modelName).maxTokens(maxOutputTokens)
                 .N(1).internalToolExecutionEnabled(false).build();
         if (DeepSeekThinkingProperties.isDeepSeekFlashModel(modelName)) {
-            options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
+            if (reasoningEffort == null) {
+                options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));
+            } else {
+                // 思考内容也算输出 token，调用方已经把上限提高，避免 HTML 被推理截断。
+                options.setExtraBody(Map.of("thinking", Map.of("type", "enabled"),
+                        "reasoning_effort", reasoningEffort));
+            }
         }
         long started = System.nanoTime();
         final ChatResponse response;

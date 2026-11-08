@@ -32,10 +32,13 @@ public class TemplateContractController {
         this.registry = registry;
     }
 
-    public record SceneRerenderRequest(String mode) { }
+    /** effort 只对「重新生成」有效，可选值 low / high / max。 */
+    public record SceneRerenderRequest(String mode,
+            @jakarta.validation.constraints.Pattern(regexp = "(?i)low|high|max") String effort) { }
 
     /** regenerate=true 时忽略已有产物重新生成；默认复用同一批输入的冻结版本。 */
-    public record SceneTemplateRequest(@jakarta.validation.constraints.NotBlank String sceneId, Boolean regenerate) { }
+    public record SceneTemplateRequest(@jakarta.validation.constraints.NotBlank String sceneId, Boolean regenerate,
+            @jakarta.validation.constraints.Pattern(regexp = "(?i)low|high|max") String effort) { }
 
     /**
      * 生成一幕的代码动画并登记成模板版本。
@@ -48,7 +51,7 @@ public class TemplateContractController {
         try {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                     .body(generator.generate(taskId, "default", boardId, request.sceneId(),
-                            Boolean.TRUE.equals(request.regenerate())));
+                            Boolean.TRUE.equals(request.regenerate()), request.effort()));
         } catch (IllegalStateException error) {
             return ResponseEntity.unprocessableEntity().cacheControl(CacheControl.noStore())
                     .body(SceneTemplateService.error("SCENE_TEMPLATE_FAILED", error.getMessage()));
@@ -67,7 +70,8 @@ public class TemplateContractController {
         try {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                     .body(rerender.rerender(taskId, "default", boardId, sceneId,
-                            request == null ? null : request.mode()));
+                            request == null ? null : request.mode(),
+                            request == null ? null : request.effort()));
         } catch (IllegalArgumentException | IllegalStateException error) {
             return ResponseEntity.unprocessableEntity().cacheControl(CacheControl.noStore())
                     .body(SceneTemplateService.error("SCENE_RERENDER_FAILED", error.getMessage()));
