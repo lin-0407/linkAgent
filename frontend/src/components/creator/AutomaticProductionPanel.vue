@@ -149,14 +149,20 @@ async function generateMissingScreens() {
           current.storyboardId,
           sceneId,
           false,
+          effort.value,
         )
-        // 质量门与审片都跑过、只有警告的版本直接接入；没检查过的仍留给人确认。
-        if (generated.status === 'WARNING' && generated.qualityChecked && generated.visionChecked)
-          await confirmSceneTemplate(
-            selectedTaskId.value,
-            current.storyboardId,
-            generated.templateId,
-          )
+        // 只有「质量门与审片都通过、仅剩非阻塞警告」的版本才自动接入。
+        // 审片没通过（例如文字被压住）的版本必须留给人决定。
+        if (generated.status === 'WARNING') {
+          const rows = await readSceneTemplates(selectedTaskId.value, current.storyboardId)
+          const row = rows.find((item) => item.templateId === generated.templateId)
+          if (row?.qualityPassed && row.visionPassed)
+            await confirmSceneTemplate(
+              selectedTaskId.value,
+              current.storyboardId,
+              generated.templateId,
+            )
+        }
       } catch {
         failed += 1
       }
