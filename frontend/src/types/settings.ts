@@ -16,6 +16,18 @@ export interface RuntimeValue {
   description: string
 }
 
+/** 数值型运行期设置：范围与步长由服务端给，前端不写死。 */
+export interface RuntimeNumber {
+  key: string
+  name: string
+  value: number
+  min: number
+  max: number
+  step: number
+  unit: string
+  description: string
+}
+
 export interface ReadonlySetting {
   key: string
   name: string
@@ -26,6 +38,7 @@ export interface ReadonlySetting {
 export interface SettingsStatus {
   dynamicToggles: RuntimeToggle[]
   dynamicValues: RuntimeValue[]
+  dynamicNumbers: RuntimeNumber[]
   readonlySettings: ReadonlySetting[]
   /** 制作与付费能力开关，和通用运行期开关分开展示。 */
   productionToggles: RuntimeToggle[]

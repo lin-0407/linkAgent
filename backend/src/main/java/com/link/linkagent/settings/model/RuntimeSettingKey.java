@@ -49,6 +49,10 @@ public enum RuntimeSettingKey {
             "creator.creation.video.enabled",
             "AI 视频生成",
             "按镜头提交 AI 视频生成；关闭后不再领取新的视频运行，已提交任务仍会查询并结算"),
+    CREATOR_TEMPLATE_AGENT_MAX_TOKENS(
+            "creator.template.agent.max-tokens",
+            "单幕动画 token 预算",
+            "单幕代码动画一次生成可累计消耗的模型 token 上限，含思考消耗；超出后按已有最好一版收尾"),
     CREATION_MEDIA_ENABLED(
             "creator.media.enabled",
             "媒体付费分析",

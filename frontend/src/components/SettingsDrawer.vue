@@ -76,6 +76,7 @@ const scrollRef = ref<HTMLElement | null>(null)
 
 const dynamicToggles = computed(() => settings.value?.dynamicToggles ?? [])
 const dynamicValues = computed(() => settings.value?.dynamicValues ?? [])
+const dynamicNumbers = computed(() => settings.value?.dynamicNumbers ?? [])
 const readonlySettings = computed(() => settings.value?.readonlySettings ?? [])
 const productionToggles = computed(() => settings.value?.productionToggles ?? [])
 const billing = computed(() => settings.value?.billing ?? null)
@@ -125,7 +126,9 @@ const railGroups = computed<{ label: string; items: PaneItem[] }[]>(() => {
 
 // 关掉开发者模式时，如果正停在一个工程页，必须回到通用页，否则右侧会渲染出空面板。
 watch(developerMode, () => {
-  const current = railGroups.value.flatMap((group) => group.items).find((item) => item.key === activePane.value)
+  const current = railGroups.value
+    .flatMap((group) => group.items)
+    .find((item) => item.key === activePane.value)
   if (!current) activePane.value = 'general'
 })
 
@@ -137,11 +140,15 @@ watch(activePane, async () => {
 
 // immediate：抽屉按需挂载（首次打开才加载组件），挂载瞬间 open 已经是 true，
 // 不立即执行一次就会停在空面板。制作与付费能力对普通模式也可见，因此不再依赖开发者模式。
-watch(open, (isOpen) => {
-  if (isOpen && !hasLoaded.value) {
-    void loadSettings()
-  }
-}, { immediate: true })
+watch(
+  open,
+  (isOpen) => {
+    if (isOpen && !hasLoaded.value) {
+      void loadSettings()
+    }
+  },
+  { immediate: true },
+)
 
 async function loadSettings() {
   loading.value = true
@@ -243,12 +250,7 @@ const { dialogRef, handleDialogKeydown } = useModalDialog(open, closeDrawer)
               <h2 id="settings-title">设置</h2>
               <span>{{ developerMode ? '开发者视图' : '普通创作视图' }}</span>
             </div>
-            <button
-              type="button"
-              class="st-close"
-              aria-label="关闭设置面板"
-              @click="closeDrawer"
-            >
+            <button type="button" class="st-close" aria-label="关闭设置面板" @click="closeDrawer">
               <X :size="17" :stroke-width="2" aria-hidden="true" />
             </button>
           </header>
@@ -289,7 +291,9 @@ const { dialogRef, handleDialogKeydown } = useModalDialog(open, closeDrawer)
                       <i aria-hidden="true"></i>
                     </button>
                   </div>
-                  <small>{{ developerMode ? '显示工程配置与调试信息' : '仅显示日常创作所需的设置' }}</small>
+                  <small>{{
+                    developerMode ? '显示工程配置与调试信息' : '仅显示日常创作所需的设置'
+                  }}</small>
                 </div>
               </div>
             </nav>
@@ -329,11 +333,13 @@ const { dialogRef, handleDialogKeydown } = useModalDialog(open, closeDrawer)
                     key="runtime"
                     :toggles="dynamicToggles"
                     :values="dynamicValues"
+                    :numbers="dynamicNumbers"
                     :saving-key="savingKey"
                     :loading="loading"
                     :error="loadError"
                     @toggle="toggleSetting"
                     @value-change="updateSettingValue"
+                    @number-change="updateSettingValue"
                     @load="loadSettings"
                   />
 

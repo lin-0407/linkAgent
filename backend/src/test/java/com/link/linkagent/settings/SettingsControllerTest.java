@@ -36,7 +36,7 @@ class SettingsControllerTest {
 
     @Test
     void statusExposesProductionTogglesAndBillingWithoutSecrets() throws Exception {
-        when(service.status()).thenReturn(new SettingsStatusResponse(List.of(), List.of(), List.of(),
+        when(service.status()).thenReturn(new SettingsStatusResponse(List.of(), List.of(), List.of(), List.of(),
                 List.of(new RuntimeToggleResponse("creator.creation.voice.enabled", "配音生成（TTS）", false,
                         "只对 TTS 场景生成配音", false, "")),
                 new BillingSettingsResponse(new BigDecimal("6.684864"), "LIVE",

@@ -8,6 +8,7 @@ import java.util.List;
 public record SettingsStatusResponse(
         List<RuntimeToggleResponse> dynamicToggles,
         List<RuntimeValueResponse> dynamicValues,
+        List<RuntimeNumberResponse> dynamicNumbers,
         List<ReadonlySettingResponse> readonlySettings,
         List<RuntimeToggleResponse> productionToggles,
         BillingSettingsResponse billing

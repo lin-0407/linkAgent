@@ -65,22 +65,26 @@ public class SceneTemplateAgent {
     private final LLMService llm;
     private final CreationAgentJournal journal;
     private final int maxRounds;
-    private final int maxTokens;
+    /** 配置默认值；真正生效的预算每次生成时从运行期设置读，支持不重启调整。 */
+    private final int defaultMaxTokens;
     private final BigDecimal maxCostCny;
     private final long maxWallSeconds;
+    private final com.link.linkagent.settings.service.RuntimeSettingService settings;
 
     public SceneTemplateAgent(SceneTemplateService service, TemplateRegistry registry, LLMService llm,
             CreationAgentJournal journal,
+            com.link.linkagent.settings.service.RuntimeSettingService settings,
             @Value("${creator.template.agent.max-rounds:5}") int maxRounds,
-            @Value("${creator.template.agent.max-tokens:60000}") int maxTokens,
+            @Value("${creator.template.agent.max-tokens:256000}") int defaultMaxTokens,
             @Value("${creator.template.agent.max-cost-cny:0.30}") BigDecimal maxCostCny,
             @Value("${creator.template.agent.max-wall-seconds:900}") long maxWallSeconds) {
         this.service = service;
         this.registry = registry;
         this.llm = llm;
         this.journal = journal;
+        this.settings = settings;
         this.maxRounds = maxRounds;
-        this.maxTokens = maxTokens;
+        this.defaultMaxTokens = defaultMaxTokens;
         this.maxCostCny = maxCostCny;
         this.maxWallSeconds = maxWallSeconds;
     }
@@ -126,6 +130,8 @@ public class SceneTemplateAgent {
                 return service.resultOf(task, owner, sceneId, reusable.get(), List.of("同一批输入已有可用版本"), true);
         }
 
+        // 每次生成读一次设置：设置页改完立即生效，不用重启。
+        int maxTokens = settings == null ? defaultMaxTokens : settings.templateAgentMaxTokens();
         Budget budget = new Budget(maxRounds, maxTokens, maxCostCny, maxWallSeconds * 1000);
         String subjectId = "template:" + TemplateSpecs.sha256(task + "|" + boardId + "|" + sceneId + "|"
                 + preparation.cacheKey());

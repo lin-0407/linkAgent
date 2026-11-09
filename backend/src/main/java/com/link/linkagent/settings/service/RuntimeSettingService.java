@@ -15,6 +15,7 @@ import com.link.linkagent.settings.dto.BillingSettingsResponse;
 import com.link.linkagent.settings.dto.PriceRangeResponse;
 import com.link.linkagent.settings.dto.ReadonlySettingResponse;
 import com.link.linkagent.settings.dto.RuntimeToggleResponse;
+import com.link.linkagent.settings.dto.RuntimeNumberResponse;
 import com.link.linkagent.settings.dto.RuntimeValueResponse;
 import com.link.linkagent.settings.dto.SettingsStatusResponse;
 import com.link.linkagent.settings.mapper.RuntimeSettingMapper;
@@ -89,8 +90,14 @@ public class RuntimeSettingService {
         this.environment = environment;
     }
 
+    /** 单幕动画 token 预算的取值范围：低于 1 万连一轮 HTML 都写不完，高于 100 万没有实际意义。 */
+    public static final int TEMPLATE_AGENT_MIN_TOKENS = 10_000;
+    public static final int TEMPLATE_AGENT_MAX_TOKENS = 1_000_000;
+    public static final int TEMPLATE_AGENT_DEFAULT_TOKENS = 256_000;
+    private static final int TEMPLATE_AGENT_TOKEN_STEP = 10_000;
+
     public SettingsStatusResponse status() {
-        return new SettingsStatusResponse(dynamicToggles(), dynamicValues(), readonlySettings(),
+        return new SettingsStatusResponse(dynamicToggles(), dynamicValues(), dynamicNumbers(), readonlySettings(),
                 productionToggles(), billing());
     }
 
@@ -123,6 +130,18 @@ public class RuntimeSettingService {
     public void updateValue(String settingKey, String value) {
         RuntimeSettingKey key = RuntimeSettingKey.fromKey(settingKey)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "不支持动态修改的设置项: " + settingKey));
+        if (key == RuntimeSettingKey.CREATOR_TEMPLATE_AGENT_MAX_TOKENS) {
+            Integer tokens = parseTokens(value);
+            if (tokens == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "token 预算必须是整数");
+            }
+            if (tokens < TEMPLATE_AGENT_MIN_TOKENS || tokens > TEMPLATE_AGENT_MAX_TOKENS) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "token 预算范围为 " + TEMPLATE_AGENT_MIN_TOKENS + " 到 " + TEMPLATE_AGENT_MAX_TOKENS);
+            }
+            runtimeSettingMapper.upsert(key.key(), Integer.toString(tokens), key.description());
+            return;
+        }
         if (key != RuntimeSettingKey.DEEPSEEK_REASONING_EFFORT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "该设置项不是可选值设置: " + settingKey);
         }
@@ -186,6 +205,51 @@ public class RuntimeSettingService {
                 toToggle(RuntimeSettingKey.CREATOR_FEEDBACK_RAG_ENABLED, defaults),
                 toToggle(RuntimeSettingKey.DEEPSEEK_THINKING_ENABLED, defaults)
         );
+    }
+
+    /**
+     * 当前生效的单幕动画 token 预算：DB 覆盖值优先，其次 application.yml / 环境变量，最后内置默认。
+     * 每次生成都会读一次，改设置不需要重启。
+     */
+    public int templateAgentMaxTokens() {
+        int fallback = environment.getProperty("creator.template.agent.max-tokens", Integer.class,
+                TEMPLATE_AGENT_DEFAULT_TOKENS);
+        try {
+            Integer stored = runtimeSettingMapper.findByKey(RuntimeSettingKey.CREATOR_TEMPLATE_AGENT_MAX_TOKENS.key())
+                    .map(RuntimeSettingRecord::getSettingValue)
+                    .map(this::parseTokens)
+                    .orElse(null);
+            return clampTokens(stored == null ? fallback : stored);
+        } catch (DataAccessException exception) {
+            log.warn("读取单幕动画 token 预算失败，回退配置默认值。", exception);
+            return clampTokens(fallback);
+        }
+    }
+
+    private Integer parseTokens(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private int clampTokens(int value) {
+        return Math.max(TEMPLATE_AGENT_MIN_TOKENS, Math.min(TEMPLATE_AGENT_MAX_TOKENS, value));
+    }
+
+    private List<RuntimeNumberResponse> dynamicNumbers() {
+        return List.of(new RuntimeNumberResponse(
+                RuntimeSettingKey.CREATOR_TEMPLATE_AGENT_MAX_TOKENS.key(),
+                RuntimeSettingKey.CREATOR_TEMPLATE_AGENT_MAX_TOKENS.displayName(),
+                templateAgentMaxTokens(),
+                TEMPLATE_AGENT_MIN_TOKENS,
+                TEMPLATE_AGENT_MAX_TOKENS,
+                TEMPLATE_AGENT_TOKEN_STEP,
+                "tokens",
+                RuntimeSettingKey.CREATOR_TEMPLATE_AGENT_MAX_TOKENS.description()
+        ));
     }
 
     private List<RuntimeValueResponse> dynamicValues() {
