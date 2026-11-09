@@ -52,6 +52,24 @@
 - 单幕视频重渲仍走 `scenes/{id}:rerender`（REUSE/AUTO/REBUILD/REGENERATE）；配音接口本身支持
   `sceneIds` 子集，但没有单独的「重配这一幕」界面入口。
 
+### 2026-11-09 思考下的结构化输出（提交 d8531c3）
+
+DeepSeek 官方：思考模式下 `tool_choice` 只接受 `none` / `auto`，`required` 与指定函数返回 400。
+原因是思考 + 工具是「一轮多步子请求」，最后一步必须能产出正文才收尾，强制函数会让这一轮无法结束。
+
+质量优先的三层保证（全部在 `LLMService.chatStructuredStrictWithUsage`）：
+
+1. **提示词硬约束**：思考时在 system 末尾追加「推理结束后必须调用 return_structured_result」，
+   放在其它格式说明之后，优先级最高。
+2. **纠错重试**：失败时把具体错误（没有函数调用 / 参数不符 schema）作为一条 user 消息追加，
+   带着证据重试，而不是重发原提示。
+3. **末轮降级**：第 3 次改为关思考 + 指定函数（此时服务端强约束可用）；再失败才回 json_object。
+
+模板 Agent 默认开关已改回 `TEMPLATE_AGENT_ENABLED=true`。
+实测 scene4_ack_loss：Agent 思考 1 轮完成（READ_CONTRACT→RENDER→FINISH，162 秒），
+无任何「严格结构化失败」日志，质量门与审片双通过，模板 ACCEPTED 并绑定。
+单次 RENDER 的 completion 达 2.6 万 token（含推理），说明思考模式下不能自设 max_tokens。
+
 ## 1. 架构总览
 
 ```
