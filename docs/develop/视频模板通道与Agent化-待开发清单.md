@@ -70,6 +70,21 @@ DeepSeek 官方：思考模式下 `tool_choice` 只接受 `none` / `auto`，`req
 无任何「严格结构化失败」日志，质量门与审片双通过，模板 ACCEPTED 并绑定。
 单次 RENDER 的 completion 达 2.6 万 token（含推理），说明思考模式下不能自设 max_tokens。
 
+### 2026-11-09 单幕 token 预算开放到设置页（提交 d3f451b）
+
+设置 → 运行期开关 → 数值：滑块 10k–1M、步长 10k、默认 256k。
+
+- 键：`creator.template.agent.max-tokens`（RuntimeSettingKey 白名单，PUT /api/settings/values/{key}）
+- 读取顺序：DB 覆盖值 → application.yml / 环境变量 → 内置默认 256000
+- `SceneTemplateAgent` 每次生成读一次，改完立即生效，不用重启
+- min/max/step/unit 由服务端下发（`dynamicNumbers`），前端不写死范围
+- 越界或非整数返回 400
+- 注意：这个 256k 与 `SUMMARY_MEMORY_TRIGGER_TOKEN_THRESHOLD`（上下文压缩阈值，同为 256k）
+  是两个完全不同的预算，别混
+
+实测：设为 300000 后生成一幕，`creator_creation_agent_run.budget_json` 记录 maxTokens=300000，
+该次用满 5 轮 / 16.7 万 token（旧 6 万预算会在第 2 轮 BUDGET_EXCEEDED 退出）。
+
 ## 1. 架构总览
 
 ```
