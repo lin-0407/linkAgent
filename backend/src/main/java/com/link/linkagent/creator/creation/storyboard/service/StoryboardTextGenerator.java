@@ -105,8 +105,10 @@ public class StoryboardTextGenerator {
                 && !expectedFingerprint.equals(snapshot.configurationFingerprint())) {
             throw new IllegalStateException("MODEL_CHANGED");
         }
-        return generate(system, input, maxOutputTokens, snapshot,
-                DeepSeekThinkingProperties.normalizeReasoningEffort(effort));
+        String reasoningEffort = DeepSeekThinkingProperties.normalizeReasoningEffort(effort);
+        // 官方文档：不传 max_tokens 时，思考模式默认 64K、max 档 128K。
+        // 思考内容与正文共用同一预算，自己压到 16K 反而比默认更容易截断，所以开启思考时交给供应商默认值。
+        return generate(system, input, reasoningEffort == null ? maxOutputTokens : 0, snapshot, reasoningEffort);
     }
 
     /** 在记账为已发送之前固定已授权的客户端，设置页切换只影响下一次准备。 */
@@ -121,13 +123,17 @@ public class StoryboardTextGenerator {
 
     private Raw generate(String system, String input, int maxOutputTokens,
             RuntimeTextModelClient.ModelSnapshot snapshot, String reasoningEffort) {
-        if (system == null || system.isBlank() || input == null || input.isBlank() || maxOutputTokens <= 0) {
+        if (system == null || system.isBlank() || input == null || input.isBlank()
+                || (reasoningEffort == null && maxOutputTokens <= 0)) {
             throw new IllegalArgumentException("故事板文本和输出上限不能为空");
         }
         OpenAiChatModel selectedModel = snapshot.model();
         String modelName = selectedModel.getDefaultOptions().getModel();
-        OpenAiChatOptions options = OpenAiChatOptions.builder().model(modelName).maxTokens(maxOutputTokens)
-                .N(1).internalToolExecutionEnabled(false).build();
+        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder().model(modelName)
+                .N(1).internalToolExecutionEnabled(false);
+        // 只有关闭思考时才显式限制输出；开启思考时留空，用官方默认预算（64K / max 档 128K）。
+        if (reasoningEffort == null) builder.maxTokens(maxOutputTokens);
+        OpenAiChatOptions options = builder.build();
         if (DeepSeekThinkingProperties.isDeepSeekFlashModel(modelName)) {
             if (reasoningEffort == null) {
                 options.setExtraBody(Map.of("thinking", Map.of("type", "disabled")));

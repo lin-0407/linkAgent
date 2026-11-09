@@ -143,11 +143,11 @@ public class SceneTemplateService {
             boolean kitFallback = preparation.style().free() && attempt == attempts;
             String system = systemPrompt(preparation, kitFallback);
             var raw = generator.generateWithEffort(system, prompt, 16000, null, reasoningEffort);
-            // 实测：思考吃掉输出预算时会只给推理不给正文。先抬高上限重试，仍然为空才降级，
-            // 正常路径始终保留思考，避免为了兜底把模型能力砍掉。
+            // 实测：思考吃掉输出预算时会只给推理不给正文。开启思考时不设 max_tokens（用官方默认 64K/128K），
+            // 空内容先重新采样一次，仍然为空才降级关闭思考——正常路径始终保留推理。
             if (raw.content() == null || raw.content().isBlank()) {
-                notes.add("思考档位下返回空内容，已提高输出上限重试");
-                raw = generator.generateWithEffort(system, prompt, 32000, null, reasoningEffort);
+                notes.add("思考档位下返回空内容，已重新采样一次");
+                raw = generator.generateWithEffort(system, prompt, 0, null, reasoningEffort);
                 if (raw.content() == null || raw.content().isBlank()) {
                     notes.add("提高上限后仍为空，改用关闭思考重试");
                     raw = generator.generate(system, prompt, 8000);
