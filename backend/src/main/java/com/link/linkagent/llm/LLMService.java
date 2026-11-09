@@ -525,22 +525,33 @@ public class LLMService {
                 true
         );
         OpenAiApi.FunctionTool resultTool = new OpenAiApi.FunctionTool(function);
-        // 显式关思考的调用按「不思考」选请求形状：思考模式只接受 auto，关掉后指定函数可用且更稳
+        // 思考 + 工具在官方是「一轮多步子请求」：最后一步必须能产出正文才收尾，所以只允许 tool_choice=auto。
+        // 这里用提示词把「必须调工具」补回来，失败时带着上次的错误重试，最后一轮降级为关思考 + 指定函数。
         boolean thinkingEnabled = !disableThinking && strictFunctionCallingClient.isThinkingEnabled();
-        Object toolChoice = structuredResultToolChoice(thinkingEnabled);
+        String thinkingSystem = thinkingEnabled && systemPrompt != null
+                ? systemPrompt + STRUCTURED_TOOL_DIRECTIVE : systemPrompt;
+        List<Message> conversation = new ArrayList<>(messages == null ? List.of() : messages);
         RuntimeException lastError = null;
 
         for (int attempt = 1; attempt <= STRUCTURED_MAX_ATTEMPTS; attempt++) {
+            // 最后一轮：关掉思考，恢复「必须调用指定函数」的服务端强约束，宁可不推理也要拿到结构化结果。
+            boolean degrade = thinkingEnabled && attempt == STRUCTURED_MAX_ATTEMPTS;
+            boolean thinkingCall = thinkingEnabled && !degrade;
+            Object toolChoice = thinkingCall ? AUTO_TOOL_CHOICE : namedToolChoice(STRUCTURED_RESULT_FUNCTION);
+            if (degrade) {
+                log.info("严格结构化连续 {} 次未拿到合格函数调用，最后一次改为关闭思考的强制函数调用：{}",
+                        attempt - 1, type.getSimpleName());
+            }
             com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
             long startNanos = System.nanoTime();
             ChatResponse chatResponse;
             try {
                 chatResponse = strictFunctionCallingClient.call(
-                        systemPrompt,
-                        messages == null ? List.of() : messages,
+                        thinkingEnabled ? thinkingSystem : systemPrompt,
+                        conversation,
                         List.of(resultTool),
                         toolChoice,
-                        disableThinking,
+                        disableThinking || degrade,
                         maxTokens
                 );
             } catch (RuntimeException providerException) {
@@ -566,7 +577,7 @@ public class LLMService {
             } catch (RuntimeException validationException) {
                 // auto 模式下模型偶尔会直接给正文而不是函数调用：正文能解析成目标 DTO 就直接接受，
                 // 省掉「再重试两次 + 最后回退旧链路」的额外调用；解析不了再走原来的重试与回退。
-                T textEntity = thinkingEnabled ? tryParseStructuredText(callResult, type) : null;
+                T textEntity = thinkingCall ? tryParseStructuredText(callResult, type) : null;
                 if (textEntity != null) {
                     recordTextSuccess(callResult);
                     log.info("严格结构化调用未返回函数调用，已按正文 JSON 接受：{}", type.getSimpleName());
@@ -579,6 +590,8 @@ public class LLMService {
                 lastError = validationException;
                 log.warn("严格结构化输出第 {}/{} 次业务校验失败：{}",
                         attempt, STRUCTURED_MAX_ATTEMPTS, validationException.getMessage());
+                // 带上这次错在哪，下一轮模型才有依据纠正；只重复原提示等于换个随机样本。
+                if (thinkingCall) conversation.add(structuredToolReminder(validationException));
             }
         }
         throw lastError;
@@ -1209,6 +1222,28 @@ public class LLMService {
      *
      * @param thinkingEnabled 本次 strict 调用是否开着思考
      */
+    /** 思考模式下 tool_choice 只能是 auto，只能用提示词把「必须调工具」这条硬要求补回来。 */
+    private static final String STRUCTURED_TOOL_DIRECTIVE = """
+
+            【输出方式（硬性要求，优先于其它格式说明）】
+            先在思考里完成全部推理，把内容想清楚、写完；推理结束后必须调用 return_structured_result，
+            把最终结果完整放进这个函数的参数。不要用普通文本作答，不要把结果写在正文里。
+            推理可以很长，但最后一步一定是这个工具调用。
+            """;
+
+    /** 重试时附带的纠错说明：告诉模型上一轮具体错在哪，而不是把原提示再发一遍。 */
+    private static UserMessage structuredToolReminder(RuntimeException error) {
+        String reason = error.getMessage() == null ? "未按要求调用 return_structured_result" : error.getMessage();
+        if (reason.length() > 400) reason = reason.substring(0, 400);
+        return new UserMessage("""
+                上一次回复不合格：%s
+                请重新作答，并且必须满足：
+                1. 先在思考中完成推理；
+                2. 推理结束后调用 return_structured_result，把完整结果放进函数参数；
+                3. 不要输出普通正文代替这次函数调用。
+                """.formatted(reason));
+    }
+
     Object structuredResultToolChoice(boolean thinkingEnabled) {
         return thinkingEnabled ? AUTO_TOOL_CHOICE : namedToolChoice(STRUCTURED_RESULT_FUNCTION);
     }

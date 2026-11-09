@@ -13,6 +13,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -770,5 +773,25 @@ public class MultiAgentOrchestrator {
             return null;
         }
         return "多 Agent 执行未完全成功：失败 " + failed + " 个，跳过 " + skipped + " 个，结果未确认 " + unknown + " 个。";
+    }
+
+    private void f() throws IOException {
+        BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
+        int n = br.read();
+        int m = br.read();
+        int[] table = new int[n];
+        int[] people = new int[m];
+        int[] vlaue = new int[m];
+        for(int i = 0 ;i < n ;i++){
+            table[i] = br.read();
+        }
+        for(int i = 0 ;i < m;i++){
+            people[i] = br.read();
+            vlaue[i] = br.read();
+        }
+
+        for(int i =0 ;i<n;i++){
+              
+        }
     }
 }

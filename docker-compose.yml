@@ -127,9 +127,9 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       DEEPSEEK_THINKING_ENABLED: ${DEEPSEEK_THINKING_ENABLED:-true}
       DEEPSEEK_REASONING_EFFORT: ${DEEPSEEK_REASONING_EFFORT:-max}
-      # 模板 Agent 的 strict 结构化协议与思考模式不兼容（tool_choice 只能 auto，实测三次都拿不到函数调用），
-      # 默认走固定循环（原始 HTML 输出，思考可正常开启）；要自主决策再显式打开。
-      TEMPLATE_AGENT_ENABLED: ${TEMPLATE_AGENT_ENABLED:-false}
+      # 思考 + 工具在官方只允许 tool_choice=auto，靠提示词强制调用 + 纠错重试 + 末轮降级保证结构化，
+      # 因此 Agent 路径可以带着思考跑（见 LLMService.chatStructuredStrictWithUsage）。
+      TEMPLATE_AGENT_ENABLED: ${TEMPLATE_AGENT_ENABLED:-true}
       LINKAGENT_AES_KEY: ${LINKAGENT_AES_KEY:-}
       LINKAGENT_DIFY_ENABLED: ${LINKAGENT_DIFY_ENABLED:-false}
       LLM_GUARD_ENABLED: ${LLM_GUARD_ENABLED:-true}
