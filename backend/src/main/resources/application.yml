@@ -234,9 +234,10 @@ creator:
       # 没有任何合格版本时才回退固定重写循环；基础设施异常不回退，避免掩盖真实原因。
       fallback-to-loop: ${TEMPLATE_AGENT_FALLBACK_TO_LOOP:true}
       max-rounds: ${TEMPLATE_AGENT_MAX_ROUNDS:5}
-      max-tokens: ${TEMPLATE_AGENT_MAX_TOKENS:60000}
-      max-cost-cny: ${TEMPLATE_AGENT_MAX_COST_CNY:0.30}
-      max-wall-seconds: ${TEMPLATE_AGENT_MAX_WALL_SECONDS:900}
+      # 思考模式的推理也算 token：实测单次 RENDER 就吃掉 2.6 万，6 万预算只够两轮。
+      max-tokens: ${TEMPLATE_AGENT_MAX_TOKENS:256000}
+      max-cost-cny: ${TEMPLATE_AGENT_MAX_COST_CNY:2.00}
+      max-wall-seconds: ${TEMPLATE_AGENT_MAX_WALL_SECONDS:1800}
   # 修订解释器的模型兜底：固定写法命中不了时才调用，失败最多重试两次。
   revision:
     model-interpret-enabled: ${REVISION_MODEL_INTERPRET_ENABLED:true}
