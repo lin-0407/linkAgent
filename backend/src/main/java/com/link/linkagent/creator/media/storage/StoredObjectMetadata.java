@@ -8,7 +8,7 @@ package com.link.linkagent.creator.media.storage;
  *
  * @param contentLength 实际对象字节数；必须与客户端声明的 expectedSize 一致
  * @param contentType   对象存储记录的媒体类型；P0 必须为 video/mp4
- * @param etag          对象 ETag；OSS 与 S3 的 ETag 算法不同，因此只作观测值，不参与业务判断
+ * @param etag          原样传给条件复制请求，用来保证复制期间源对象未改变
  */
 public record StoredObjectMetadata(
         long contentLength,

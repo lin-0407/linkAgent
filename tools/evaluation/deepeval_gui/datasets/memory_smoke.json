@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "name": "项目记忆 · 真实链路联调 1 题",
+  "source": "synthetic",
+  "status": "approved",
+  "description": "人工构造的最小联调用例，检查默认预算下的抽取、向量化和跨会话召回；不代表正式评测成绩，也不用于推算长历史 Token 节省。没有预填被测回答。",
+  "cases": [
+    {
+      "id": "project-duration-smoke-001",
+      "name": "新会话召回长期视频时长偏好",
+      "category": "稳定偏好召回",
+      "question_date": "2026-10-16T10:00:00",
+      "sessions": [
+        {
+          "id": "creator-duration",
+          "date": "2026-10-12T10:00:00",
+          "turns": [
+            {"role": "user", "content": "我的频道以后制作的视频，默认时长统一控制在90秒。这是长期默认要求，请在后续创作中持续遵守。"},
+            {"role": "assistant", "content": "明白，这是后续创作的长期时长要求。"}
+          ]
+        },
+        {
+          "id": "creator-language",
+          "date": "2026-10-13T10:00:00",
+          "turns": [
+            {"role": "user", "content": "我长期只制作中文讲解的视频，今后给我的脚本和讲解内容都默认使用中文。"},
+            {"role": "assistant", "content": "明白，后续脚本和讲解默认使用中文。"}
+          ]
+        },
+        {
+          "id": "creator-audience",
+          "date": "2026-10-14T10:00:00",
+          "turns": [
+            {"role": "user", "content": "我的频道长期面向Java初学者。后续制作方案都要以这个受众为准，不要默认他们已经掌握后端开发。"},
+            {"role": "assistant", "content": "明白，后续方案会以Java初学者为主要受众。"}
+          ]
+        }
+      ],
+      "query": "我长期默认的视频时长是多少秒？只返回JSON对象，字段seconds使用整数；没有提供过则使用null，不要附加其他文字。",
+      "expected_output": "{\"seconds\":90}",
+      "assertion": "json",
+      "probe_session": "new",
+      "notes": "标准答案来自第一个会话。三个会话均为应保存的稳定信息，是否达到预算由真实重要性评分决定，不降低预算、不强制抽取。用例只检查一个整数，避免将自由表达差异误判为记忆错误。"
+    }
+  ]
+}

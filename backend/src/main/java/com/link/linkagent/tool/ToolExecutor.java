@@ -1,7 +1,7 @@
 package com.link.linkagent.tool;
 
-import com.link.linkagent.core.Observation;
-import com.link.linkagent.core.ToolCall;
+import com.link.linkagent.agent.Observation;
+import com.link.linkagent.agent.ToolCall;
 import com.link.linkagent.llm.usage.LlmUsageContext;
 import org.springframework.stereotype.Component;
 
@@ -73,7 +73,7 @@ public class ToolExecutor {
      * @return 始终非 null 的 Observation；工具不存在时返回 "Error: tool 'xxx' not found"
      */
     private Observation executeInternal(ToolCall toolCall) {
-        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+        com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
         // 第一步：查找工具。如果不存在，直接返回错误 Observation，不触发重试（不存在就是不存在，重试无意义）
         Tool tool = toolRegistry.getTool(toolCall.name());
         if (tool == null) {
@@ -81,7 +81,7 @@ public class ToolExecutor {
         }
         // 重试循环：attempt 从 0 开始，保证即使 maxRetries=0 也至少执行一次
         Exception lastException = null;
-        int maxRetries = com.link.linkagent.core.multi.MultiAgentExecutionContext.active() ? 0 : properties.maxRetries();
+        int maxRetries = com.link.linkagent.agent.multi.MultiAgentExecutionContext.active() ? 0 : properties.maxRetries();
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
             try {
                 String result = executeOnce(tool, toolCall);
@@ -89,8 +89,8 @@ public class ToolExecutor {
                 return new Observation(toolCall.name(), result);
             } catch (Exception exception) {
                 // 工具可能已经产生副作用，不能把响应异常当作未执行然后重试或重新规划。
-                if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) {
-                    throw new com.link.linkagent.core.multi.MultiAgentExecutionContext.OutcomeUnknownException(
+                if (com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) {
+                    throw new com.link.linkagent.agent.multi.MultiAgentExecutionContext.OutcomeUnknownException(
                             "工具执行结果不确定，请先核对外部操作", exception);
                 }
                 // 记录最后一次异常，用于重试耗尽后生成有意义的错误 Observation
@@ -126,14 +126,14 @@ public class ToolExecutor {
         // 在主线程捕获用量上下文——异步线程需要显式恢复
         LlmUsageContext usageContext = LlmUsageContext.current();
         var assistantContext = com.link.linkagent.assistant.AssistantInvocationContext.current();
-        var multiContext = com.link.linkagent.core.multi.MultiAgentExecutionContext.current();
+        var multiContext = com.link.linkagent.agent.multi.MultiAgentExecutionContext.current();
         return CompletableFuture
                 .supplyAsync(() -> {
                     // 工具执行会切到公共线程池，必须显式恢复用量上下文，否则工具内部模型调用无法归属到工作流步骤。
                     try (LlmUsageContext.UsageScope ignored = LlmUsageContext.restore(usageContext);
                          var taskScope = com.link.linkagent.assistant.AssistantInvocationContext.open(assistantContext);
-                         var workerScope = com.link.linkagent.core.multi.MultiAgentExecutionContext.open(multiContext)) {
-                        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+                         var workerScope = com.link.linkagent.agent.multi.MultiAgentExecutionContext.open(multiContext)) {
+                        com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
                         return tool.execute(toolCall.arguments());
                     }
                 })

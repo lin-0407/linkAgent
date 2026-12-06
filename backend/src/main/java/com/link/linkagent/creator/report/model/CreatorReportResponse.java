@@ -15,6 +15,7 @@ public record CreatorReportResponse(
         String nextActionSuggestions,
         String creatorPreferenceInsight,
         String overallConclusion,
+        String evidenceSources,
         String rawOutput,
         String parseStatus,
         LocalDateTime createTime,

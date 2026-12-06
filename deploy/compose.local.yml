@@ -1,0 +1,25 @@
+# 本地开发专用：只给中间件发布宿主机端口，便于 IDE 里直接跑后端 + 前端 npm run dev。
+#
+# 为什么单独一个文件、而不是写进 docker-compose.yml：
+# 那个文件线上也在用，给 MySQL/Redis 映射端口等于把数据库暴露到公网；这里保持默认 compose 干净。
+#
+# 用法（显式带上两个文件）：
+#   docker compose -f docker-compose.yml -f deploy/compose.local.yml up -d mysql redis
+#   docker compose -f docker-compose.yml -f deploy/compose.local.yml up -d mysql redis milvus   # 要用 RAG 时
+#
+# 端口选择：
+#   3306   MySQL（宿主机空闲）
+#   6380   Redis（宿主机的 6379 被其它项目占用，所以映射到 6380）
+#   19530  Milvus（只有启用知识库/反馈 RAG 时才需要）
+services:
+  mysql:
+    ports:
+      - "3306:3306"
+
+  redis:
+    ports:
+      - "6380:6379"
+
+  milvus:
+    ports:
+      - "19530:19530"

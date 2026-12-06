@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<script src="./vendor/gsap.min.js"></script>
+<style>
+  html,body{margin:0;padding:0;background:#0d1420;overflow:hidden;font-family:sans-serif;}
+  .stage{position:relative;width:1280px;height:720px;overflow:hidden;color:#eef3f9;}
+  .title{position:absolute;left:80px;top:56px;font-size:34px;font-weight:600;letter-spacing:.5px;}
+  .sub{position:absolute;left:80px;top:108px;font-size:18px;color:#9fb2c6;}
+  .panel{position:absolute;top:200px;width:360px;min-height:220px;border:1px solid rgba(255,255,255,.14);
+    border-radius:14px;background:rgba(255,255,255,.04);padding:18px 20px;box-sizing:border-box;}
+  .panel.left{left:80px;}
+  .panel.right{right:80px;}
+  .panel h3{margin:0 0 14px;font-size:20px;font-weight:600;}
+  .row{display:flex;justify-content:space-between;align-items:center;height:46px;font-size:18px;}
+  .mono{font-family:monospace;color:#9fb2c6;}
+  .chip{font-size:16px;padding:3px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.18);color:#9fb2c6;}
+  .chip.on{color:#0d1420;background:#f0c56d;border-color:#f0c56d;}
+  .wire{position:absolute;left:440px;top:300px;width:360px;height:2px;background:rgba(255,255,255,.18);}
+  .wire .live{height:2px;width:100%;background:#f0c56d;transform:scaleX(0);transform-origin:left center;}
+  .packet{position:absolute;left:448px;top:278px;padding:8px 14px;border-radius:10px;background:#f0c56d;
+    color:#0d1420;font-family:monospace;font-size:16px;font-weight:600;}
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="title" id="title">请求从客户端走到服务端</div>
+  <div class="sub" id="sub">同一个编号在两侧与途中始终一致</div>
+
+  <div class="panel left" id="client">
+    <h3>客户端</h3>
+    <div class="row"><span class="mono">REQ-7F2A</span><span class="chip on" id="clientState">发送中</span></div>
+    <div class="row"><span class="mono">REQ-7F2B</span><span class="chip">待发送</span></div>
+  </div>
+
+  <div class="wire" id="wire"><div class="live" id="live"></div></div>
+  <div class="packet" id="packet">REQ-7F2A</div>
+
+  <div class="panel right" id="server">
+    <h3>服务端</h3>
+    <div class="row"><span class="mono">REQ-7F2A</span><span class="chip" id="serverState">等待</span></div>
+    <div class="row"><span class="mono">REQ-7F2B</span><span class="chip">等待</span></div>
+  </div>
+</div>
+<script>
+  // 确定性时间轴：暂停、总长等于本幕时长、注册到 window.__timelines.main。
+  const tl = gsap.timeline({ paused: true });
+  tl.from("#client", { y: 12, opacity: 0, duration: .45, ease: "power2.out" }, 0);
+  tl.from("#server", { y: 12, opacity: 0, duration: .45, ease: "power2.out" }, .1);
+  tl.from("#title", { opacity: 0, duration: .4 }, 0);
+  // 第 1 句：请求离开客户端
+  tl.to("#packet", { x: 300, duration: 1.1, ease: "power1.inOut" }, 1.0);
+  tl.to("#live", { scaleX: 1, duration: 1.1, ease: "power1.inOut" }, 1.0);
+  // 第 2 句：到达，服务端那一行亮起
+  tl.to("#packet", { opacity: 0, duration: .24 }, 2.15);
+  tl.to("#serverState", { backgroundColor: "#f0c56d", color: "#0d1420", duration: .2 }, 2.15);
+  tl.to("#clientState", { opacity: .5, duration: .2 }, 2.35);
+  window.__timelines = window.__timelines || {};
+  window.__timelines.main = tl;
+</script>
+</body>
+</html>

@@ -3,6 +3,7 @@ package com.link.linkagent.creator.task.service;
 import com.link.linkagent.creator.task.mapper.CreatorTaskMapper;
 import com.link.linkagent.creator.task.model.CreatorMaterialRecord;
 import com.link.linkagent.creator.task.model.CreatorMaterialType;
+import com.link.linkagent.creator.task.model.CreatorTaskName;
 import com.link.linkagent.creator.task.model.CreatorTaskRecord;
 import com.link.linkagent.creator.task.model.CreatorTaskResponse;
 import com.link.linkagent.creator.task.model.CreatorTaskStatus;
@@ -24,6 +25,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 class CreatorTaskServiceTest {
+
+    @Test
+    void shouldRenameCompletedProjectWithoutChangingItsMaterialsOrStatus() {
+        FakeCreatorTaskMapper mapper = new FakeCreatorTaskMapper();
+        mapper.taskRecord = createTaskRecord();
+        mapper.taskRecord.setStatus(CreatorTaskStatus.ANALYZED.name());
+        mapper.materials.add(createMaterialRecord("TITLE_DRAFT", "发布标题"));
+
+        var renamed = new CreatorTaskService(mapper).renameTask("task-1", new CreatorTaskName.Update("  整理后的项目名  "));
+
+        assertThat(renamed).isEqualTo(new CreatorTaskName("task-1", "整理后的项目名"));
+        assertThat(mapper.updatedTaskName).isEqualTo("整理后的项目名");
+        assertThat(mapper.taskRecord.getStatus()).isEqualTo(CreatorTaskStatus.ANALYZED.name());
+        assertThat(mapper.updatedStatuses).isEmpty();
+        assertThat(mapper.deletedMaterialTypes).isEmpty();
+        assertThat(mapper.materials).extracting(CreatorMaterialRecord::getContent).containsExactly("发布标题");
+    }
 
     @Test
     void shouldUpdateTaskAndArchiveOldMaterialWhenContentChanges() {

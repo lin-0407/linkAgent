@@ -82,6 +82,11 @@ public class CreatorMediaWorkflowGateService {
                 () -> mediaUploadMapper.findDraftVideo(taskId.trim(), ownerId)).versionId();
     }
 
+    /** 发布记录和试映页当前选版可以不同，展示时按记录中的版本读取。 */
+    public Optional<DraftVideoRecord> findBindingVersion(String taskId, String ownerId, String versionId) {
+        return mediaUploadMapper.findDraftVideoByVersion(taskId, ownerId, versionId);
+    }
+
     /** 延迟同步只能验证绑定时选定的版本，不能在当前版通过后替旧版放行。 */
     public void ensureBoundVersionReady(String taskId, String ownerId, String versionId) {
         if (versionId == null || versionId.isBlank()) {
@@ -162,7 +167,9 @@ public class CreatorMediaWorkflowGateService {
             Optional<DraftVideoRecord> selected = findPostPublishDraft(taskId, ownerId);
             if (selected.isPresent()) {
                 ensureVersionContextOrLegacyConfirmation(taskId, ownerId, selected.get().versionId(), nextStageName);
-                return evaluatePostPublishReadiness(taskId.trim(), ownerId, nextStageName, selected.get());
+                DraftVideoRecord draft = selected.get();
+                PostPublishReadiness readiness = evaluatePostPublishReadiness(taskId.trim(), ownerId, nextStageName, draft);
+                return new PostPublishReadiness(readiness.ready(), readiness.blockingReason(), draft);
             }
             requirePrePublishConfirmed(taskId, ownerId, nextStageName);
             return new PostPublishReadiness(false, "请先上传成片并完成媒体探测，才能进入" + nextStageName + "阶段。");
@@ -272,8 +279,11 @@ public class CreatorMediaWorkflowGateService {
         );
     }
 
-    /** 只暴露就绪结论和可直接展示的阻塞原因，避免查询调用方复制门禁判断。 */
-    public record PostPublishReadiness(boolean ready, String blockingReason) {
+    /** 只读检查携带实际通过核对的版本，调用方按展示需要提取字段。 */
+    public record PostPublishReadiness(boolean ready, String blockingReason, DraftVideoRecord draft) {
+        public PostPublishReadiness(boolean ready, String blockingReason) {
+            this(ready, blockingReason, null);
+        }
     }
 
     /**

@@ -98,6 +98,7 @@ public class TemplateRegistry implements TemplateProjector {
     }
 
     private boolean matches(List<CreationTemplate> rows, Scene scene) {
+        if (!replaceable(scene)) return false;
         for (CreationTemplate row : rows) {
             if (!scene.id().equals(row.getSceneId())) continue;
             if (!sameScene(row, scene)) continue;
@@ -105,6 +106,39 @@ public class TemplateRegistry implements TemplateProjector {
             return true;
         }
         return false;
+    }
+
+    /**
+     * 这一幕的画面能不能被代码动画替换。
+     *
+     * <p>两种情况不能：用户已经给了自己的画面（实拍或 AI 视频），以及这一幕保留素材原声——
+     * 后者画面与声音是一体的，换成静音动画等于悄悄删掉声音。生成入口会拒绝原声场景，
+     * 但用户可以在生成之后再改成原声或换素材，所以投影时必须再判一次。
+     */
+    static boolean replaceable(Scene scene) {
+        if (scene == null) return false;
+        if ("VIDEO_CLIP".equals(scene.layout()) || "AI_VIDEO".equals(scene.layout())) return false;
+        return !"ORIGINAL".equals(scene.audioMode());
+    }
+
+    /**
+     * 当前场景 → 实际会生效的模板。投影、覆盖统计与列表共用这一份判断，
+     * 否则会出现「列表说未生成、整片里却在用旧动画」这种对不上的情况。
+     */
+    private Map<String, CreationTemplate> resolve(Candidate candidate, List<CreationTemplate> projectable) {
+        Map<String, Scene> scenesById = new HashMap<>();
+        for (Scene scene : candidate.scenes()) if (scene != null) scenesById.put(scene.id(), scene);
+        Map<String, CreationTemplate> byScene = new HashMap<>();
+        // projectable 已按创建时间倒序：同一幕取最新的一版。
+        for (CreationTemplate row : projectable) {
+            Scene scene = scenesById.get(row.getSceneId());
+            if (scene == null || byScene.containsKey(scene.id())) continue;
+            if (!replaceable(scene)) continue;
+            if (!sameScene(row, scene)) continue;
+            if (row.getFrameCount() != frames(scene.durationMs())) continue;
+            byScene.put(scene.id(), row);
+        }
+        return byScene;
     }
 
     // ---------------------------------------------------------------- 投影
@@ -124,16 +158,7 @@ public class TemplateRegistry implements TemplateProjector {
 
         // 逐幕按「内容是否还是那一版」挑最新的可用模板。故事板改版不再一刀切作废：
         // 只改了的场景回落到原画面，没改的继续用已经付过钱的动画。
-        Map<String, Scene> scenesById = new HashMap<>();
-        for (Scene scene : candidate.scenes()) if (scene != null) scenesById.put(scene.id(), scene);
-        Map<String, CreationTemplate> byScene = new HashMap<>();
-        for (CreationTemplate row : projectable) {
-            Scene scene = scenesById.get(row.getSceneId());
-            if (scene == null || byScene.containsKey(scene.id())) continue;
-            if (!sameScene(row, scene)) continue;
-            if (row.getFrameCount() != frames(scene.durationMs())) continue;
-            byScene.put(scene.id(), row);
-        }
+        Map<String, CreationTemplate> byScene = resolve(candidate, projectable);
         if (byScene.isEmpty()) {
             log.info("模板候选 {} 条，没有一条与当前场景内容一致，整片按原场景渲染 故事板={}", projectable.size(), storyboardId);
             return new Projection(candidate, assets);
@@ -192,8 +217,11 @@ public class TemplateRegistry implements TemplateProjector {
     /**
      * 场景内容是否还是生成模板时那一版。
      *
-     * <p>只比「画面上会看到的输入」：标题、正文、逐句时间码、时长。
-     * 旁白音色、素材类型这些不影响片段的字段不参与，否则换个音色就把整片动画废掉。
+     * <p>只比「画面上会看到的输入」：标题、正文、逐句时间码、布局、是否原声。
+     * 旁白音色这类不影响画面的字段不参与，否则换个音色就把整片动画废掉。
+     *
+     * <p>时长按帧比：契约里的毫秒是按 30fps 量化后的值（6730ms → 202 帧 → 6733ms），
+     * 直接拿原始毫秒和量化毫秒比，会把同一幕判成两个场景，刚生成好的动画永远接不进整片。
      */
     boolean sameScene(CreationTemplate row, Scene scene) {
         if (row == null || scene == null || row.getOriginalSceneJson() == null) return false;
@@ -205,7 +233,11 @@ public class TemplateRegistry implements TemplateProjector {
         }
         if (!scene.id().equals(stored.path("id").asText(null))) return false;
         if (!scene.title().equals(stored.path("title").asText(null))) return false;
-        if (scene.durationMs() != stored.path("durationMs").asLong(-1)) return false;
+        if (!java.util.Objects.equals(scene.layout(), stored.path("layout").asText(null))) return false;
+        // 只有「原声」会改变能不能换画面；TTS 换旁白音色不算场景变化。
+        boolean storedOriginal = "ORIGINAL".equals(stored.path("audioMode").asText(""));
+        if ("ORIGINAL".equals(scene.audioMode()) != storedOriginal) return false;
+        if (frames(scene.durationMs()) != frames(stored.path("durationMs").asLong(-1))) return false;
         if (!texts(scene.body()).equals(texts(stored.path("body")))) return false;
         return cueTexts(scene.cues()).equals(cueTexts(stored.path("cues")));
     }
@@ -271,6 +303,20 @@ public class TemplateRegistry implements TemplateProjector {
             String html, String kitHash, String rendererVersion, String styleId, long durationMs, int frames,
             String originalSceneJson, String checkJson, String modelVersion, String generationMode,
             String agentRunId, int agentRounds, int promptTokens, int completionTokens, java.math.BigDecimal costCny) {
+        return acquire(task, owner, boardId, revision, sceneId, cacheKey, html, kitHash, rendererVersion, styleId,
+                durationMs, frames, originalSceneJson, checkJson, modelVersion, generationMode, agentRunId,
+                agentRounds, promptTokens, completionTokens, costCny, true);
+    }
+
+    /**
+     * @param reuseCached 为 false 时只按「同一份 HTML」去重，不复用同一批输入的历史版本。
+     *                    用户点「重新生成」要的是新写的一版，命中旧缓存等于花钱买回旧画面。
+     */
+    public Slot acquire(String task, String owner, String boardId, long revision, String sceneId, String cacheKey,
+            String html, String kitHash, String rendererVersion, String styleId, long durationMs, int frames,
+            String originalSceneJson, String checkJson, String modelVersion, String generationMode,
+            String agentRunId, int agentRounds, int promptTokens, int completionTokens, java.math.BigDecimal costCny,
+            boolean reuseCached) {
         String specHash = TemplateSpecs.specHash(html, 1280, 720, 30, durationMs, frames, kitHash, rendererVersion);
         return transactions.execute(status -> {
             Optional<CreationTemplate> sameSpec = templates.bySpec(boardId, sceneId, specHash);
@@ -305,7 +351,8 @@ public class TemplateRegistry implements TemplateProjector {
                 if (running && row.getUpdateTime() != null
                         && row.getUpdateTime().isAfter(java.time.LocalDateTime.now().minusMinutes(20)))
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "这一幕的动画正在生成，请稍后刷新");
-                if (!running && row.getVideoAssetId() != null)
+                // 只防并发，不复用：强制重新生成时不拿同一批输入的旧产物顶替这一轮的新代码。
+                if (reuseCached && !running && row.getVideoAssetId() != null)
                     return new Slot(row, true);
             }
             CreationTemplate fresh = new CreationTemplate();
@@ -363,6 +410,15 @@ public class TemplateRegistry implements TemplateProjector {
                     promptTokens, completionTokens, costCny == null ? java.math.BigDecimal.ZERO : costCny);
             if (updated != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "模板状态已变化，请刷新后重试");
         });
+    }
+
+    /** 标记费用来源；写失败不影响产物本身，日志里留一条即可。 */
+    public void markAccountingSource(String templateId, String source) {
+        try {
+            templates.accountingSource(templateId, source);
+        } catch (RuntimeException error) {
+            log.info("模板费用来源标记失败 模板={} 类型={}", templateId, error.getClass().getSimpleName());
+        }
     }
 
     /** 把 Agent 的整轮费用与决策轮次回填到选中版本；失败尝试的成本也归在这一版上。 */
@@ -489,21 +545,34 @@ public class TemplateRegistry implements TemplateProjector {
             java.math.BigDecimal costCny) { }
 
     public List<SceneTemplateView> view(String task, String owner, String boardId) {
-        List<CreationTemplate> rows = templates.byBoard(task, owner, boardId);
+        List<CreationTemplate> rows = new ArrayList<>(templates.byBoard(task, owner, boardId));
+        // 整片会用同任务其他故事板版本的模板（内容没变的幕继续生效）。
+        // 列表只给当前 board 的话，用户看得到「未生成」、整片里却在用旧动画，也没法停用。
+        Map<String, CreationTemplate> effective = effective(task, owner, boardId);
+        java.util.Set<String> known = new java.util.HashSet<>();
+        for (CreationTemplate row : rows) known.add(row.getTemplateId());
+        for (CreationTemplate row : effective.values()) if (known.add(row.getTemplateId())) rows.add(row);
         if (rows.isEmpty()) return List.of();
         // 「当前版本」只看修订号：状态是否可用是另一件事，两者混在一起会让人误以为失败是改版造成的。
         Integer revision = templates.boardRevision(boardId);
+        // 能不能接入只看「实际会不会被投影」，与投影口径同一个判断。
+        boolean resolvable = boards != null && codec != null;
         java.util.Set<String> bindable = new java.util.HashSet<>();
         for (CreationTemplate row : templates.bindable(boardId)) bindable.add(row.getTemplateId());
+        java.util.Map<String, String> effectiveByScene = new HashMap<>();
+        for (CreationTemplate row : effective.values()) effectiveByScene.put(row.getSceneId(), row.getTemplateId());
         Map<String, Boolean> ready = assetReady(rows);
         List<SceneTemplateView> result = new ArrayList<>(rows.size());
         for (CreationTemplate row : rows) {
             boolean currentRevision = revision != null && revision == row.getStoryboardRevision();
             boolean readyNow = Boolean.TRUE.equals(ready.get(row.getTemplateId()));
+            boolean usable = resolvable
+                    ? row.getTemplateId().equals(effectiveByScene.get(row.getSceneId()))
+                    : bindable.contains(row.getTemplateId());
             var quality = report(row.getQualityJson());
             var vision = report(row.getVisionJson());
             result.add(new SceneTemplateView(row.getSceneId(), row.getTemplateId(), row.getStatus(), row.isConfirmed(),
-                    bindable.contains(row.getTemplateId()) && readyNow, readyNow, currentRevision, row.getDurationMs(),
+                    usable && readyNow, readyNow, currentRevision, row.getDurationMs(),
                     row.getFrameCount(), row.getStyleId(), row.getAttempts(), row.getElapsedMs(),
                     quality.path("checked").asBoolean(false), quality.path("passed").asBoolean(false),
                     vision.path("checked").asBoolean(false), vision.path("passed").asBoolean(false),
@@ -513,6 +582,22 @@ public class TemplateRegistry implements TemplateProjector {
                     row.getLlmCostCny() == null ? java.math.BigDecimal.ZERO : row.getLlmCostCny()));
         }
         return result;
+    }
+
+    /** 当前故事板下逐幕实际生效的模板；读不到故事板时返回空，由调用方按原逻辑处理。 */
+    private Map<String, CreationTemplate> effective(String task, String owner, String boardId) {
+        if (boards == null || codec == null) return Map.of();
+        var board = boards.board(task, owner, boardId).orElse(null);
+        if (board == null) return Map.of();
+        List<CreationTemplate> projectable;
+        try {
+            projectable = templates.projectable(boardId);
+        } catch (RuntimeException error) {
+            return Map.of();
+        }
+        if (projectable.isEmpty()) return Map.of();
+        var candidate = codec.candidate(codec.read(board.documentJson()).path("candidate"));
+        return resolve(candidate, projectable);
     }
 
     private com.fasterxml.jackson.databind.JsonNode report(String value) {

@@ -2,7 +2,7 @@ package com.link.linkagent.knowledge.config;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import io.milvus.common.clientenum.FunctionType;
 import io.milvus.v2.client.ConnectConfig;
 import io.milvus.v2.client.MilvusClientV2;
@@ -48,7 +48,7 @@ import java.util.Map;
  * 由 {@code knowledge.rag.enabled} 且 {@code knowledge.rag.hybrid.enabled} <b>双开关</b>门控：默认关时一切不变、不连 Milvus，
  * 5.2a-c/e 的 Spring AI 老路径照常工作（<b>零回归</b>）。建库/连接失败只降级（ready=false），不拖垮后端。
  * <p>
- * <b>API 已对 milvus-sdk-java 2.5.8 字节码核准</b>（官方文档被墙，javap 核实）：见 docs/develop/阶段5.2 §18.1。
+ * <b>API 已对 milvus-sdk-java 2.5.8 字节码核准</b>。
  */
 @Component
 public class KnowledgeHybridStore {

@@ -25,6 +25,9 @@ import static com.link.linkagent.creator.creation.storyboard.service.StoryboardC
 @ConditionalOnProperty(prefix="creator.media",name="enabled",havingValue="true")
 public class ExecutionService {
     private static final Set<String> TERMINAL=Set.of("COMPLETED","CANCELLED");
+    private static final Set<String> DRAFT_RENDER_RETRYABLE = Set.of("ENVIRONMENT_MISSING", "FONT_MISSING", "FONT_INVALID",
+            "FONT_GLYPH_MISSING", "DISK_SPACE_LOW", "TIMEOUT", "ENCODING_FAILED", "RENDER_FAILED", "SAMPLE_RENDER_FAILED",
+            "SAMPLE_STORAGE_UNAVAILABLE", "SAMPLE_STORAGE_INVALID", "ATTEMPTS_EXHAUSTED", "DISPATCH_FAILED");
     private final ExecutionMapper executions;
     private final ExecutionPlanner planner;
     private final MediaUploadMapper media;
@@ -112,6 +115,68 @@ public class ExecutionService {
     }
     @Transactional(readOnly=true)
     public View get(String task,String owner,String id) {requireTask(task,owner);return view(require(task,owner,id));}
+
+    @Transactional(readOnly=true)
+    public String draftResumeBlocker(String task, String owner, String id, Snapshot snapshot) {
+        return draftResumeBlocker(require(task, owner, id), snapshot);
+    }
+
+    private String draftResumeBlocker(Execution execution, Snapshot snapshot) {
+        if (!"DRAFT".equals(execution.kind()) || !"WAITING_USER".equals(execution.status()))
+            return "当前制作状态已变化，请刷新后查看。";
+        boolean beforeRender = "QUEUED".equals(execution.stage()) && execution.currentRunId() == null;
+        String error = execution.errorCode();
+        if (error == null || (beforeRender
+                ? !Set.of("MATERIALS_NEED_ATTENTION", "DISPATCH_FAILED").contains(error)
+                : !"SAMPLE".equals(execution.stage()) || execution.currentRunId() == null || !DRAFT_RENDER_RETRYABLE.contains(error)))
+            return "可以保留原要求，结束本次制作后调整并重做。";
+        long expected = execution.expectedWorkspaceRevision() + (beforeRender ? 0 : 1);
+        if (snapshot.activeRun() != null || snapshot.workspaceRevision() != expected)
+            return "工作区已变化，请结束本次制作，核对要求后重新制作。";
+        if (!Objects.equals(execution.providerFingerprint(), planner.fingerprint()))
+            return message("PROVIDER_CONFIGURATION_CHANGED");
+        var costs = executions.costs(execution.executionId());
+        if (costs.unknownCny().signum() > 0 || costs.overrunCount() > 0)
+            return "本版费用还需要核对，已暂停继续制作。";
+        if (beforeRender) return null;
+
+        var run = runs.run(execution.taskId(), execution.ownerId(), execution.currentRunId()).orElse(null);
+        if (run == null || !"FAILED".equals(run.status()) || !"PREPARE".equals(run.kind()))
+            return "原合成任务暂时无法恢复。";
+        var request = codec.read(run.requestJson());
+        if (!"DRAFT".equals(request.path("purpose").asText())
+                || !execution.executionId().equals(request.path("executionId").asText())
+                || !execution.storyboardId().equals(request.path("storyboardId").asText()))
+            return "原合成任务与本版分镜不一致，请重新确认制作。";
+        var approval = runs.approval(execution.taskId(), execution.ownerId(), run.approvalId()).orElse(null);
+        return approval != null && "ACTIVE".equals(approval.status()) ? null : "本版合成授权已失效，请结束后重新确认制作。";
+    }
+
+    /** 继续原制作检查点，已进入合成时只重开本地运行。 */
+    public View resumeDraft(String task, String owner, String id, long expectedRevision) {
+        lock(task, owner);
+        var execution = require(task, owner, id);
+        var snapshot = runtime.snapshot(task, owner);
+        if (snapshot.workspaceRevision() != expectedRevision) throw conflict("工作区已变化，请刷新后继续制作");
+        String blocker = draftResumeBlocker(execution, snapshot);
+        if (blocker != null) throw conflict(blocker);
+        var estimate = estimate(task, owner, new EstimateInput(expectedRevision, execution.storyboardId(), "DRAFT"));
+        if (!estimate.blockers().isEmpty()) throw conflict(estimate.blockers().getFirst());
+        if (!estimate.sceneIds().equals(sceneIds(execution))) throw conflict("本版分镜已变化，请重新确认制作");
+
+        String runId = execution.currentRunId();
+        if (runId == null) {
+            if (runs.bump(task, owner, expectedRevision) != 1) throw conflict("工作区已变化，请刷新后重试");
+        } else {
+            if (!estimate.voiceSceneIds().isEmpty() || !estimate.videoSceneIds().isEmpty())
+                throw conflict("本版的合成素材已变化，请重新确认制作");
+            runtime.resumeDraftRender(task, owner, runId, expectedRevision);
+        }
+        update(execution, "ACTIVE", execution.stage(), execution.storyboardId(), runId,
+                runtime.snapshot(task, owner).workspaceRevision(), null);
+        return view(require(task, owner, id));
+    }
+
     public View cancel(String task,String owner,String id) {
         lock(task,owner);var e=require(task,owner,id);
         if(TERMINAL.contains(e.status()))return view(e);
@@ -245,7 +310,7 @@ public class ExecutionService {
         return new View(e.executionId(),e.kind(),e.status(),e.stage(),e.storyboardId(),sceneIds(e),e.maxAdditionalCostCny(),
                 executions.costs(e.executionId()),run,link==null?null:link.versionId(),preview,
                 pkg!=null && "READY".equals(pkg.status()) && link!=null && link.versionId().equals(pkg.versionId()),e.errorCode(),
-                message(e.errorCode()),e.createTime(),quality.passed(),quality.issues(),
+                executionMessage(e),e.createTime(),quality.passed(),quality.issues(),
                 templateStatus(e.taskId(),e.ownerId(),e.storyboardId()));
     }
     /** 与故事板卡片、模板接口同一份数据：不在这里另算一套「能不能用」。 */
@@ -283,6 +348,26 @@ public class ExecutionService {
         }
     }
     private record Quality(boolean passed,List<QualityIssue> issues) { }
+
+    private static String executionMessage(Execution execution) {
+        String code = execution.errorCode();
+        if (code != null && "DRAFT".equals(execution.kind())) {
+            if ("QUEUED".equals(execution.stage())) {
+                if ("MATERIALS_NEED_ATTENTION".equals(code)) return "本版的素材、字幕或渲染配置需要检查。";
+                if ("DISPATCH_FAILED".equals(code)) return "本地制作暂时无法启动，请检查后端日志。";
+            }
+            if ("SAMPLE".equals(execution.stage())) return switch (code) {
+                case "SAMPLE_STORAGE_UNAVAILABLE", "SAMPLE_STORAGE_INVALID" -> "初稿产物暂时无法保存或核验，请检查媒体存储。";
+                case "ENVIRONMENT_MISSING", "FONT_MISSING", "FONT_INVALID", "FONT_GLYPH_MISSING" -> "本地渲染环境暂不可用，请检查 Python、中文字体和 FFmpeg。";
+                case "DISK_SPACE_LOW" -> "合成工作目录的磁盘空间不足。";
+                case "TIMEOUT" -> "本地合成超时。";
+                case "ENCODING_FAILED", "RENDER_FAILED", "SAMPLE_RENDER_FAILED", "ATTEMPTS_EXHAUSTED", "DISPATCH_FAILED" -> "本地合成未完成，请检查后端日志。";
+                default -> message(code);
+            };
+        }
+        return message(code);
+    }
+
     public static String message(String code) {
         if(code==null)return null;
         return switch(code) {

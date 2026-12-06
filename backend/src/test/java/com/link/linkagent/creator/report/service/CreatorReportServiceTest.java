@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemFilter;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackMetricRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackReportRecord;
@@ -607,7 +608,18 @@ class CreatorReportServiceTest {
         public List<com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord> listTopCommentItemsByTaskId(
                 String taskId,
                 int limit) {
-            throw new UnsupportedOperationException();
+            return List.of();
+        }
+
+        @Override
+        public long countFilteredItems(String taskId, CreatorFeedbackItemFilter filter) {
+            return 0;
+        }
+
+        @Override
+        public List<com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord> listFilteredItems(
+                String taskId, CreatorFeedbackItemFilter filter, int size, long offset) {
+            return List.of();
         }
 
         @Override

@@ -2,7 +2,7 @@ package com.link.linkagent.integration.dify;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.common.GlobalExceptionHandler;
+import com.link.linkagent.common.web.GlobalExceptionHandler;
 import com.link.linkagent.creator.creation.draft.DraftService;
 import com.sun.net.httpserver.HttpServer;
 import org.springframework.http.HttpMethod;

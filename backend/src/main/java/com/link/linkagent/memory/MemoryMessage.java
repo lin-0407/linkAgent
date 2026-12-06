@@ -1,6 +1,6 @@
 package com.link.linkagent.memory;
 
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 
 /**
  * 短期对话记忆中的单条消息。

@@ -11,7 +11,7 @@ import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.llm.usage.LlmUsageFields;
 import com.link.linkagent.prompt.service.PromptService;
 import com.link.linkagent.settings.service.RuntimeSettingService;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;

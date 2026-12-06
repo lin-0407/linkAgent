@@ -7,7 +7,7 @@ import com.link.linkagent.creator.suggestion.model.CreatorSuggestionRecord;
 import com.link.linkagent.creator.suggestion.model.PrePublishAuditIssue;
 import com.link.linkagent.creator.suggestion.model.PrePublishAuditReport;
 import com.link.linkagent.creator.suggestion.model.PrePublishEvidenceRef;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;

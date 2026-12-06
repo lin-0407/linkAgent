@@ -17,6 +17,7 @@ public record CreatorFeedbackReportResponse(
         String audienceCoreConcern,
         String misunderstandingSourceAnalysis,
         String feedbackActionPlan,
+        String evidenceSources,
         String rawOutput,
         String parseStatus,
         LocalDateTime createTime,

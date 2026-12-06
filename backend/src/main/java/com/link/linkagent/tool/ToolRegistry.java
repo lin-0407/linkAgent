@@ -1,7 +1,7 @@
 package com.link.linkagent.tool;
 
 import com.link.linkagent.tool.mcp.SpringAiToolCallbackAdapter;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import jakarta.annotation.PostConstruct;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;

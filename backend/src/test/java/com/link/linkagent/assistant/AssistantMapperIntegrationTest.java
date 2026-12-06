@@ -138,7 +138,7 @@ class AssistantMapperIntegrationTest {
                     """;
                 String planId;
                 try(var scope=AssistantInvocationContext.open(new AssistantInvocationContext.State(null,true))) {
-                    var observation=executor.execute(new com.link.linkagent.core.ToolCall(tool.getName(),request));
+                    var observation=executor.execute(new com.link.linkagent.agent.ToolCall(tool.getName(),request));
                     assertThat(observation.result()).doesNotStartWith("Error:");
                     planId=json.readTree(observation.result()).path("planId").asText();
                 }

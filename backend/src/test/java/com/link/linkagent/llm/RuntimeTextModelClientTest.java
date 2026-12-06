@@ -2,7 +2,7 @@ package com.link.linkagent.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.core.multi.MultiAgentExecutionContext;
+import com.link.linkagent.agent.multi.MultiAgentExecutionContext;
 import com.link.linkagent.creator.creation.storyboard.service.StoryboardTextGenerator;
 import com.link.linkagent.llm.config.mapper.UserLlmConfigMapper;
 import com.link.linkagent.llm.config.model.UserLlmConfigRecord;

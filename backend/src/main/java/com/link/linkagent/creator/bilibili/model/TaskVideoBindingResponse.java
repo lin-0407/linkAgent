@@ -16,6 +16,8 @@ public record TaskVideoBindingResponse(
         String verifyMessage,
         LocalDateTime createTime,
         LocalDateTime updateTime,
-        String publishedVersionId
+        String publishedVersionId,
+        BindingVideoVersion version,
+        String videoTitle
 ) {
 }

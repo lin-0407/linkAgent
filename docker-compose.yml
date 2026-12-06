@@ -239,7 +239,7 @@ services:
   # 模板渲染侧车：只负责把冻结的 HTML 渲染成无声片段，字幕与音轨仍归主渲染器。
   node-render:
     build:
-      context: ./renderer-node
+      context: ./renderers/html
       dockerfile: Dockerfile
       args:
         # 国内直连 deb.debian.org 实测会卡十几分钟；换成镜像站可显著加快首次构建。

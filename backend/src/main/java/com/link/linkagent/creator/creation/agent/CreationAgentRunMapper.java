@@ -85,15 +85,31 @@ public interface CreationAgentRunMapper {
     List<SceneUsage> templateUsage(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
             @Param("storyboardId") String storyboardId);
 
-    /** Agent 的 token 记在步骤上，模板行只记状态；按幕汇总时要把两边的费用合起来，且不能重复计。 */
+    /** 单幕生成的运行登记所属故事板：失败且没有产物时，这笔费用仍能按幕追溯。 */
+    @Update("UPDATE creator_creation_agent_run SET storyboard_id=#{storyboardId} WHERE run_id=#{runId}")
+    int bindBoard(@Param("runId") String runId, @Param("storyboardId") String storyboardId);
+
+    /**
+     * Agent 的 token 记在步骤上，模板行只记状态；按幕汇总时要把两边的费用合起来，且不能重复计。
+     *
+     * <p>归属优先看运行行登记的 storyboard_id：同一 task 下不同故事板版本会沿用同一个 sceneId，
+     * 只按 sceneId 汇总会串版本；只按模板行归属又会漏掉「一次都没渲染出来」的失败费用。
+     * 补列之前的历史运行没有 storyboard_id，仍按模板行反查归属，避免老数据在面板上突然归零。
+     */
     @Select("""
-        SELECT scene_id, COUNT(*) versions, COALESCE(SUM(prompt_tokens),0) prompt_tokens,
-               COALESCE(SUM(completion_tokens),0) completion_tokens,
-               COALESCE(SUM(cost_cny),0) cost_cny, COALESCE(SUM(elapsed_ms),0) elapsed_ms
-        FROM creator_creation_agent_step
-        WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND scene_id IS NOT NULL
-          AND subject_type='TEMPLATE'
-        GROUP BY scene_id
+        SELECT s.scene_id, COUNT(*) versions, COALESCE(SUM(s.prompt_tokens),0) prompt_tokens,
+               COALESCE(SUM(s.completion_tokens),0) completion_tokens,
+               COALESCE(SUM(s.cost_cny),0) cost_cny, COALESCE(SUM(s.elapsed_ms),0) elapsed_ms
+        FROM creator_creation_agent_step s
+        JOIN creator_creation_agent_run r ON r.run_id=s.run_id
+        LEFT JOIN (SELECT DISTINCT agent_run_id AS run_id FROM creator_creation_template
+                   WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND storyboard_id=#{storyboardId}
+                     AND agent_run_id IS NOT NULL) legacy ON legacy.run_id=s.run_id
+        WHERE r.task_id=#{taskId} AND r.owner_id=#{ownerId} AND r.subject_type='TEMPLATE'
+          AND s.scene_id IS NOT NULL
+          AND (r.storyboard_id=#{storyboardId} OR (r.storyboard_id IS NULL AND legacy.run_id IS NOT NULL))
+        GROUP BY s.scene_id
         """)
-    List<SceneUsage> agentUsage(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
+    List<SceneUsage> agentUsage(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
+            @Param("storyboardId") String storyboardId);
 }

@@ -1,4 +1,4 @@
-# 后端镜像使用项目根目录作为构建上下文，只允许发送构建实际需要的文件。
+# 后端和评测镜像以仓库根目录为上下文，只发送构建及运行所需的源码。
 *
 
 !backend/
@@ -6,18 +6,35 @@ backend/*
 !backend/Dockerfile
 !backend/pom.xml
 !backend/src/
-!backend/src/**
-# 本地 dev 配置是 gitignore 的私人文件（含本机库地址和密钥），绝不能打进镜像。
-backend/src/main/resources/application-dev.yml
+backend/src/*
+!backend/src/main/
+!backend/src/main/**
+backend/src/main/resources/application-dev*.yml
+backend/src/main/resources/application-dev*.yaml
+**/.env
+**/.env.*
+**/*.iml
 
-!scripts/
-!scripts/**
+!integrations/
+integrations/*
+!integrations/bilibili/
+integrations/bilibili/*
+!integrations/bilibili/bilibili_*.py
+!integrations/bilibili/bilibili_reference_auto.example.json
 
-# 后端需要在同一容器内调用固定渲染器，只发送运行模块和锁定的依赖。
-!renderer/
-renderer/*
-!renderer/requirements.txt
-!renderer/linkagent_renderer/
-!renderer/linkagent_renderer/**
-renderer/**/__pycache__/
-renderer/**/*.pyc
+!renderers/
+renderers/*
+!renderers/ffmpeg/
+renderers/ffmpeg/*
+!renderers/ffmpeg/requirements.txt
+!renderers/ffmpeg/linkagent_renderer/
+renderers/ffmpeg/linkagent_renderer/**
+!renderers/ffmpeg/linkagent_renderer/**/*.py
+
+!tools/
+tools/*
+!tools/evaluation/
+tools/evaluation/*
+!tools/evaluation/deepeval_gui/
+tools/evaluation/deepeval_gui/*
+!tools/evaluation/deepeval_gui/Dockerfile

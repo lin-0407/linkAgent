@@ -1,0 +1,85 @@
+{
+  "datasetVersion": "CREATIVE_IDEA_MANUAL_V1",
+  "questions": [
+    {
+      "questionId": "creative-idea-001",
+      "idea": "我想做一期视频，讲自己如何把一个只会调用大模型接口的练手项目，逐步做成带 Agent、RAG、记忆和评测的完整 AI 应用。",
+      "videoType": "编程 / 项目展示",
+      "extraRequirement": "既要让普通观众听懂，也要体现真实工程深度，避免技术名词堆砌。",
+      "backgroundContext": "项目面向 B 站创作者，使用 Spring Boot、Spring AI、Vue、MySQL、Redis 和 Milvus。",
+      "understandingSummary": "视频核心是展示项目从简单 Demo 到完整 AI 应用的演进过程，以及每次架构调整解决的实际问题。"
+    },
+    {
+      "questionId": "creative-idea-002",
+      "idea": "我录到了一局游戏逆风翻盘，操作并不是职业级，但队友语音和几次失误很有节目效果。",
+      "videoType": "游戏实况 / 游戏剪辑",
+      "extraRequirement": "标题可以有梗，但必须让观众知道核心看点是逆风翻盘。",
+      "backgroundContext": "前期连续失误，中期靠两次抓机会追回局势，最后一波团战获胜。",
+      "understandingSummary": "视频重点不是炫技，而是失误、语音反应和局势逆转共同形成的情绪曲线。"
+    },
+    {
+      "questionId": "creative-idea-003",
+      "idea": "我想给完全不懂技术的人解释，大模型为什么会一本正经地胡说，以及 RAG 能解决什么、不能解决什么。",
+      "videoType": "知识科普",
+      "extraRequirement": "用生活化类比，不能把 RAG 说成万能药。",
+      "backgroundContext": "内容会涉及概率生成、上下文窗口、知识检索和引用来源。",
+      "understandingSummary": "视频需要降低理解门槛，同时保持技术概念准确，重点解释幻觉产生原因和 RAG 的能力边界。"
+    },
+    {
+      "questionId": "creative-idea-004",
+      "idea": "我拍了一周下班后的生活，但素材看起来都是做饭、收拾房间和刷手机，不知道怎么剪得不流水账。",
+      "videoType": "生活 Vlog",
+      "extraRequirement": "不营造精致生活人设，希望有一点真实自嘲。",
+      "backgroundContext": "这一周工作比较累，但每天还是尝试完成一件让生活恢复秩序的小事。",
+      "understandingSummary": "素材表面普通，真正主线是疲惫状态下如何一点点找回生活掌控感。"
+    },
+    {
+      "questionId": "creative-idea-005",
+      "idea": "我想做一期平价无线耳机真实体验，参数没有优势，但通勤一个月后发现佩戴和连接稳定性比想象中重要。",
+      "videoType": "数码评测",
+      "extraRequirement": "不要照着参数表念，也不要写成收钱硬吹。",
+      "backgroundContext": "耳机价格 199 元，地铁环境降噪一般，佩戴舒适，双设备切换偶尔失败。",
+      "understandingSummary": "视频应围绕普通用户一个月通勤的真实取舍，而不是单纯比较纸面参数。"
+    },
+    {
+      "questionId": "creative-idea-006",
+      "idea": "我想讲新人第一次负责项目时，为什么越努力同步进度，反而越容易让同事觉得信息很乱。",
+      "videoType": "职场 / 经验分享",
+      "extraRequirement": "不要站在领导视角说教，要像一个踩过坑的普通同事。",
+      "backgroundContext": "常见问题包括群里碎片化汇报、只讲过程不讲结论、风险暴露太晚。",
+      "understandingSummary": "内容核心是帮助新人建立清晰的进度同步结构，同时承认职场沟通没有万能模板。"
+    },
+    {
+      "questionId": "creative-idea-007",
+      "idea": "上一期视频评论区一半人觉得我讲得太浅，另一半人说终于听懂了。我想把这种分歧做成下一期内容。",
+      "videoType": "系列教程",
+      "extraRequirement": "不要简单迎合某一边，希望把不同观众的需求都变成内容设计。",
+      "backgroundContext": "上一期主题是 Spring AI 入门，评论分歧集中在源码原理和快速上手之间。",
+      "understandingSummary": "下一期应该正面回应深度与易懂的冲突，并设计分层观看路径。"
+    },
+    {
+      "questionId": "creative-idea-008",
+      "idea": "我想做一期长期熬夜后如何调整作息的个人记录，分享自己试过的方法和失败过程。",
+      "videoType": "健康生活科普",
+      "extraRequirement": "不能做医疗诊断，也不能承诺某种方法一定有效。",
+      "backgroundContext": "内容只包含个人记录、公开健康常识和就医提醒，不涉及药物推荐。",
+      "understandingSummary": "视频以真实调整过程为主，强调个体差异和必要时寻求专业帮助，避免制造健康焦虑。"
+    },
+    {
+      "questionId": "creative-idea-009",
+      "idea": "我想拍一家开在居民区里的小面馆，味道不错但环境普通，也没有特别传奇的老板故事。",
+      "videoType": "美食 / 本地生活",
+      "extraRequirement": "不想硬编故事，希望找到普通小店值得被拍的理由。",
+      "backgroundContext": "这家店出餐快、价格稳定，附近很多上班族和居民会反复来吃。",
+      "understandingSummary": "视频重点可以从社区日常、稳定体验和熟客关系切入，而不是强行制造猎奇卖点。"
+    },
+    {
+      "questionId": "creative-idea-010",
+      "idea": "我想复盘自己用 AI 辅助写了很多代码之后，为什么项目功能越来越多，但我反而开始担心自己讲不清每个模块。",
+      "videoType": "学习 / 自我提升",
+      "extraRequirement": "不要变成 AI 工具广告，也不要贩卖程序员焦虑。",
+      "backgroundContext": "项目代码增长很快，已经出现大类、测试不足和文档与实现不完全一致的问题。",
+      "understandingSummary": "内容核心是反思 AI 提升编码速度后，开发者如何重新建立理解、验证和技术所有权。"
+    }
+  ]
+}

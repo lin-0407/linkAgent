@@ -2,7 +2,7 @@ package com.link.linkagent.llm;
 
 import com.link.linkagent.settings.service.RuntimeSettingService;
 import com.link.linkagent.llm.usage.LlmUsageContext;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatOptions;

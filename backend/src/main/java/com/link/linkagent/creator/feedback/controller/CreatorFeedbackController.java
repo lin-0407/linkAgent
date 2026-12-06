@@ -3,28 +3,39 @@ package com.link.linkagent.creator.feedback.controller;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalyzeRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackChatRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackChatResponse;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackClassificationResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackDashboardResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackEvidenceIndexRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackEvidenceIndexResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackEvidenceIndexStatusResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchRequest;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchJobResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackImportResponse;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemFilter;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemsPage;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackReportResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackSaveRequest;
 import com.link.linkagent.creator.feedback.service.CreatorFeedbackEvidenceIndexService;
 import com.link.linkagent.creator.feedback.service.CreatorFeedbackService;
+import com.link.linkagent.creator.report.job.CreatorReviewJobService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,11 +53,14 @@ public class CreatorFeedbackController {
     private final CreatorFeedbackService creatorFeedbackService;
     // 索引/状态是独立于反馈 CRUD 的职责，直接注入索引服务，避免 CreatorFeedbackService 继续膨胀。
     private final CreatorFeedbackEvidenceIndexService creatorFeedbackEvidenceIndexService;
+    private final CreatorReviewJobService reviewJobs;
 
     public CreatorFeedbackController(CreatorFeedbackService creatorFeedbackService,
-                                     CreatorFeedbackEvidenceIndexService creatorFeedbackEvidenceIndexService) {
+                                     CreatorFeedbackEvidenceIndexService creatorFeedbackEvidenceIndexService,
+                                     CreatorReviewJobService reviewJobs) {
         this.creatorFeedbackService = creatorFeedbackService;
         this.creatorFeedbackEvidenceIndexService = creatorFeedbackEvidenceIndexService;
+        this.reviewJobs = reviewJobs;
     }
 
     @PostMapping
@@ -77,7 +91,7 @@ public class CreatorFeedbackController {
             String taskId,
 
             @Valid @RequestBody CreatorFeedbackAnalyzeRequest request) {
-        return creatorFeedbackService.analyze(taskId, request);
+        return reviewJobs.analyzeFeedbackNow(taskId, request);
     }
 
     @GetMapping("/report")
@@ -113,6 +127,30 @@ public class CreatorFeedbackController {
         return creatorFeedbackService.fetchFeedback(taskId, request);
     }
 
+    @PostMapping("/fetch-jobs")
+    public ResponseEntity<CreatorFeedbackFetchJobResponse> enqueueFetch(
+            @PathVariable @NotBlank @Size(max = 64) String taskId,
+            @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 128) String requestKey,
+            @Valid @RequestBody CreatorFeedbackFetchRequest request) {
+        var job = creatorFeedbackService.enqueueFetch(taskId, requestKey, request);
+        return job.status().isActive() ? ResponseEntity.accepted().body(job) : ResponseEntity.ok(job);
+    }
+
+    @GetMapping("/fetch-jobs/current")
+    public ResponseEntity<CreatorFeedbackFetchJobResponse> getCurrentFetch(
+            @PathVariable @NotBlank @Size(max = 64) String taskId) {
+        return creatorFeedbackService.getCurrentFetch(taskId)
+                .map(job -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(job))
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
+    }
+
+    @PostMapping("/fetch-jobs/{jobId}/cancel")
+    public ResponseEntity<CreatorFeedbackFetchJobResponse> cancelFetch(
+            @PathVariable @NotBlank @Size(max = 64) String taskId,
+            @PathVariable @NotBlank @Size(max = 64) String jobId) {
+        return ResponseEntity.of(creatorFeedbackService.cancelFetch(taskId, jobId));
+    }
+
     @GetMapping("/dashboard")
     public CreatorFeedbackDashboardResponse getDashboard(
             @PathVariable
@@ -120,6 +158,35 @@ public class CreatorFeedbackController {
             @Size(max = 64, message = "任务ID长度不能超过64个字符")
             String taskId) {
         return creatorFeedbackService.getDashboard(taskId);
+    }
+
+    @GetMapping("/classification")
+    public ResponseEntity<CreatorFeedbackClassificationResponse> getClassification(
+            @PathVariable @NotBlank @Size(max = 64) String taskId) {
+        return creatorFeedbackService.getClassification(taskId)
+                .map(status -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(status))
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
+    }
+
+    @PostMapping("/classification/retry")
+    public ResponseEntity<CreatorFeedbackClassificationResponse> retryClassification(
+            @PathVariable @NotBlank @Size(max = 64) String taskId) {
+        return ResponseEntity.of(creatorFeedbackService.retryClassification(taskId));
+    }
+
+    @GetMapping("/items")
+    public ResponseEntity<CreatorFeedbackItemsPage> listItems(
+            @PathVariable @NotBlank @Size(max = 64) String taskId,
+            @RequestParam(required = false) @Pattern(regexp = "COMMENT|DANMAKU") String sourceType,
+            @RequestParam(required = false) @Size(max = 120) String query,
+            @RequestParam(defaultValue = "true") boolean includeNoise,
+            @RequestParam(defaultValue = "false") boolean byLikes,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "12") @Min(1) @Max(50) int size) {
+        var filter = new CreatorFeedbackItemFilter(sourceType, query == null || query.isBlank() ? null : query.strip(),
+                includeNoise, byLikes);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(creatorFeedbackService.listItems(taskId, filter, page, size));
     }
 
     @PostMapping("/chat")

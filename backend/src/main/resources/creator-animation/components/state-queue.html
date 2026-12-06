@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<script src="./vendor/gsap.min.js"></script>
+<style>
+  html,body{margin:0;padding:0;background:#0d1420;overflow:hidden;font-family:sans-serif;}
+  .stage{position:relative;width:1280px;height:720px;overflow:hidden;color:#eef3f9;}
+  .title{position:absolute;left:80px;top:56px;font-size:34px;font-weight:600;}
+  .sub{position:absolute;left:80px;top:108px;font-size:18px;color:#9fb2c6;}
+  .queue{position:absolute;left:80px;top:190px;width:520px;}
+  .item{display:flex;justify-content:space-between;align-items:center;height:64px;padding:0 18px;
+    margin-bottom:12px;border-radius:12px;border:1px solid rgba(255,255,255,.14);
+    background:rgba(255,255,255,.04);font-size:18px;}
+  .item .mono{font-family:monospace;color:#9fb2c6;}
+  .state{position:absolute;right:80px;top:190px;width:440px;padding:22px;border-radius:14px;
+    border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);box-sizing:border-box;}
+  .state h3{margin:0 0 16px;font-size:20px;}
+  .flow{display:flex;gap:10px;align-items:center;font-size:17px;}
+  .node{flex:1;text-align:center;padding:12px 6px;border-radius:10px;border:1px solid rgba(255,255,255,.16);color:#9fb2c6;}
+  .node.on{color:#0d1420;background:#f0c56d;border-color:#f0c56d;font-weight:600;}
+  .arrow{color:#5c728a;}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="title" id="title">一条消息在队列里的三段状态</div>
+  <div class="sub" id="sub">同一行从待处理走到已确认，编号不变</div>
+
+  <div class="queue" id="queue">
+    <div class="item" id="itemA"><span class="mono">MSG-1042</span><span id="stateA">待处理</span></div>
+    <div class="item" id="itemB"><span class="mono">MSG-1043</span><span id="stateB">待处理</span></div>
+    <div class="item" id="itemC"><span class="mono">MSG-1044</span><span id="stateC">待处理</span></div>
+  </div>
+
+  <div class="state" id="panel">
+    <h3>状态迁移</h3>
+    <div class="flow">
+      <div class="node on" id="n1">待处理</div>
+      <div class="arrow">→</div>
+      <div class="node" id="n2">处理中</div>
+      <div class="arrow">→</div>
+      <div class="node" id="n3">已确认</div>
+    </div>
+  </div>
+</div>
+<script>
+  const tl = gsap.timeline({ paused: true });
+  tl.from("#queue", { opacity: 0, y: 10, duration: .45, ease: "power2.out" }, 0);
+  tl.from("#panel", { opacity: 0, y: 10, duration: .45, ease: "power2.out" }, .1);
+  // 第 1 句：取出第一条
+  tl.to("#itemA", { x: 18, duration: .35, ease: "power2.out" }, 1.0);
+  tl.to("#stateA", { color: "#f0c56d", duration: .2 }, 1.0);
+  // 第 2 句：节点前移
+  tl.to("#n1", { backgroundColor: "rgba(255,255,255,.06)", color: "#9fb2c6", duration: .2 }, 1.9);
+  tl.to("#n2", { backgroundColor: "#f0c56d", color: "#0d1420", duration: .2 }, 1.9);
+  // 第 3 句：确认完成
+  tl.to("#stateA", { color: "#7bd88f", duration: .2 }, 3.0);
+  tl.to("#n2", { backgroundColor: "rgba(255,255,255,.06)", color: "#9fb2c6", duration: .2 }, 3.0);
+  tl.to("#n3", { backgroundColor: "#7bd88f", color: "#0d1420", duration: .2 }, 3.0);
+  tl.to("#itemA", { x: 0, duration: .3, ease: "power2.inOut" }, 3.2);
+  window.__timelines = window.__timelines || {};
+  window.__timelines.main = tl;
+</script>
+</body>
+</html>

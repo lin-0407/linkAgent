@@ -100,6 +100,20 @@ public interface MediaUploadMapper {
     Optional<VideoVersionContextRecord> findVersionContext(@Param("taskId") String taskId,
             @Param("ownerId") String ownerId, @Param("versionId") String versionId);
 
+    /** 只返回当前仍可用的试映来源，媒体删除后可以再次送入同一版初稿。 */
+    @Select("""
+            SELECT JSON_UNQUOTE(JSON_EXTRACT(c.snapshot_json, '$.sourceDraftId'))
+            FROM creator_creation_workspace w
+            JOIN creator_draft_video d ON d.version_id = w.current_video_version_id
+                AND d.task_id = w.task_id AND d.owner_id = w.owner_id
+            JOIN creator_video_version_context c ON c.version_id = d.version_id
+                AND c.task_id = d.task_id AND c.owner_id = d.owner_id
+            WHERE w.task_id = #{taskId} AND w.owner_id = #{ownerId} AND w.is_deleted = 0
+                AND d.is_deleted = 0 AND d.media_deleted_at IS NULL
+                AND JSON_UNQUOTE(JSON_EXTRACT(c.snapshot_json, '$.source')) = 'CREATION_DRAFT'
+            """)
+    Optional<String> findCurrentScreeningDraftId(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
+
     /** 只在真实确认和蓝图就绪时捕获，不把后来变化的任务状态补写到历史版本。 */
     @Insert("""
             INSERT INTO creator_video_version_context (version_id, task_id, owner_id, planning_skipped,

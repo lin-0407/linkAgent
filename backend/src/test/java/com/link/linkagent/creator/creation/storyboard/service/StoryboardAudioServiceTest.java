@@ -93,10 +93,19 @@ class StoryboardAudioServiceTest {
         verify(persistence,never()).saveWithRequestHash(anyString(),anyString(),anyString(),any(),anyString());
     }
 
-    @Test void combinedSubtitleCapacityIncludesOtherScenes() {
+    @Test void subtitleCapacityFollowsTheRealCodecLimits() {
+        // 真实口径：单幕 100 条（StoryboardCodec 字段约束），全片 20000 条（CreationLimits.MAX_CUES）。
+        // 旧断言还停在全片 200 条，早已不成立；这里钉住两边，避免再出现「按旧上限判、把合法输入拒掉」。
         List<Cue> hundred=java.util.stream.IntStream.range(0,100).mapToObj(i->new Cue(i*10,i*10+10,"字")).toList();
         configure(List.of(scene("s1",2000,"NARRATION","voice",List.of()),scene("s2",2000,"NARRATION","voice",hundred),scene("s3",2000,"NARRATION","voice",hundred)),List.of(voice(2)),6000,"USER_NARRATION");
-        assertThatThrownBy(()->service.importSubtitles("task","default","key","board",new SubtitleImport(0L,"s1",srt))).hasMessageContaining("200");
+        // 两幕各 100 条在全片上限内：导入必须成功，不能再用 200 条这把旧尺子。
+        assertThat(service.importSubtitles("task","default","key","board",new SubtitleImport(0L,"s1",srt)).storyboardId())
+                .isEqualTo("child");
+
+        List<Cue> overflow=java.util.stream.IntStream.range(0,101).mapToObj(i->new Cue(i*20,i*20+10,"字")).toList();
+        configure(List.of(scene("s1",2000,"NARRATION","voice",List.of()),scene("s2",2000,"NARRATION","voice",overflow)),List.of(voice(2)),4000,"USER_NARRATION");
+        assertThatThrownBy(()->service.importSubtitles("task","default","key","board",new SubtitleImport(0L,"s1",srt)))
+                .hasMessageContaining("个数必须在0和100之间");
     }
 
     @Test void foreignOrDeletedTaskAndForeignBoardAreRejected() {

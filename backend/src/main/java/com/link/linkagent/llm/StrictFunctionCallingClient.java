@@ -82,7 +82,7 @@ public class StrictFunctionCallingClient {
                              Object toolChoice,
                              boolean disableThinking,
                              Integer maxTokens) {
-        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+        com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
         if (!properties.isEnabled() || System.nanoTime() < disabledUntilNanos) {
             throw new IllegalStateException("严格 Function Calling 未完成配置");
         }
@@ -90,7 +90,7 @@ public class StrictFunctionCallingClient {
         ChatClient selectedClient = null;
         if (runtimeTextModel != null) {
             var selected = runtimeTextModel.request(options,
-                    com.link.linkagent.core.multi.MultiAgentExecutionContext.active(), true);
+                    com.link.linkagent.agent.multi.MultiAgentExecutionContext.active(), true);
             options = selected.options();
             if (!selected.environment()) selectedClient = ChatClient.create(selected.model());
         }
@@ -158,7 +158,7 @@ public class StrictFunctionCallingClient {
     }
 
     private ChatClient client() {
-        if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) return multiAgentClient();
+        if (com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) return multiAgentClient();
         ChatClient current = chatClient;
         if (current != null) {
             return current;

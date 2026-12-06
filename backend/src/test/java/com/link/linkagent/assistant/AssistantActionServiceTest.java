@@ -1,8 +1,7 @@
 package com.link.linkagent.assistant;
 
 import com.link.linkagent.assistant.AssistantModels.*;
-import com.link.linkagent.creator.feedback.service.CreatorFeedbackService;
-import com.link.linkagent.creator.report.service.CreatorReportService;
+import com.link.linkagent.creator.report.job.CreatorReviewJobService;
 import com.link.linkagent.creator.task.mapper.CreatorTaskMapper;
 import com.link.linkagent.creator.task.model.CreatorTaskRecord;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,8 +18,7 @@ class AssistantActionServiceTest {
     private final AssistantMapper mapper=mock(AssistantMapper.class);
     private final PlatformAssistantContextService context=mock(PlatformAssistantContextService.class);
     private final CreatorTaskMapper tasks=mock(CreatorTaskMapper.class);
-    private final CreatorFeedbackService feedback=mock(CreatorFeedbackService.class);
-    private final CreatorReportService reports=mock(CreatorReportService.class);
+    private final CreatorReviewJobService reviewJobs=mock(CreatorReviewJobService.class);
     private final AtomicReference<ActionProposal> stored=new AtomicReference<>();
     private AssistantActionService service;
 
@@ -40,17 +38,17 @@ class AssistantActionServiceTest {
         when(mapper.finishAction(anyString(),anyString(),anyString())).thenAnswer(call -> {
             stored.set(withStatus(stored.get(),call.getArgument(1),call.getArgument(2))); return 1;
         });
-        service=new AssistantActionService(mapper,context,tasks,feedback,reports);
+        service=new AssistantActionService(mapper,context,tasks,reviewJobs);
     }
 
     @Test void preparingMustNotExecuteAndRepeatedConfirmationMustNotRepeatModelCall() {
         var proposal=service.prepare(new PrepareAction("task-1",ActionType.ANALYZE_FEEDBACK,"重点看误解"));
         assertThat(proposal.status()).isEqualTo("PENDING");
         assertThat(proposal.description()).contains("费用","失效");
-        verifyNoInteractions(feedback,reports);
+        verifyNoInteractions(reviewJobs);
         assertThat(service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true)).status()).isEqualTo("SUCCEEDED");
         service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true));
-        verify(feedback,times(1)).analyze(eq("task-1"),argThat(value -> "重点看误解".equals(value.customGuidance())));
+        verify(reviewJobs,times(1)).analyzeFeedbackNow(eq("task-1"),argThat(value -> "重点看误解".equals(value.customGuidance())));
     }
 
     @Test void refusingConfirmationOrWrongTaskMustNotExecute() {
@@ -59,7 +57,7 @@ class AssistantActionServiceTest {
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("确认");
         assertThatThrownBy(() -> service.confirm(proposal.proposalId(),new ConfirmAction("task-2",true)))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("不一致");
-        verifyNoInteractions(feedback,reports);
+        verifyNoInteractions(reviewJobs);
     }
 
     @Test void changedSourceIncludingSameCountEditedCommentsMustRequireNewProposal() {
@@ -68,7 +66,7 @@ class AssistantActionServiceTest {
         assertThatThrownBy(() -> service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true)))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("数据已经变化");
         verify(mapper,never()).claimAction(anyString(),any());
-        verifyNoInteractions(feedback,reports);
+        verifyNoInteractions(reviewJobs);
     }
 
     @Test void expiredProposalMustNotExecute() {
@@ -78,17 +76,17 @@ class AssistantActionServiceTest {
                 LocalDateTime.now().minusMinutes(30),LocalDateTime.now().minusMinutes(15)));
         assertThatThrownBy(() -> service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true)))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("过期");
-        verifyNoInteractions(feedback,reports);
+        verifyNoInteractions(reviewJobs);
     }
 
     @Test void businessFailureMustBeVisibleAndMustNotAutomaticallyRetry() {
         var proposal=service.prepare(new PrepareAction("task-1",ActionType.GENERATE_REVIEW,null));
-        when(reports.analyze(anyString(),any())).thenThrow(new IllegalStateException("模型不可用"));
+        when(reviewJobs.analyzeReportNow(anyString(),any())).thenThrow(new IllegalStateException("模型不可用"));
         assertThatThrownBy(() -> service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true)))
                 .hasMessage("模型不可用");
         assertThat(stored.get().status()).isEqualTo("FAILED");
         service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true));
-        verify(reports,times(1)).analyze(anyString(),any());
+        verify(reviewJobs,times(1)).analyzeReportNow(anyString(),any());
     }
 
     @Test void currentGateMustBeRecheckedBeforeConfirmation() {
@@ -97,7 +95,7 @@ class AssistantActionServiceTest {
                 "成片试映尚未完成",Map.of(),List.of()));
         assertThatThrownBy(() -> service.confirm(proposal.proposalId(),new ConfirmAction("task-1",true)))
                 .hasMessageContaining("成片试映尚未完成");
-        verifyNoInteractions(feedback,reports);
+        verifyNoInteractions(reviewJobs);
     }
 
     private ActionProposal withStatus(ActionProposal value,String status,String message) {

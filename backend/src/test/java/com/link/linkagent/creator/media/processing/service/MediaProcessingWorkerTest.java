@@ -3,6 +3,7 @@ package com.link.linkagent.creator.media.processing.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.media.config.CreatorMediaProperties;
 import com.link.linkagent.creator.media.processing.mapper.MediaProcessingMapper;
+import com.link.linkagent.creator.media.probe.service.DraftVideoProbeService;
 import com.link.linkagent.creator.media.storage.ObjectStorageService;
 import com.link.linkagent.creator.media.upload.mapper.MediaUploadMapper;
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,9 @@ class MediaProcessingWorkerTest {
                 mock(MediaProcessingMapper.class),
                 mock(MediaUploadMapper.class),
                 mock(ObjectStorageService.class),
-                objectMapper
+                objectMapper,
+                mock(DraftVideoProbeService.class),
+                mock(MediaProcessingCostEstimator.class)
         );
         try {
             String json = worker.parseSignalSummary("""
@@ -55,7 +58,9 @@ class MediaProcessingWorkerTest {
                 mock(MediaProcessingMapper.class),
                 mock(MediaUploadMapper.class),
                 mock(ObjectStorageService.class),
-                objectMapper
+                objectMapper,
+                mock(DraftVideoProbeService.class),
+                mock(MediaProcessingCostEstimator.class)
         );
         try {
             var root = objectMapper.readTree(worker.parseSignalSummary("", false));

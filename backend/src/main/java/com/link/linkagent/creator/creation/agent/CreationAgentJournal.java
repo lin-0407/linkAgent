@@ -102,6 +102,21 @@ public class CreationAgentJournal {
         return new Session(run, budget);
     }
 
+    /**
+     * 登记运行所属故事板。单幕生成的运行要能独立归到某一版故事板：
+     * 只靠模板行归属，一次都没渲染出来的失败就查不到这笔钱花在哪一幕。
+     *
+     * <p>只影响记账口径，失败不能挡住生成：旧库还没补列时这里记一条日志即可。
+     */
+    public void bindBoard(String runId, String storyboardId) {
+        if (runId == null || storyboardId == null) return;
+        try {
+            runs.bindBoard(runId, storyboardId);
+        } catch (RuntimeException error) {
+            log.warn("运行未登记故事板，本幕费用将无法按幕追溯 运行={} 类型={}", runId, error.getClass().getSimpleName());
+        }
+    }
+
     private String toJson(Object value) {
         try {
             return value == null ? null : json.writeValueAsString(value);

@@ -1,9 +1,9 @@
 package com.link.linkagent.assistant;
 
-import com.link.linkagent.core.multi.MultiAgentOrchestrator;
-import com.link.linkagent.core.multi.WorkerCall;
-import com.link.linkagent.core.multi.WorkerPlan;
-import com.link.linkagent.dto.AgentChatResponse;
+import com.link.linkagent.agent.multi.MultiAgentOrchestrator;
+import com.link.linkagent.agent.multi.WorkerCall;
+import com.link.linkagent.agent.multi.WorkerPlan;
+import com.link.linkagent.agent.dto.AgentChatResponse;
 import org.springframework.stereotype.Service;
 import java.util.List;
 

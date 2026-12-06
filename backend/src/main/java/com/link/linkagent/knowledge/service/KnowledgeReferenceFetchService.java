@@ -8,7 +8,7 @@ import com.link.linkagent.knowledge.model.ReferenceVideoImportRequest;
 import com.link.linkagent.knowledge.model.ReferenceVideoImportResponse;
 import com.link.linkagent.knowledge.model.ReferenceVideoRecord;
 import com.link.linkagent.knowledge.model.ReferenceVideoResponse;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -38,7 +38,7 @@ import java.util.regex.Pattern;
  * <b>为什么不在后端用 Java 直连 B 站、而是 ProcessBuilder 调脚本</b>：
  * <ol>
      *   <li>采集内核保留在脚本中，页面手动 BV 和用户主动启动的自动采集共用既有导入链路</li>
- *   <li>让 {@code scripts/bilibili_reference_fetcher.py} 当唯一抓取内核，榜单（cron）与单 BV（本服务）共用同一份采集逻辑，
+ *   <li>让 {@code integrations/bilibili/bilibili_reference_fetcher.py} 当唯一抓取内核，榜单（cron）与单 BV（本服务）共用同一份采集逻辑，
  *       既守住合规边界，又能在前端一键完成</li>
  *   <li>Python 生态有成熟的 B 站 API 库（bilibili-api），用脚本比 Java 重新实现更高效、更易维护</li>
  * </ol>
@@ -72,7 +72,7 @@ public class KnowledgeReferenceFetchService {
     /** BV 号正则：BV 开头 + 10 位字母数字 */
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
     /** 采集脚本相对路径 */
-    private static final String REFERENCE_SCRIPT_PATH = "scripts/bilibili_reference_fetcher.py";
+    private static final String REFERENCE_SCRIPT_PATH = "integrations/bilibili/bilibili_reference_fetcher.py";
     /** 脚本产物输出目录 */
     private static final String REFERENCE_EXPORT_PATH = "export/bilibili_reference";
 
@@ -185,7 +185,7 @@ public class KnowledgeReferenceFetchService {
      * <p>
      * <b>探测策略</b>：
      * 从两个候选起点（user.dir 和 classpath 位置）分别向上遍历，直到找到包含
-     * {@code scripts/bilibili_reference_fetcher.py} 的目录。
+     * {@code integrations/bilibili/bilibili_reference_fetcher.py} 的目录。
      * 这样做兼容从不同工作目录启动（IDE、jar 包、Docker）的情况——Python 脚本不在 classpath 内，
      * 必须通过文件系统路径找到。
      *
@@ -254,7 +254,7 @@ public class KnowledgeReferenceFetchService {
     /**
      * 执行 Python 采集脚本。
      * <p>
-     * <b>命令行构造</b>：使用 {@code python scripts/bilibili_reference_fetcher.py bv <BV号>}
+     * <b>命令行构造</b>：使用 {@code python integrations/bilibili/bilibili_reference_fetcher.py bv <BV号>}
      * 子命令模式，传递 max-comments/max-danmaku/source 等参数，tier/category 按需追加。
      * 工作目录设为项目根，方便脚本内部引用相对路径资源。
      * <p>

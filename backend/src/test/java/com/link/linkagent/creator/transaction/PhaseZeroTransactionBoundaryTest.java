@@ -3,7 +3,7 @@ package com.link.linkagent.creator.transaction;
 import com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.common.DocumentExtractionService;
+import com.link.linkagent.creator.interactive.service.DocumentExtractionService;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
 import com.link.linkagent.creator.competitor.mapper.CreatorCompetitorMapper;
@@ -13,6 +13,8 @@ import com.link.linkagent.creator.competitor.model.CreatorCompetitorReportRecord
 import com.link.linkagent.creator.competitor.model.CreatorCompetitorSampleRecord;
 import com.link.linkagent.creator.competitor.service.CreatorCompetitorService;
 import com.link.linkagent.creator.context.service.CreatorContextService;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackClassificationMapper;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackFetchJobMapper;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalyzeRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalysisOutput;
@@ -69,7 +71,9 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -94,6 +98,7 @@ class PhaseZeroTransactionBoundaryTest {
         AtomicBoolean saveHadTransaction = new AtomicBoolean(false);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(feedbackTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(feedbackTask()));
         when(bilibiliMapper.findBindingByTaskId("task-1")).thenReturn(Optional.of(boundBinding()));
         when(feedbackMapper.findFeedbackByTaskId("task-1")).thenReturn(Optional.of(feedback()));
         when(feedbackMapper.upsertReport(any(CreatorFeedbackReportRecord.class))).thenAnswer(invocation -> {
@@ -121,7 +126,9 @@ class PhaseZeroTransactionBoundaryTest {
                 promptServiceMirroringVariables(),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         service.analyze("task-1", new CreatorFeedbackAnalyzeRequest(null, null, null));
 
@@ -141,6 +148,7 @@ class PhaseZeroTransactionBoundaryTest {
         LLMService llmService = mock(LLMService.class);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(feedbackTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(feedbackTask()));
         when(bilibiliMapper.findBindingByTaskId("task-1")).thenReturn(Optional.of(boundBinding()));
         when(feedbackMapper.findFeedbackByTaskId("task-1")).thenReturn(Optional.of(feedback()));
         when(feedbackMapper.upsertReport(any(CreatorFeedbackReportRecord.class)))
@@ -160,7 +168,9 @@ class PhaseZeroTransactionBoundaryTest {
                 promptServiceMirroringVariables(),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         assertThatThrownBy(() -> service.analyze("task-1", new CreatorFeedbackAnalyzeRequest(null, null, null)))
                 .isInstanceOf(IllegalStateException.class);
@@ -170,26 +180,27 @@ class PhaseZeroTransactionBoundaryTest {
     }
 
     @Test
-    void feedbackImportShouldClassifyOutsideTransactionAndReplaceItemsInsideTransaction() {
+    void feedbackImportShouldSaveItemsAndQueueClassificationInTheSameTransaction() {
         DataSource dataSource = mockDataSource();
         CreatorTaskMapper taskMapper = mock(CreatorTaskMapper.class);
         CreatorBilibiliMapper bilibiliMapper = mock(CreatorBilibiliMapper.class);
         CreatorFeedbackMapper feedbackMapper = mock(CreatorFeedbackMapper.class);
+        CreatorFeedbackClassificationMapper classificationMapper = mock(CreatorFeedbackClassificationMapper.class);
         LLMService llmService = mock(LLMService.class);
-        AtomicBoolean classifyHadTransaction = new AtomicBoolean(true);
         AtomicBoolean insertHadTransaction = new AtomicBoolean(false);
+        AtomicBoolean enqueueHadTransaction = new AtomicBoolean(false);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(feedbackTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(feedbackTask()));
         when(bilibiliMapper.findBindingByTaskId("task-1")).thenReturn(Optional.of(boundBinding()));
-        when(llmService.chat(anyString(), anyString())).thenAnswer(invocation -> {
-            classifyHadTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
-            return "[{\"index\":0,\"category\":\"QUESTION\",\"sentiment\":\"NEUTRAL\",\"reason\":\"提问\"},"
-                    + "{\"index\":1,\"category\":\"EMOTION\",\"sentiment\":\"POSITIVE\",\"reason\":\"情绪\"}]";
-        });
         when(feedbackMapper.insertItem(any(CreatorFeedbackItemRecord.class))).thenAnswer(invocation -> {
             insertHadTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
             return 1;
         });
+        doAnswer(invocation -> {
+            enqueueHadTransaction.set(TransactionSynchronizationManager.isActualTransactionActive());
+            return null;
+        }).when(classificationMapper).enqueue(eq("task-1"), anyString(), anyInt());
 
         CreatorFeedbackService service = new CreatorFeedbackService(
                 taskMapper,
@@ -203,7 +214,9 @@ class PhaseZeroTransactionBoundaryTest {
                 promptServiceMirroringVariables(),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                classificationMapper,
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         service.importFeedback("task-1", new MockMultipartFile(
                 "file",
@@ -211,9 +224,9 @@ class PhaseZeroTransactionBoundaryTest {
                 "text/plain",
                 TEXT_FEEDBACK.getBytes(StandardCharsets.UTF_8)));
 
-        // 分类是一次模型调用，必须在事务外；旧明细软删和新明细插入必须同一事务
-        assertThat(classifyHadTransaction).isFalse();
+        verifyNoInteractions(llmService);
         assertThat(insertHadTransaction).isTrue();
+        assertThat(enqueueHadTransaction).isTrue();
     }
 
     @Test
@@ -349,6 +362,7 @@ class PhaseZeroTransactionBoundaryTest {
         AtomicBoolean saveHadTransaction = new AtomicBoolean(false);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(reportTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(reportTask()));
         when(taskMapper.listTasksByUser(anyString(), anyInt())).thenReturn(List.of());
         when(feedbackMapper.findReportByTaskId("task-1")).thenReturn(Optional.of(feedbackReport("反馈摘要")));
         when(competitorMapper.findReportByTaskId("task-1")).thenReturn(Optional.of(competitorReport()));
@@ -397,6 +411,7 @@ class PhaseZeroTransactionBoundaryTest {
         AtomicBoolean saveHadTransaction = new AtomicBoolean(false);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(reportTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(reportTask()));
         when(taskMapper.listTasksByUser(anyString(), anyInt())).thenReturn(List.of());
         when(feedbackMapper.findReportByTaskId("task-1")).thenReturn(Optional.of(feedbackReport("反馈摘要")));
         when(competitorMapper.findReportByTaskId("task-1")).thenReturn(Optional.of(competitorReport()));
@@ -670,14 +685,16 @@ class PhaseZeroTransactionBoundaryTest {
                         "完整示例后续篇",
                         "评论高频请求",
                         "补充可运行项目",
-                        "避免重复本期内容"
+                        "避免重复本期内容",
+                        List.of()
                 )),
                 List.of(),
                 List.of(new CreatorFeedbackAnalysisOutput.FeedbackAction(
                         "HIGH",
                         "补充完整示例",
                         "高频反馈",
-                        "降低理解成本"
+                        "降低理解成本",
+                        List.of()
                 ))
         );
     }

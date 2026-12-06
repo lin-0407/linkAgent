@@ -1,0 +1,129 @@
+{
+  "bundleVersion": "2026-11-11.1",
+  "protocolVersion": "anim-tools-1",
+  "runtime": {
+    "hyperframes": {
+      "version": "0.8.221",
+      "sourceRef": "heygen-com/hyperframes@v0.8.221",
+      "treeSha": "f4bbbe10741bbcfe2ae866203611797e4a1999d4",
+      "note": "tree SHA 只用于定位源码树，不是 commit SHA；运行时不做在线安装"
+    },
+    "gsap": {
+      "version": "3.14.2",
+      "sourceRef": "vendor/gsap.min.js",
+      "license": "MIT",
+      "note": "本地文件分发，禁止替换为 CDN"
+    }
+  },
+  "skills": [
+    {
+      "skillId": "explainer-story",
+      "version": "1.0.0",
+      "scope": "scene-authoring",
+      "sourceRepo": "linkagent/original",
+      "sourceRef": "creator-animation/2026-11-11",
+      "license": "internal",
+      "runtimeRequirements": ["text-model"],
+      "sections": [
+        {
+          "sectionId": "core",
+          "title": "机制讲解底线",
+          "file": "skills/explainer-story/core.md",
+          "localHash": "c9be4f09d23f1879e046569abffad90a439a4e353647f5c6215226af75a0d8bb"
+        },
+        {
+          "sectionId": "pacing",
+          "title": "句子窗口与停留",
+          "file": "skills/explainer-story/sections/pacing.md",
+          "localHash": "30f643ab2bbb939f9d1648df8ab12056dbe6dccff43b082e4e6cc9c6530627bc"
+        }
+      ],
+      "verified": "2026-11-11 人工核验正文与本地 manifest 一致"
+    },
+    {
+      "skillId": "gsap-motion",
+      "version": "1.0.0",
+      "scope": "motion",
+      "sourceRepo": "greensock/gsap-skills",
+      "sourceRef": "aed9cfd3277740755f6bfc1155c7aa645403b760",
+      "license": "MIT",
+      "runtimeRequirements": ["text-model"],
+      "sections": [
+        {
+          "sectionId": "core",
+          "title": "确定性 GSAP 时间轴",
+          "file": "skills/gsap-motion/core.md",
+          "localHash": "ee0bdd41f66cd27aba51c3d735ff84d1b5723c160ec91361bb6a968565e7fb37"
+        },
+        {
+          "sectionId": "timeline-audit",
+          "title": "时间轴自查",
+          "file": "skills/gsap-motion/sections/timeline-audit.md",
+          "localHash": "284b7017947973b46902be9b2abebfccf2061c112e496113bb961607308f5645"
+        }
+      ],
+      "adaptation": "删去 ScrollTrigger、响应式网页、React/Nuxt 与未提供插件要求；修正 position \">\" 的默认行为描述",
+      "verified": "本地 GSAP 3.14.2 复现：省略 position 时补间接在时间轴末尾"
+    },
+    {
+      "skillId": "visual-review",
+      "version": "1.0.0",
+      "scope": "review",
+      "sourceRepo": "linkagent/original",
+      "sourceRef": "creator-animation/2026-11-11",
+      "license": "internal",
+      "runtimeRequirements": ["text-model", "vision-model"],
+      "sections": [
+        {
+          "sectionId": "core",
+          "title": "审片与定向修复",
+          "file": "skills/visual-review/core.md",
+          "localHash": "7d802a99962276f81aca666d640c8e0c4628e6c66e4355a0b5c97329411a2820"
+        },
+        {
+          "sectionId": "text-safety",
+          "title": "中文长文本与安全区",
+          "file": "skills/visual-review/sections/text-safety.md",
+          "localHash": "56b2df5153dcc061d0cfa28de256c107f753aa2b079f435d20f3072fbe6f2329"
+        }
+      ],
+      "verified": "2026-11-11 人工核验"
+    }
+  ],
+  "components": [
+    {
+      "componentId": "flow-packet",
+      "version": "1.0.0",
+      "file": "components/flow-packet.html",
+      "schema": "components/flow-packet.json",
+      "purpose": "机制流程：请求在两侧容器之间传递",
+      "tags": ["flow", "request", "handoff"],
+      "localHash": "7df0b06fafc5e34c73cd7df0fad4dd16ee97048499411ff22977bbce298d042e",
+      "license": "internal",
+      "previewRef": "preview/flow-packet@1.0.0"
+    },
+    {
+      "componentId": "state-queue",
+      "version": "1.0.0",
+      "file": "components/state-queue.html",
+      "schema": "components/state-queue.json",
+      "purpose": "状态迁移：队列里的行依次进入处理中与已确认",
+      "tags": ["state", "queue", "transition"],
+      "localHash": "53d649f34bf7a40952ae76390739b59518abb620eea0c7af633c4350e1101262",
+      "license": "internal",
+      "previewRef": "preview/state-queue@1.0.0"
+    },
+    {
+      "componentId": "code-diff",
+      "version": "1.0.0",
+      "file": "components/code-diff.html",
+      "schema": "components/code-diff.json",
+      "purpose": "代码或数据变化：一行改动与结果同步",
+      "tags": ["code", "diff", "data"],
+      "localHash": "e6d502f289fe62599ec9fe1d5af51b3ea57828b9e5cb940b0f936989a9bf9955",
+      "license": "Apache-2.0 (adapted, see licenses/NOTICE.md)",
+      "previewRef": "preview/code-diff@1.0.0",
+      "adaptation": "去掉 CDN 依赖与 height 动画，改为本地依赖与 transform/opacity"
+    }
+  ]
+}

@@ -101,6 +101,9 @@ public interface ObjectStorageService {
         putObject(bucketName,objectKey,sourceFile,contentType);
     }
 
+    /** 私有对象原地复制，试映副本可以单独删除。 */
+    void copyObject(String bucketName, String sourceKey, String expectedEtag, String targetKey, Duration timeout);
+
     /**
      * 提交所有分片 ETag，完成 Multipart Upload。
      * <p>
@@ -139,6 +142,10 @@ public interface ObjectStorageService {
 
     /** 历史版本使用持久化的桶，不能因部署默认桶变化而读错对象。 */
     StoredObjectMetadata headObject(String bucketName, String objectKey);
+
+    default StoredObjectMetadata headObject(String bucketName, String objectKey, Duration timeout) {
+        return headObject(bucketName, objectKey);
+    }
 
     /**
      * 删除对象。

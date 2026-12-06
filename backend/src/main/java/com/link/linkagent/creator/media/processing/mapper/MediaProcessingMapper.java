@@ -1,6 +1,7 @@
 package com.link.linkagent.creator.media.processing.mapper;
 
 import com.link.linkagent.creator.media.processing.model.MediaProcessingAssetRecord;
+import com.link.linkagent.creator.media.processing.model.MediaProcessingEstimate;
 import com.link.linkagent.creator.media.processing.model.MediaProcessingJobRecord;
 import com.link.linkagent.creator.media.processing.model.MediaProcessingStepRecord;
 import org.apache.ibatis.annotations.Delete;
@@ -159,6 +160,22 @@ public interface MediaProcessingMapper {
             ORDER BY sequence_no ASC, id ASC
             """)
     List<MediaProcessingStepRecord> listSteps(@Param("jobId") String jobId);
+
+    @Select("SELECT EXISTS (SELECT 1 FROM creator_media_processing_step WHERE job_id=#{jobId} AND step_code='PROBE')")
+    boolean hasProbeStep(@Param("jobId") String jobId);
+
+    @Update("""
+            UPDATE creator_media_processing_job
+            SET pricing_version=#{estimate.pricingVersion}, estimated_frame_count=#{estimate.estimatedFrameCount},
+                estimated_visual_input_tokens=#{estimate.estimatedVisualInputTokens},
+                estimated_visual_output_tokens=#{estimate.estimatedVisualOutputTokens},
+                estimated_asr_seconds=#{estimate.estimatedAsrSeconds}, estimated_visual_cost_usd=#{estimate.estimatedVisualCostUsd},
+                estimated_asr_cost_usd=#{estimate.estimatedAsrCostUsd}, estimated_total_cost_usd=#{estimate.estimatedTotalCostUsd}
+            WHERE job_id=#{jobId} AND status='RUNNING' AND lease_owner=#{leaseOwner}
+              AND lease_expires_at > CURRENT_TIMESTAMP AND is_deleted=0
+            """)
+    int applyProbedEstimate(@Param("jobId") String jobId, @Param("leaseOwner") String leaseOwner,
+                            @Param("estimate") MediaProcessingEstimate estimate);
 
     @Select("""
             SELECT id, asset_id, job_id, version_id, asset_type, bucket_name, object_key,

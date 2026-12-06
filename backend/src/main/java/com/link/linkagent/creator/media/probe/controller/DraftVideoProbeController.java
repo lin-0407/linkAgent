@@ -1,10 +1,13 @@
 package com.link.linkagent.creator.media.probe.controller;
 
 import com.link.linkagent.creator.media.probe.service.DraftVideoProbeService;
+import com.link.linkagent.creator.media.storage.PresignedObjectRead;
 import com.link.linkagent.creator.media.upload.model.DraftVideoResponse;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -58,6 +61,14 @@ public class DraftVideoProbeController {
             @Pattern(regexp = SAFE_ID_PATTERN, message = "成片版本ID格式不正确")
             String versionId) {
         return draftVideoProbeService.getDraftVideo(DEFAULT_OWNER_ID, taskId, versionId);
+    }
+
+    @GetMapping("/{versionId}/preview")
+    public ResponseEntity<PresignedObjectRead> previewOriginal(
+            @PathVariable @Pattern(regexp = SAFE_ID_PATTERN) String taskId,
+            @PathVariable @Pattern(regexp = SAFE_ID_PATTERN) String versionId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(draftVideoProbeService.previewOriginal(DEFAULT_OWNER_ID, taskId, versionId));
     }
 
     @PostMapping("/{versionId}:probe")

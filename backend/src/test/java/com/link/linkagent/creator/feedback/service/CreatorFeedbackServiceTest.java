@@ -3,6 +3,8 @@ package com.link.linkagent.creator.feedback.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackClassificationMapper;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackFetchJobMapper;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalyzeRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackDashboardStatRecord;
@@ -100,7 +102,9 @@ class CreatorFeedbackServiceTest {
                 promptService,
                 mediaWorkflowGateService
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         // 四个入口都会让任务进入或准备进入反馈阶段，关闭试映能力时必须统一返回冲突错误。
         assertThatThrownBy(() -> service.saveFeedback(
@@ -175,7 +179,9 @@ class CreatorFeedbackServiceTest {
                         new DraftVideoProbeRecoveryService(mediaProperties, mediaUploadMapper)
                 )
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         assertThatThrownBy(() -> service.saveFeedback(
                 "task-1",
@@ -212,6 +218,7 @@ class CreatorFeedbackServiceTest {
         AtomicReference<CreatorFeedbackReportRecord> savedReport = new AtomicReference<>();
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(task("task-1")));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(task("task-1")));
         when(bilibiliMapper.findBindingByTaskId("task-1"))
                 .thenReturn(Optional.of(boundBinding("BV1xx411c7mD")));
         when(feedbackMapper.findFeedbackByTaskId("task-1")).thenReturn(Optional.of(feedbackRecord));
@@ -241,7 +248,9 @@ class CreatorFeedbackServiceTest {
                 promptService,
                 mediaWorkflowGateService
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         CreatorFeedbackReportResponse response = service.analyze(
                 "task-1",
@@ -277,6 +286,7 @@ class CreatorFeedbackServiceTest {
         AtomicReference<CreatorFeedbackRecord> savedFeedback = new AtomicReference<>();
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(task("task-1")));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(task("task-1")));
         when(bilibiliMapper.findBindingByTaskId("task-1"))
                 .thenReturn(Optional.of(boundBinding("BV1xx411c7mD")));
         when(feedbackMapper.upsertFeedback(any(CreatorFeedbackRecord.class))).thenAnswer(invocation -> {
@@ -298,7 +308,9 @@ class CreatorFeedbackServiceTest {
                 mock(PromptService.class),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         CreatorFeedbackResponse response = service.saveFeedback(
                 "task-1",
@@ -332,7 +344,9 @@ class CreatorFeedbackServiceTest {
                 mock(PromptService.class),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         assertThatThrownBy(() -> service.saveFeedback(
                 "task-1",
@@ -365,7 +379,9 @@ class CreatorFeedbackServiceTest {
                 mock(PromptService.class),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         assertThatThrownBy(() -> service.fetchFeedback(
                 "task-1",
@@ -445,6 +461,7 @@ class CreatorFeedbackServiceTest {
         AtomicReference<CreatorFeedbackReportRecord> report = new AtomicReference<>();
         CreatorTaskRecord taskRecord = task("task-1");
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(taskRecord));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(taskRecord));
         when(bilibiliMapper.findBindingByTaskId("task-1")).thenReturn(Optional.of(boundBinding("BV1xx411c7mD")));
         when(feedbackMapper.findFeedbackByTaskId("task-1")).thenReturn(Optional.of(feedback));
         when(feedbackMapper.upsertReport(any())).thenAnswer(invocation -> {
@@ -462,7 +479,9 @@ class CreatorFeedbackServiceTest {
         CreatorFeedbackService service = new CreatorFeedbackService(taskMapper, bilibiliMapper, feedbackMapper,
                 mock(CreatorReviewInvalidationMapper.class), llm, new ObjectMapper(), TestTransactions.directTemplate(),
                 mock(CreatorFeedbackEvidenceRetrievalService.class), prompts, mock(CreatorMediaWorkflowGateService.class),
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
         return new FeedbackAnalysisFixture(service, feedbackMapper, llm, feedback, taskRecord);
     }
 
@@ -517,14 +536,16 @@ class CreatorFeedbackServiceTest {
                         "完整示例后续篇",
                         "评论高频请求",
                         "补充可运行项目",
-                        "避免重复本期内容"
+                        "避免重复本期内容",
+                        List.of()
                 )),
                 List.of(),
                 List.of(new CreatorFeedbackAnalysisOutput.FeedbackAction(
                         "HIGH",
                         "补充完整示例",
                         "高频反馈",
-                        "降低理解成本"
+                        "降低理解成本",
+                        List.of()
                 ))
         );
     }

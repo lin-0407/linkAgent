@@ -14,6 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -24,6 +26,7 @@ import java.util.UUID;
 @Service
 @ConditionalOnProperty(prefix = "creator.media", name = "enabled", havingValue = "true")
 public class DraftVideoProbeService {
+    private static final Set<String> PREVIEWABLE = Set.of("UPLOADED", "PROBING", "READY_FOR_REVIEW", "PROBE_FAILED");
 
     private final CreatorMediaProperties mediaProperties;
     private final ObjectStorageService objectStorageService;
@@ -79,9 +82,13 @@ public class DraftVideoProbeService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "媒体探测执行失败，请稍后重试");
         }
 
-        if (result.durationMs() > mediaProperties.getMaxDurationMs()) {
+        long maxDuration = mediaProperties.getMaxDurationMs();
+        if (result.durationMs() > maxDuration) {
             markProbeFailed(draft, probeAttemptId, result);
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "视频时长超过30分钟，暂不能进入发布前试映");
+            String limit = maxDuration % 60_000 == 0
+                    ? maxDuration / 60_000 + " 分钟"
+                    : java.math.BigDecimal.valueOf(maxDuration, 3).stripTrailingZeros().toPlainString() + " 秒";
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "视频时长超过 " + limit + "，暂不能进入发布前试映");
         }
 
         updateProbeResult(draft, probeAttemptId, DraftVideoStatus.READY_FOR_REVIEW, result);
@@ -109,6 +116,22 @@ public class DraftVideoProbeService {
         DraftVideoRecord draft = mediaUploadMapper.findDraftVideo(taskId.trim(), ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "当前任务尚未上传成片"));
         return toResponse(recoverStaleProbeIfNecessary(draft));
+    }
+
+    /** 原片已经登记就可以播放，媒体检测和试映仍按原步骤执行。 */
+    public PresignedObjectRead previewOriginal(String ownerId, String taskId, String versionId) {
+        if (mediaUploadMapper.countTaskByOwner(taskId.trim(), ownerId) != 1) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "创作任务不存在");
+        }
+        var draft = requireDraft(ownerId, taskId, versionId);
+        if (draft.mediaDeletedAt() != null || !PREVIEWABLE.contains(draft.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该版本的原片暂不可预览");
+        }
+        try {
+            return objectStorageService.presignBrowserGetObject(draft.bucketName(), draft.objectKey(), Duration.ofMinutes(5));
+        } catch (MediaStorageException exception) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "暂时无法读取原片预览，请重试");
+        }
     }
 
     private DraftVideoRecord requireProbeableDraft(String ownerId, String taskId, String versionId) {

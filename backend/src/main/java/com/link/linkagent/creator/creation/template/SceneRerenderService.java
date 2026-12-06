@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 只重渲一幕：复用已有版本与环境，不重新调用模型。
+ * 只重渲一幕：复用已有版本与环境，不重新写代码。
  *
  * <p>四种模式，区别只在「花不花钱」：
  * <ul>
@@ -24,6 +24,7 @@ import java.util.Map;
  * </ul>
  *
  * <p>AUTO / REBUILD / REGENERATE 都走同一条产物校验与质量门；「只重渲一幕」不代表可以跳过检查。
+ * 注意 REBUILD 不重新生成代码，但审片仍是真实的多模态调用，费用按这一版的实际用量回传，不能说成零。
  * 整片最终质量门仍在整片渲染时执行，这里不会替它下结论。
  */
 @Service
@@ -33,13 +34,25 @@ public class SceneRerenderService {
     private final SceneTemplateGenerator generator;
     private final TemplateRegistry registry;
     private final CreationAgentRunMapper usage;
+    private final TemplateProgressService progress;
+    /** 整片动画链路的按幕费用；测试与旧装配可以为空，此时只显示旧来源。 */
+    private final com.link.linkagent.creator.creation.template.animation.AnimationMapper animation;
 
     public SceneRerenderService(SceneTemplateService templates, SceneTemplateGenerator generator,
-            TemplateRegistry registry, CreationAgentRunMapper usage) {
+            TemplateRegistry registry, CreationAgentRunMapper usage, TemplateProgressService progress) {
+        this(templates, generator, registry, usage, progress, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SceneRerenderService(SceneTemplateService templates, SceneTemplateGenerator generator,
+            TemplateRegistry registry, CreationAgentRunMapper usage, TemplateProgressService progress,
+            com.link.linkagent.creator.creation.template.animation.AnimationMapper animation) {
         this.templates = templates;
         this.generator = generator;
         this.registry = registry;
         this.usage = usage;
+        this.progress = progress;
+        this.animation = animation;
     }
 
     public enum Mode { AUTO, REUSE, REBUILD, REGENERATE }
@@ -59,6 +72,19 @@ public class SceneRerenderService {
     /** effort 只影响「重新生成」这一路；复用与按冻结 HTML 重渲不调用模型。 */
     public Result rerender(String task, String owner, String boardId, String sceneId, String requestedMode,
             String effort) throws Exception {
+        // 重渲同样是一段几分钟没有响应的同步调用，进度要和「补齐缺失幕」看到的一样。
+        progress.start(task, owner, boardId, sceneId);
+        try {
+            return rerenderWithProgress(task, owner, boardId, sceneId, requestedMode, effort);
+        } finally {
+            progress.finish(task, owner, boardId, sceneId);
+        }
+    }
+
+    private Result rerenderWithProgress(String task, String owner, String boardId, String sceneId,
+            String requestedMode, String effort) throws Exception {
+        progress.stage(task, owner, boardId, sceneId, TemplateProgressService.Stage.PREPARE,
+                "比对本幕当前版本能否直接复用");
         Mode mode = parse(requestedMode);
         var preparation = templates.prepare(task, owner, boardId, sceneId);
         var current = current(task, owner, boardId, sceneId, preparation.revision(), preparation.frames());
@@ -82,6 +108,8 @@ public class SceneRerenderService {
                 return reuse(task, owner, sceneId, snapshot,
                         "依赖与渲染器都没有变化，现有片段仍然有效，未重复渲染");
             long started = System.currentTimeMillis();
+            // 不重新写代码，但仍要过质量门与审片：审片是多模态模型调用，费用按这一版实际用量回传。
+            generator.requireBudget(task, owner);
             var outcome = templates.render(preparation, snapshot.getHtml(), 1, started, null, "LOOP", 0, 0);
             if (!outcome.usable())
                 throw new IllegalStateException("重渲未通过检查：" + outcome.feedback());
@@ -89,8 +117,8 @@ public class SceneRerenderService {
             var result = templates.resultOf(task, owner, sceneId,
                     registry.require(task, owner, outcome.template().getTemplateId()), List.of(), outcome.reused());
             return new Result(result.sceneId(), mode.name(), result.templateId(), result.status(), result.bound(),
-                    outcome.reused(), result.videoUrl(), result.expiresAt(), BigDecimal.ZERO, 1,
-                    System.currentTimeMillis() - started, "按冻结 HTML 重渲，未调用模型");
+                    outcome.reused(), result.videoUrl(), result.expiresAt(), result.costCny(), 1,
+                    System.currentTimeMillis() - started, "按冻结 HTML 重渲，未重新生成代码；质量门与审片仍会调用模型");
         }
         return regenerate(task, owner, boardId, sceneId, null, effort);
     }
@@ -163,14 +191,34 @@ public class SceneRerenderService {
             value[4] += row.elapsedMs();
             money.merge(row.sceneId(), row.costCny(), BigDecimal::add);
         }
-        for (SceneUsage row : usage.agentUsage(task, owner)) {
-            // agent 步骤没有 storyboard_id，用模板行里出现过的 scene 过滤，避免串到别的故事板。
-            if (!counters.containsKey(row.sceneId())) continue;
-            var value = counters.get(row.sceneId());
+        List<SceneUsage> runs;
+        try {
+            runs = usage.agentUsage(task, owner, boardId);
+        } catch (RuntimeException error) {
+            // 读不到按幕运行费用不该把整个面板打空：先显示模板行能算出来的部分。
+            runs = List.of();
+        }
+        for (SceneUsage row : runs) {
+            // 只算本故事板登记的运行，避免同名 sceneId 串到别的版本。
+            // 没有模板行的失败运行也在这里：钱已经花了，不能因为没产出就当没发生。
+            var value = counters.computeIfAbsent(row.sceneId(), key -> new long[5]);
             value[1] += row.promptTokens();
             value[2] += row.completionTokens();
             // 耗时不再相加：模板行的 elapsed 已经是整轮墙钟（含渲染），再加一次模型耗时会翻倍。
             money.merge(row.sceneId(), row.costCny(), BigDecimal::add);
+        }
+        // 新链路的钱在 animation_call，模板行被显式排除在预算之外；这里按幕合并，口径与任务余额一致。
+        if (animation != null) {
+            try {
+                for (var row : animation.sceneCosts(task, owner, boardId)) {
+                    var value = counters.computeIfAbsent(row.sceneId(), key -> new long[5]);
+                    value[1] += row.promptTokens();
+                    value[2] += row.completionTokens();
+                    money.merge(row.sceneId(), row.costCny(), BigDecimal::add);
+                }
+            } catch (RuntimeException error) {
+                // 账本读不到不影响已有数字：页面少一行，比整个面板报错好。
+            }
         }
         List<SceneCost> result = new ArrayList<>();
         counters.forEach((sceneId, value) -> result.add(new SceneCost(sceneId, (int) value[0], (int) value[1],

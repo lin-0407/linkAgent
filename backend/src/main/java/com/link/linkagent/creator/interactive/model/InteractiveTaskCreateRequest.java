@@ -16,6 +16,12 @@ public record InteractiveTaskCreateRequest(
         String idea,
 
         @Size(max = 64, message = "视频类型长度不能超过64个字符")
-        String videoType
+        String videoType,
+
+        @Size(max = 128, message = "项目名称长度不能超过128个字符")
+        String taskName
 ) {
+    public InteractiveTaskCreateRequest(String userId, String idea, String videoType) {
+        this(userId, idea, videoType, null);
+    }
 }

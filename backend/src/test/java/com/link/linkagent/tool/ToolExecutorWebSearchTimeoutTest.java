@@ -1,6 +1,6 @@
 package com.link.linkagent.tool;
 
-import com.link.linkagent.core.ToolCall;
+import com.link.linkagent.agent.ToolCall;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

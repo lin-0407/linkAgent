@@ -7,8 +7,8 @@ import com.link.linkagent.creator.report.model.CreatorReportRecord;
 import com.link.linkagent.creator.report.service.CreatorReportService;
 import com.link.linkagent.creator.suggestion.service.PrePublishSuggestionService;
 import com.link.linkagent.creator.task.model.CreatorTaskRecord;
-import com.link.linkagent.util.NumberUtil;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.NumberUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

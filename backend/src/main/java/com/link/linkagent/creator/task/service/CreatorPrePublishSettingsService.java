@@ -4,7 +4,7 @@ import com.link.linkagent.creator.task.mapper.CreatorPrePublishSettingsMapper;
 import com.link.linkagent.creator.task.model.PrePublishSettingsRecord;
 import com.link.linkagent.creator.task.model.PrePublishSettingsResponse;
 import com.link.linkagent.creator.task.model.PrePublishSettingsUpdateRequest;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

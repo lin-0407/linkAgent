@@ -1,6 +1,6 @@
 package com.link.linkagent.llm.usage;
 
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 
 import java.util.UUID;
 

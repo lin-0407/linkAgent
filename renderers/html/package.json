@@ -1,0 +1,13 @@
+{
+  "name": "linkagent-template-renderer",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "把冻结的 HTML 模板渲染成无声片段；只做画面，不做字幕与音轨",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "hyperframes": "0.8.221"
+  }
+}

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
 import com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackClassificationMapper;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackFetchJobMapper;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord;
@@ -32,7 +34,7 @@ class CreatorFeedbackFetchConcurrencyTest {
 
     @Test
     void shouldImportEachConcurrentSameBvRequestsOwnFeedbackAndReturnItsFiles() throws Exception {
-        Path scripts = Files.createDirectories(directory.resolve("scripts"));
+        Path scripts = Files.createDirectories(directory.resolve("integrations/bilibili"));
         Files.writeString(scripts.resolve("bilibili_feedback_fetcher.py"), """
                 import json, sys, time
                 from pathlib import Path
@@ -57,6 +59,11 @@ class CreatorFeedbackFetchConcurrencyTest {
         CreatorTaskMapper taskMapper = mock(CreatorTaskMapper.class);
         CreatorBilibiliMapper bilibiliMapper = mock(CreatorBilibiliMapper.class);
         CreatorFeedbackMapper feedbackMapper = mock(CreatorFeedbackMapper.class);
+        CreatorFeedbackFetchJobMapper fetchJobMapper = mock(CreatorFeedbackFetchJobMapper.class);
+        when(fetchJobMapper.claim(anyString())).thenReturn(1);
+        when(fetchJobMapper.isRunning(anyString())).thenReturn(true);
+        when(fetchJobMapper.beginImport(anyString())).thenReturn(1);
+        when(fetchJobMapper.complete(anyString(), anyString())).thenReturn(1);
         LLMService llm = mock(LLMService.class);
         var inserted = new ConcurrentLinkedQueue<CreatorFeedbackItemRecord>();
         doAnswer(call -> { inserted.add(call.getArgument(0)); return 1; })
@@ -65,6 +72,7 @@ class CreatorFeedbackFetchConcurrencyTest {
             CreatorTaskRecord task = new CreatorTaskRecord();
             task.setTaskId("task-" + marker); task.setUserId("default");
             when(taskMapper.findTaskByTaskId(task.getTaskId())).thenReturn(Optional.of(task));
+            when(taskMapper.lockTaskForDeletion(task.getTaskId())).thenReturn(Optional.of(task));
             TaskVideoBindingRecord binding = new TaskVideoBindingRecord();
             binding.setTaskId(task.getTaskId()); binding.setBvid("BV1234567890"); binding.setBindingStatus("BOUND");
             when(bilibiliMapper.findBindingByTaskId(task.getTaskId())).thenReturn(Optional.of(binding));
@@ -72,7 +80,9 @@ class CreatorFeedbackFetchConcurrencyTest {
         CreatorFeedbackService service = new CreatorFeedbackService(taskMapper, bilibiliMapper, feedbackMapper,
                 mock(CreatorReviewInvalidationMapper.class), llm, new ObjectMapper(), TestTransactions.directTemplate(),
                 mock(CreatorFeedbackEvidenceRetrievalService.class), mock(PromptService.class),
-                mock(CreatorMediaWorkflowGateService.class), mock(CreatorPublishedVideoContextService.class)) {
+                mock(CreatorMediaWorkflowGateService.class), mock(CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                fetchJobMapper) {
             @Override Path resolveProjectRoot() { return directory; }
         };
         var executor = Executors.newFixedThreadPool(2);

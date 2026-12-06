@@ -16,12 +16,11 @@ import com.link.linkagent.creator.task.model.CreatorTaskCreateRequest;
 import com.link.linkagent.creator.task.model.CreatorTaskUpdateRequest;
 import com.link.linkagent.creator.task.model.CreatorTaskResponse;
 import com.link.linkagent.creator.task.service.CreatorTaskService;
-import com.link.linkagent.common.DocumentExtractionService;
-import com.link.linkagent.common.DocumentExtractionService.ExtractedDocument;
+import com.link.linkagent.creator.interactive.service.DocumentExtractionService.ExtractedDocument;
 import com.link.linkagent.llm.LLMService;
 import com.link.linkagent.llm.usage.LlmUsageContext;
-import com.link.linkagent.util.LlmJsonUtil;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.llm.LlmJsonUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,7 +72,7 @@ public class CreatorInteractiveService {
     /** 用户未选择视频类型时的默认分类标签 */
     private static final String DEFAULT_VIDEO_TYPE = "未分类";
     /** 任务名称最大长度（字符数），取自用户想法的缩略版本，用于在任务列表中快速辨识 */
-    private static final int TASK_NAME_MAX_LENGTH = 48;
+    private static final int TASK_NAME_MAX_LENGTH = 36;
     /** 创意卡片名称最大长度（字符数），防止 LLM 输出过长名称破坏列表展示 */
     private static final int OPTION_NAME_MAX_LENGTH = 128;
     /** 任务素材字段最大字符数，超长内容截断并附加提示，防止数据库字段溢出 */
@@ -134,12 +133,13 @@ public class CreatorInteractiveService {
         String userId = normalizeUserId(request.userId());
         String idea = normalizeIdea(request.idea());
         String videoType = normalizeVideoType(request.videoType());
+        String taskName = TextUtil.trimToDefault(request.taskName(), buildTaskName(idea));
 
         // CreatorTask 在创建交互任务时使用 buildIdeaMaterial 填充初始 IDEA 素材，
         // 这里用 null 让 createTask 使用默认值（标题和描述留空，由后续阶段补充）
         CreatorTaskResponse task = creatorTaskService.createTask(new CreatorTaskCreateRequest(
                 userId,
-                buildTaskName(idea),
+                taskName,
                 videoType,
                 null, // 标题草稿：初始为空，后续确认方向卡后回填
                 null, // 简介草稿：初始为空
@@ -1021,11 +1021,15 @@ public class CreatorInteractiveService {
     }
 
     /**
-     * 从用户想法文本生成任务名称。
-     * 折叠多余空白后截断至 {@link #TASK_NAME_MAX_LENGTH} 字符，用于任务列表快速辨识。
+     * 默认名称取想法的首句，后续段落的素材要求和创作说明留在原始想法中。
      */
     private String buildTaskName(String idea) {
-        return TextUtil.abbreviate(TextUtil.collapseWhitespace(idea), TASK_NAME_MAX_LENGTH);
+        String firstLine = idea.lines().map(String::strip).filter(line -> !line.isEmpty()).findFirst()
+                .orElse("未命名创作任务");
+        String subject = firstLine.split("[。！？]|[.!?](?=\\s|$)", 2)[0].strip();
+        String title = TextUtil.collapseWhitespace(subject.isEmpty() ? firstLine : subject);
+        if (title.codePointCount(0, title.length()) <= TASK_NAME_MAX_LENGTH) return title;
+        return title.substring(0, title.offsetByCodePoints(0, TASK_NAME_MAX_LENGTH - 1)).stripTrailing() + "…";
     }
 
     /**
@@ -1058,7 +1062,8 @@ public class CreatorInteractiveService {
                 session.getUnderstandingStatus(),
                 session.getCreateTime(),
                 session.getUpdateTime(),
-                options
+                options,
+                creatorTaskService.getTaskName(session.getTaskId())
         );
     }
 

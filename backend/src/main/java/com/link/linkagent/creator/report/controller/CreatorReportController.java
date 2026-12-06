@@ -4,6 +4,7 @@ import com.link.linkagent.creator.report.model.CreatorReportAnalyzeRequest;
 import com.link.linkagent.creator.report.model.CreatorReportResponse;
 import com.link.linkagent.creator.report.model.CreatorReportHistoryPage;
 import com.link.linkagent.creator.report.service.CreatorReportService;
+import com.link.linkagent.creator.report.job.CreatorReviewJobService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -32,9 +33,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class CreatorReportController {
 
     private final CreatorReportService creatorReportService;
+    private final CreatorReviewJobService reviewJobs;
 
-    public CreatorReportController(CreatorReportService creatorReportService) {
+    public CreatorReportController(CreatorReportService creatorReportService, CreatorReviewJobService reviewJobs) {
         this.creatorReportService = creatorReportService;
+        this.reviewJobs = reviewJobs;
     }
 
     @PostMapping("/analyze")
@@ -45,7 +48,7 @@ public class CreatorReportController {
             String taskId,
 
             @Valid @RequestBody CreatorReportAnalyzeRequest request) {
-        return creatorReportService.analyze(taskId, request);
+        return reviewJobs.analyzeReportNow(taskId, request);
     }
 
     @GetMapping

@@ -1,0 +1,14 @@
+{
+  "label": "LinkAgent 长期记忆回归",
+  "mode": "memory_adapter",
+  "target_url": "http://127.0.0.1:18081",
+  "memory_strategy": "long_term",
+  "metrics": ["longmemeval"],
+  "judge": {"kind": "linkagent"},
+  "repeat": 1,
+  "threshold": 0.8,
+  "timeout_seconds": 180,
+  "job_timeout_seconds": 1800,
+  "isolated_target": false,
+  "allow_model_calls": false
+}

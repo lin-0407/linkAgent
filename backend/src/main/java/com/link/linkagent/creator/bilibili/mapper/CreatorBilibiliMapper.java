@@ -435,6 +435,16 @@ public interface CreatorBilibiliMapper {
             """)
     int freezePublishedSnapshot(@Param("bindingId") String bindingId);
 
+    @Select("""
+            SELECT published_snapshot_json->>'$.title' FROM creator_task_video_binding
+            WHERE binding_id = #{bindingId} AND is_deleted = 0
+                AND JSON_TYPE(published_snapshot_json->'$.title') = 'STRING'
+                AND published_snapshot_json->>'$.bvid' = bvid
+                AND published_snapshot_json->>'$.uid' = bilibili_uid
+                AND published_snapshot_json->>'$.versionId' = published_version_id
+            """)
+    Optional<String> findPublishedSnapshotTitle(@Param("bindingId") String bindingId);
+
     /** 归属核验通过就是历史发布事实，后续同步异常不能把已发布视频重新变成未发布。 */
     @Update("""
             UPDATE creator_draft_video d JOIN creator_task_video_binding b

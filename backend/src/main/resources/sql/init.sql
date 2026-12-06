@@ -347,6 +347,7 @@ CREATE TABLE IF NOT EXISTS creator_llm_feedback_report
     audience_core_concern    TEXT                 DEFAULT NULL COMMENT '观众最集中的真实关注点和互动动机',
     misunderstanding_source_analysis TEXT         DEFAULT NULL COMMENT '误解来源分析列表 JSON',
     feedback_action_plan     TEXT                 DEFAULT NULL COMMENT '评论区回应、内容修正、下一期动作计划列表 JSON',
+    evidence_sources          JSON                 DEFAULT NULL COMMENT '行动建议实际引用的反馈原文快照，按报告内编号存储',
     raw_output               LONGTEXT    NOT NULL COMMENT 'LLM 原始输出，用于失败回放和人工检查',
     parse_status             VARCHAR(32) NOT NULL DEFAULT 'PARSED' COMMENT '解析状态：PARSED=已解析，RAW_ONLY=仅保存原文',
     create_time              DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -395,6 +396,73 @@ CREATE TABLE IF NOT EXISTS creator_feedback_item
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COMMENT = '评论弹幕明细表';
+
+CREATE TABLE IF NOT EXISTS creator_feedback_classification
+(
+    task_id          VARCHAR(64)      NOT NULL PRIMARY KEY COMMENT '任务标识，每个任务只处理当前导入批次',
+    job_id           VARCHAR(64)      NOT NULL COMMENT '本次分类标识，重新导入或重试时更换',
+    status           VARCHAR(16)     NOT NULL COMMENT 'QUEUED=待分类，RUNNING=分类中，COMPLETED=完成，USING_RULES=剩余按规则分类',
+    total_count      INT UNSIGNED    NOT NULL COMMENT '需要模型分类的明细数量',
+    classified_count INT UNSIGNED   NOT NULL DEFAULT 0 COMMENT '已经提交模型分类的数量',
+    last_item_id     BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '最后一次提交的明细主键，重试时继续处理后面的明细',
+    lease_until      DATETIME                 DEFAULT NULL COMMENT '工作进程失联时允许重新分类的时间',
+    update_time      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '状态更新时间',
+    KEY idx_classification_queue (status, update_time),
+    KEY idx_classification_lease (status, lease_until)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COMMENT = '反馈分类进度';
+
+CREATE TABLE IF NOT EXISTS creator_feedback_fetch_job
+(
+    id                   BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '用于确定任务内的受理顺序',
+    job_id               VARCHAR(64)     NOT NULL COMMENT '读取作业标识',
+    task_id              VARCHAR(64)     NOT NULL COMMENT '创作任务标识',
+    request_key          VARCHAR(128)    NOT NULL COMMENT '客户端重试时复用的提交标识',
+    bvid                 VARCHAR(12)     NOT NULL COMMENT '受理时确认的已绑定视频',
+    binding_id           VARCHAR(64)     NOT NULL COMMENT '受理时确认的绑定记录',
+    published_version_id VARCHAR(64)              DEFAULT NULL COMMENT '受理时确认的发布版本，旧绑定可为空',
+    request_json         JSON            NOT NULL COMMENT '受理时的采集范围与输出格式',
+    status               VARCHAR(16)     NOT NULL COMMENT '等待、读取、入库、完成、失败或停止',
+    is_current           TINYINT         NOT NULL DEFAULT 1 COMMENT '是否是项目反馈页当前显示的读取记录',
+    result_json          JSON                     DEFAULT NULL COMMENT '完成时保存数量、文件路径和采集提示',
+    error_message        VARCHAR(600)             DEFAULT NULL COMMENT '失败时展示的原因',
+    lease_until          DATETIME                 DEFAULT NULL COMMENT '运行服务失联后将作业收口的时间',
+    create_time          DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '作业受理时间',
+    finished_at          DATETIME                 DEFAULT NULL COMMENT '作业结束时间',
+    UNIQUE KEY uk_feedback_fetch_job (job_id),
+    UNIQUE KEY uk_feedback_fetch_request (task_id, request_key),
+    KEY idx_feedback_fetch_current (task_id, is_current, id),
+    KEY idx_feedback_fetch_queue (status, id),
+    KEY idx_feedback_fetch_lease (status, lease_until)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COMMENT = 'B站反馈读取作业';
+
+CREATE TABLE IF NOT EXISTS creator_review_job
+(
+    id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY COMMENT '作业受理顺序',
+    job_id            VARCHAR(64)     NOT NULL COMMENT '生成作业标识',
+    task_id           VARCHAR(64)     NOT NULL COMMENT '创作任务标识',
+    stage             VARCHAR(16)     NOT NULL COMMENT 'FEEDBACK=反馈分析，OVERALL=总体复盘',
+    request_key       VARCHAR(128)    NOT NULL COMMENT '同一提交重试时沿用的标识',
+    input_key         VARCHAR(512)    NOT NULL COMMENT '受理时的反馈、发布版本和上游报告标识',
+    input_json        JSON            NOT NULL COMMENT '本次生成的分析要求',
+    status            VARCHAR(16)     NOT NULL COMMENT '等待、生成、完成、失败或来源已过期',
+    is_current        TINYINT         NOT NULL DEFAULT 1 COMMENT '是否为该阶段当前的生成记录',
+    result_report_id  VARCHAR(64)              DEFAULT NULL COMMENT '已提交的报告标识',
+    error_message     VARCHAR(500)             DEFAULT NULL COMMENT '用户可读的失败原因',
+    lease_until       DATETIME                 DEFAULT NULL COMMENT '生成服务失联时收口的时间',
+    create_time       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '受理时间',
+    finished_at       DATETIME                 DEFAULT NULL COMMENT '生成结束时间',
+    UNIQUE KEY uk_review_job (job_id),
+    UNIQUE KEY uk_review_request (task_id, stage, request_key),
+    KEY idx_review_current (task_id, is_current, stage),
+    KEY idx_review_queue (status, id),
+    KEY idx_review_lease (status, lease_until)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COMMENT = '观众反馈与总体复盘生成作业';
 
 -- ------------------------------------------
 -- 10.2 评论弹幕导入指标表
@@ -488,6 +556,7 @@ CREATE TABLE IF NOT EXISTS creator_report
     competitor_comparison      TEXT                  DEFAULT NULL COMMENT '竞品对照结论 JSON',
     controversy_and_misunderstanding TEXT             DEFAULT NULL COMMENT '争议和误解点 JSON',
     next_action_suggestions    TEXT                  DEFAULT NULL COMMENT '下一步动作建议 JSON',
+    evidence_sources           JSON                  DEFAULT NULL COMMENT '行动建议实际引用的反馈原文快照，随复盘历史保留',
     creator_preference_insight TEXT                   DEFAULT NULL COMMENT '创作者偏好洞察 JSON',
     overall_conclusion         TEXT                  DEFAULT NULL COMMENT '复盘总判断',
     raw_output                 LONGTEXT     NOT NULL COMMENT 'LLM 原始输出，用于失败回放和人工检查',
@@ -501,6 +570,16 @@ CREATE TABLE IF NOT EXISTS creator_report
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COMMENT = '创作复盘报告表';
+
+SET @feedback_source_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_llm_feedback_report' AND COLUMN_NAME='evidence_sources')=0, 'ALTER TABLE creator_llm_feedback_report ADD COLUMN evidence_sources JSON DEFAULT NULL COMMENT ''行动建议实际引用的反馈原文快照''', 'SELECT 1');
+PREPARE feedback_source_stmt FROM @feedback_source_ddl;
+EXECUTE feedback_source_stmt;
+DEALLOCATE PREPARE feedback_source_stmt;
+
+SET @report_source_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_report' AND COLUMN_NAME='evidence_sources')=0, 'ALTER TABLE creator_report ADD COLUMN evidence_sources JSON DEFAULT NULL COMMENT ''行动建议实际引用的反馈原文快照''', 'SELECT 1');
+PREPARE report_source_stmt FROM @report_source_ddl;
+EXECUTE report_source_stmt;
+DEALLOCATE PREPARE report_source_stmt;
 
 -- 每次成功生成的复盘独立保存，前置材料变化只使最新报告失效，不删除历史。
 CREATE TABLE IF NOT EXISTS creator_report_history
@@ -1678,13 +1757,14 @@ SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TA
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='subtitle_size')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN subtitle_size INT NOT NULL DEFAULT 30 COMMENT ''字幕字号（渲染设置），不进简报版本''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
-SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_run' AND COLUMN_NAME='quality_json')=0, 'ALTER TABLE creator_creation_run ADD COLUMN quality_json LONGTEXT DEFAULT NULL COMMENT ''成片质量门结论（渲染现场判定），旧执行没有这一段''', 'SELECT 1');
+-- 建表在脚本后段：全新库先跳过补列，已有库才需要它。不加这层判断，整个脚本会在建表前中断。
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_run')=0, 'SELECT 1', IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_run' AND COLUMN_NAME='quality_json')=0, 'ALTER TABLE creator_creation_run ADD COLUMN quality_json LONGTEXT DEFAULT NULL COMMENT ''成片质量门结论（渲染现场判定），旧执行没有这一段''', 'SELECT 1'));
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_style')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_style VARCHAR(32) NOT NULL DEFAULT ''free'' COMMENT ''画面风格预设；free = 不套固定皮肤''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_workspace' AND COLUMN_NAME='visual_style_prompt')=0, 'ALTER TABLE creator_creation_workspace ADD COLUMN visual_style_prompt VARCHAR(500) DEFAULT NULL COMMENT ''风格自定义补充提示，与预设叠加''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
-SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_execution' AND COLUMN_NAME='hidden')=0, 'ALTER TABLE creator_creation_execution ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0 COMMENT ''作者删除后从列表隐藏，产物已回收但费用与台账保留''', 'SELECT 1');
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_execution')=0, 'SELECT 1', IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_execution' AND COLUMN_NAME='hidden')=0, 'ALTER TABLE creator_creation_execution ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0 COMMENT ''作者删除后从列表隐藏，产物已回收但费用与台账保留''', 'SELECT 1'));
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 
 CREATE TABLE IF NOT EXISTS creator_creation_approval
@@ -1862,7 +1942,7 @@ CREATE TABLE IF NOT EXISTS creator_draft_video
     audio_codec         VARCHAR(64)            DEFAULT NULL COMMENT '音频编码名称，无音轨时为空',
     has_audio           TINYINT                DEFAULT NULL COMMENT '是否存在音轨：1=存在，0=不存在，未探测时为空',
     probe_attempt_id    VARCHAR(64)            DEFAULT NULL COMMENT '当前媒体探测领取标识；防止超时恢复后的旧请求覆盖新探测结果',
-    status              VARCHAR(32)   NOT NULL DEFAULT 'UPLOADING' COMMENT '成片状态：UPLOADING=上传中，UPLOADED=已上传待探测，PROBING=探测中，READY_FOR_REVIEW=探测通过，PROBE_FAILED=探测失败，UPLOAD_FAILED=上传失败，UPLOAD_ABORTED=已取消',
+    status              VARCHAR(32)   NOT NULL DEFAULT 'UPLOADING' COMMENT '成片状态，含分片上传、媒体探测和初稿复制待登记及回收状态',
     current_review_id   VARCHAR(64)            DEFAULT NULL COMMENT '当前发布前试映任务ID，P0-3 创建任务后写入',
     published_flag      TINYINT       NOT NULL DEFAULT 0 COMMENT '用户是否确认已发布：1=已发布，0=未发布',
     published_at        DATETIME               DEFAULT NULL COMMENT '用户确认发布时间',
@@ -2179,6 +2259,7 @@ CREATE TABLE IF NOT EXISTS creator_creation_agent_run
     subject_type        VARCHAR(32)  NOT NULL COMMENT 'TEMPLATE / STORYBOARD / SCENE_RERENDER',
     subject_id          VARCHAR(128) NOT NULL COMMENT '被处理的对象：模板、准备运行或场景',
     scene_id            VARCHAR(64)  DEFAULT NULL COMMENT '单幕任务的目标场景',
+    storyboard_id       VARCHAR(64)  DEFAULT NULL COMMENT '单幕生成所属故事板；按幕费用据此归属，没有产物失败也不丢费用',
     status              VARCHAR(24)  NOT NULL COMMENT 'RUNNING / COMPLETED / BUDGET_EXCEEDED / FAILED / CANCELLED',
     mode                VARCHAR(16)  NOT NULL COMMENT 'AGENT / LOOP',
     round_count         INT          NOT NULL DEFAULT 0 COMMENT '已执行的决策轮次',
@@ -2193,6 +2274,12 @@ CREATE TABLE IF NOT EXISTS creator_creation_agent_run
     UNIQUE KEY uk_creation_agent_subject (subject_type, subject_id),
     KEY idx_creation_agent_task (task_id, owner_id, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='创作 Agent 运行、预算与可续跑状态';
+
+-- 旧库补列：单幕生成的运行要能直接归到故事板，否则失败且没有产物时这笔钱无法按幕追溯。
+SET @agent_board_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND COLUMN_NAME='storyboard_id')=0, 'ALTER TABLE creator_creation_agent_run ADD COLUMN storyboard_id VARCHAR(64) DEFAULT NULL COMMENT ''单幕生成所属故事板；按幕费用据此归属，没有产物失败也不丢费用''', 'SELECT 1');
+PREPARE agent_board_stmt FROM @agent_board_ddl;
+EXECUTE agent_board_stmt;
+DEALLOCATE PREPARE agent_board_stmt;
 
 CREATE TABLE IF NOT EXISTS creator_creation_agent_step
 (
@@ -2240,6 +2327,147 @@ CREATE TABLE IF NOT EXISTS creator_creation_storyboard_draft
 SET @creation_ddl = IF((SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND COLUMN_NAME='subject_id')=64, 'ALTER TABLE creator_creation_agent_run MODIFY subject_id VARCHAR(128) NOT NULL', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 SET @creation_ddl = IF((SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_step' AND COLUMN_NAME='subject_id')=64, 'ALTER TABLE creator_creation_agent_step MODIFY subject_id VARCHAR(128) NOT NULL', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+
+-- ------------------------------------------------------------
+-- 整片动画会话：一个视频任务一条会话，所有动画幕共用同一份持久历史与代码版本。
+-- 同一会话任意时刻最多一个活动运行；写入权由租约保护，租约过期只代表可以接管本地状态，
+-- 不代表远程模型调用失败，因此不允许据此重发。
+CREATE TABLE IF NOT EXISTS creator_creation_animation_session
+(
+    session_id          VARCHAR(64)  NOT NULL PRIMARY KEY COMMENT '整片动画逻辑会话，唯一键为任务加归属',
+    task_id             VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id            VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    protocol_version    VARCHAR(16)  NOT NULL COMMENT '工具协议版本，部署升级不自动覆盖已有会话',
+    bundle_version      VARCHAR(32)  NOT NULL COMMENT '技能与组件资源包版本',
+    input_epoch         BIGINT       NOT NULL DEFAULT 1 COMMENT '整片输入快照代次，输入变化时递增',
+    context_epoch       BIGINT       NOT NULL DEFAULT 1 COMMENT '上下文窗口代次，仅在上下文整理时递增',
+    input_snapshot_json LONGTEXT     NOT NULL COMMENT '冻结的整片目标、分镜、时间码与产物目录摘要',
+    visual_bible_json   LONGTEXT     DEFAULT NULL COMMENT '已选视觉规范与公共组件版本',
+    model_fingerprint   VARCHAR(128) NOT NULL COMMENT '模型配置指纹，不含密钥',
+    last_message_seq    BIGINT       NOT NULL DEFAULT 0 COMMENT '已追加的消息序号，追加时在短事务内推进',
+    row_version         BIGINT       NOT NULL DEFAULT 0 COMMENT 'CAS 版本号',
+    active_run_id       VARCHAR(64)  DEFAULT NULL COMMENT '当前占用写入权的运行',
+    lease_owner         VARCHAR(64)  DEFAULT NULL COMMENT '写入权持有者标识',
+    lease_generation    BIGINT       NOT NULL DEFAULT 0 COMMENT '写入权代次，每次获取递增',
+    lease_expires_at    DATETIME(6)  DEFAULT NULL COMMENT '写入权到期时间',
+    create_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    update_time         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+    UNIQUE KEY uk_animation_session_task (task_id, owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='整片动画的持久逻辑会话';
+
+-- 消息是真正可回放的原文：assistant 的完整正文、服务端真实工具结果都按固定序列化追加。
+-- 业务完整历史不因上下文整理删除；只有上下文整理时追加 CHECKPOINT 事件。
+CREATE TABLE IF NOT EXISTS creator_creation_animation_message
+(
+    session_id      VARCHAR(64) NOT NULL COMMENT '所属会话',
+    seq             BIGINT      NOT NULL COMMENT '会话内追加序号，从 1 开始',
+    run_id          VARCHAR(64) DEFAULT NULL COMMENT '产生该消息的运行',
+    input_epoch     BIGINT      NOT NULL COMMENT '写入时的输入快照代次',
+    context_epoch   BIGINT      NOT NULL COMMENT '写入时的上下文窗口代次',
+    scene_id        VARCHAR(64) DEFAULT NULL COMMENT '相关场景；共享动作（接缝、资源）为空',
+    role            VARCHAR(16) NOT NULL COMMENT 'system / user / assistant',
+    event_type      VARCHAR(24) NOT NULL COMMENT 'INPUT / ASSISTANT_ACTION / TOOL_RESULT / INPUT_CHANGED / CONTEXT_CHECKPOINT / STAGE',
+    content         LONGTEXT    NOT NULL COMMENT '原样回放的消息正文，禁止改写成摘要',
+    call_id         VARCHAR(64) DEFAULT NULL COMMENT '对应的物理模型调用',
+    action_id       VARCHAR(64) DEFAULT NULL COMMENT '对应的本地工具执行标识',
+    content_hash    CHAR(64)    NOT NULL COMMENT '正文摘要，用于校验回放一致性',
+    create_time     DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '追加时间',
+    PRIMARY KEY (session_id, seq),
+    UNIQUE KEY uk_animation_message_action (session_id, action_id, event_type),
+    KEY idx_animation_message_run (run_id, seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='整片动画会话的可回放消息历史';
+
+-- 代码版本：每次有效写入保存完整源码快照，base 版本永远不可变。
+-- 草稿不等于正式模板；只有走正式登记流程才有 template_id 与可绑定状态。
+CREATE TABLE IF NOT EXISTS creator_creation_animation_revision
+(
+    revision_id          VARCHAR(64)  NOT NULL PRIMARY KEY COMMENT '不可变的源代码草稿版本',
+    session_id           VARCHAR(64)  NOT NULL COMMENT '所属会话',
+    run_id               VARCHAR(64)  DEFAULT NULL COMMENT '产生该版本的运行',
+    task_id              VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id             VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    board_id             VARCHAR(64)  NOT NULL COMMENT '所属故事板版本',
+    input_epoch          BIGINT       NOT NULL COMMENT '写入时的输入快照代次',
+    scene_id             VARCHAR(64)  NOT NULL COMMENT '目标场景',
+    parent_revision_id   VARCHAR(64)  DEFAULT NULL COMMENT '被修改的基准版本',
+    source_html          LONGTEXT     NOT NULL COMMENT '完整源码快照，不只保存 diff',
+    source_hash          CHAR(64)     NOT NULL COMMENT '源码摘要，补丁与报告都以它为基准',
+    source_format        VARCHAR(24)  NOT NULL COMMENT 'AUTHORING_HTML / LEGACY_NORMALIZED_HTML',
+    contract_hash        CHAR(64)     NOT NULL COMMENT '生成时的契约摘要',
+    renderer_version     VARCHAR(64)  DEFAULT NULL COMMENT '生成时的侧车版本',
+    kit_hash             CHAR(64)     DEFAULT NULL COMMENT '生成时的依赖摘要',
+    bundle_version       VARCHAR(32)  DEFAULT NULL COMMENT '生成时的技能组件版本',
+    visual_events_json   LONGTEXT     DEFAULT NULL COMMENT '作者声明的视觉事件，用于按旁白抽帧',
+    created_by_action_id VARCHAR(64)  NOT NULL COMMENT '创建该版本的本地动作标识，重放不会产生第二版',
+    check_json           LONGTEXT     DEFAULT NULL COMMENT '与该源码摘要绑定的结构化检查报告',
+    check_source_hash    CHAR(64)     DEFAULT NULL COMMENT '检查报告对应的源码摘要',
+    preview_manifest_json LONGTEXT    DEFAULT NULL COMMENT '抽帧计划与产物引用',
+    vision_report_json   LONGTEXT     DEFAULT NULL COMMENT '审片结论，绑定源码摘要与采样计划',
+    linked_template_id   VARCHAR(64)  DEFAULT NULL COMMENT '正式登记后的模板版本',
+    create_time          DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    UNIQUE KEY uk_animation_revision_action (session_id, created_by_action_id),
+    KEY idx_animation_revision_scene (session_id, scene_id, create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='整片动画的源码草稿版本与检查报告';
+
+-- 每次物理模型请求的费用事实。文本生成、资源决策、视觉审片、接缝审片都走这一张表。
+-- 本地工具执行不是付费调用，不能记进来；运行与步骤上的金额只是派生展示。
+CREATE TABLE IF NOT EXISTS creator_creation_animation_call
+(
+    call_id                 VARCHAR(64)  NOT NULL PRIMARY KEY COMMENT '一次物理供应商调用',
+    session_id              VARCHAR(64)  NOT NULL COMMENT '所属会话',
+    run_id                  VARCHAR(64)  NOT NULL COMMENT '所属运行',
+    task_id                 VARCHAR(64)  NOT NULL COMMENT '所属创作任务',
+    owner_id                VARCHAR(64)  NOT NULL COMMENT '媒体归属',
+    board_id                VARCHAR(64)  NOT NULL COMMENT '所属故事板',
+    scene_id                VARCHAR(64)  DEFAULT NULL COMMENT '目标场景；共享检查为空',
+    kind                    VARCHAR(24)  NOT NULL COMMENT 'RESOURCE_DECISION / AUTHOR / REPAIR / VISION / SEAM_REVIEW',
+    turn_no                 INT          NOT NULL COMMENT '运行内调用序号，同一逻辑调用重放沿用原序号',
+    attempt_no              INT          NOT NULL DEFAULT 0 COMMENT '该阶段的第几次尝试',
+    request_hash            CHAR(64)     NOT NULL COMMENT '请求正文摘要，用于识别重复逻辑调用',
+    input_message_end_seq   BIGINT       NOT NULL DEFAULT 0 COMMENT '请求包含到的会话消息序号',
+    model_fingerprint       VARCHAR(128) NOT NULL COMMENT '模型配置指纹',
+    model_name              VARCHAR(128) NOT NULL COMMENT '实际发送的模型名',
+    effort                  VARCHAR(16)  DEFAULT NULL COMMENT '本次实际发送的思考档位',
+    max_output_tokens       INT          NOT NULL COMMENT '本次发送的输出上限',
+    price_snapshot_json     LONGTEXT     NOT NULL COMMENT '冻结的价格与折算率',
+    status                  VARCHAR(16)  NOT NULL COMMENT 'RESERVED / SENT / SETTLED / RELEASED / UNKNOWN',
+    result_code             VARCHAR(64)  DEFAULT NULL COMMENT '受控结果码',
+    finish_reason           VARCHAR(32)  DEFAULT NULL COMMENT '供应商结束原因',
+    provider_request_id     VARCHAR(128) DEFAULT NULL COMMENT '供应商请求标识，可空',
+    elapsed_ms              BIGINT       DEFAULT NULL COMMENT '本次墙钟耗时',
+    input_tokens            INT          DEFAULT NULL COMMENT '输入 token；缺失保持为空，不填 0',
+    cache_hit_tokens        INT          DEFAULT NULL COMMENT '命中前缀缓存的输入 token',
+    cache_miss_tokens       INT          DEFAULT NULL COMMENT '未命中的输入 token',
+    completion_tokens       INT          DEFAULT NULL COMMENT '输出 token，含思考',
+    reasoning_tokens        INT          DEFAULT NULL COMMENT '思考 token',
+    visible_tokens          INT          DEFAULT NULL COMMENT '正文 token；无法区分时为空',
+    reserved_cny            DECIMAL(18,6) NOT NULL DEFAULT 0 COMMENT '发送前预留金额',
+    settled_cny             DECIMAL(18,6) DEFAULT NULL COMMENT '结算金额，按真实用量计算',
+    settlement_kind         VARCHAR(24)  DEFAULT NULL COMMENT 'ACTUAL / ESTIMATED / RELEASED / UNKNOWN',
+    sent_at                 DATETIME(6)  DEFAULT NULL COMMENT '外发时间',
+    completed_at            DATETIME(6)  DEFAULT NULL COMMENT '拿到结果或判定未知的时间',
+    create_time             DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间',
+    update_time             DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
+    UNIQUE KEY uk_animation_call_turn (run_id, turn_no, kind),
+    KEY idx_animation_call_run (run_id, status),
+    KEY idx_animation_call_session (session_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='整片动画每次物理模型请求的费用事实';
+
+-- 运行表补列：一次动画运行需要独立的 session 与请求幂等键。
+-- 旧类型的行这两列为空，唯一键对 NULL 不生效，因此旧行为不受影响。
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND COLUMN_NAME='session_id')=0, 'ALTER TABLE creator_creation_agent_run ADD COLUMN session_id VARCHAR(64) DEFAULT NULL COMMENT ''整片动画会话；旧类型为空''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND COLUMN_NAME='request_id')=0, 'ALTER TABLE creator_creation_agent_run ADD COLUMN request_id VARCHAR(96) DEFAULT NULL COMMENT ''一次用户点击的幂等键''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND COLUMN_NAME='request_hash')=0, 'ALTER TABLE creator_creation_agent_run ADD COLUMN request_hash CHAR(64) DEFAULT NULL COMMENT ''请求内容摘要，同键不同内容按冲突处理''', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_agent_run' AND INDEX_NAME='uk_animation_run_request')=0, 'ALTER TABLE creator_creation_agent_run ADD UNIQUE KEY uk_animation_run_request (task_id, owner_id, request_id)', 'SELECT 1');
+PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
+
+-- 模板费用来源标记：新动画链路的钱记在 animation_call，模板行只做派生展示。
+-- 靠日期或生成方式猜来源会把同一笔钱算两次，所以显式落列。
+SET @creation_ddl = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='creator_creation_template' AND COLUMN_NAME='accounting_source')=0, 'ALTER TABLE creator_creation_template ADD COLUMN accounting_source VARCHAR(24) NOT NULL DEFAULT ''LEGACY'' COMMENT ''费用来源：LEGACY 记在模板行 / ANIMATION_CALL 记在动画调用账本''', 'SELECT 1');
 PREPARE creation_stmt FROM @creation_ddl; EXECUTE creation_stmt; DEALLOCATE PREPARE creation_stmt;
 
 CREATE TABLE IF NOT EXISTS creator_media_upload

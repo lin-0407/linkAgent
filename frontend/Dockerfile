@@ -16,7 +16,7 @@ RUN npm run build-only
 # 静态站点用 Nginx 承载，既能直接服务 SPA，又能顺手把 /api 转发给后端。
 FROM nginx:1.27-alpine
 
-COPY deploy/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 80

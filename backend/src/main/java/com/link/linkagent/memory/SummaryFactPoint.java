@@ -1,6 +1,6 @@
 package com.link.linkagent.memory;
 
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 
 /**
  * 摘要压缩时抽取出的单个事实点（设计文档 B2 / D5）。

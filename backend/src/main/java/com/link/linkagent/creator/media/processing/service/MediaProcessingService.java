@@ -25,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,6 +39,8 @@ public class MediaProcessingService {
 
     private static final String COST_NOTICE = "按当前配置估算，仅供选择处理档位，不代表供应商最终账单";
 
+    static final String PROBE = "PROBE";
+    private static final StepDefinition PROBE_STEP = new StepDefinition(PROBE, "检测成片信息", 0);
     private static final List<StepDefinition> STEPS = List.of(
             new StepDefinition("DOWNLOAD", "下载原片", 1),
             new StepDefinition("PREVIEW", "生成分析预览", 2),
@@ -113,23 +116,39 @@ public class MediaProcessingService {
                                                 String versionId,
                                                 MediaProcessingOptionsRequest options,
                                                 InternalMediaAcceptance acceptance) {
+        return queueJob(ownerId, taskId, versionId, options, acceptance, false);
+    }
+
+    @Transactional
+    public MediaProcessingJobResponse prepare(String ownerId, String taskId, String versionId,
+                                             MediaProcessingOptionsRequest options) {
+        return queueJob(ownerId, taskId, versionId, options, null, true);
+    }
+
+    private MediaProcessingJobResponse queueJob(String ownerId, String taskId, String versionId,
+                                                MediaProcessingOptionsRequest options,
+                                                InternalMediaAcceptance acceptance, boolean prepare) {
         validateEnabledConfiguration();
         mediaUploadMapper.lockMediaTask(taskId, ownerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "创作任务不存在"));
         processingMapper.lockDraftVersion(taskId, ownerId, versionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "成片记录不存在"));
         ensureInternalAcceptance(taskId, ownerId, versionId, acceptance);
-        DraftVideoRecord draft = requireReadyDraft(ownerId, taskId, versionId);
+        DraftVideoRecord draft = requireDraft(ownerId, taskId, versionId);
+        if (prepare) requirePreparableDraft(draft);
+        else requireReadyDraft(draft);
         MediaProcessingJobRecord current = processingMapper.findCurrentJob(taskId, ownerId, versionId)
                 .orElse(null);
-        if (current != null && shouldReuse(current, options)) {
+        // 准备入口复用已登记的处理任务；调整设置仍由普通处理入口显式受理。
+        if (current != null && (prepare || shouldReuse(current, options))) {
             return toResponse(current);
         }
         if (current != null && ("QUEUED".equals(current.status()) || "RUNNING".equals(current.status()))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前成片已有预处理任务，请等待完成后再调整方案");
         }
 
-        MediaProcessingEstimate estimate = costEstimator.estimate(
+        boolean probeFirst = prepare && !DraftVideoStatus.READY_FOR_REVIEW.name().equals(draft.status());
+        MediaProcessingEstimate estimate = probeFirst ? pendingEstimate() : costEstimator.estimate(
                 draft.durationMs(),
                 Boolean.TRUE.equals(draft.hasAudio()),
                 options
@@ -172,28 +191,25 @@ public class MediaProcessingService {
         }
         // 新预处理结果会替换旧素材基础，旧试映不得继续作为当前发布门禁依据。
         processingMapper.clearCurrentReview(taskId, ownerId, versionId);
+        if (probeFirst) insertStep(jobId, PROBE_STEP);
         for (StepDefinition definition : STEPS) {
-            MediaProcessingStepRecord step = new MediaProcessingStepRecord(
-                    null,
-                    UUID.randomUUID().toString(),
-                    jobId,
-                    definition.code(),
-                    definition.name(),
-                    definition.sequenceNo(),
-                    "PENDING",
-                    0,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null
-            );
-            if (processingMapper.insertStep(step) != 1) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "创建媒体预处理步骤失败");
-            }
+            insertStep(jobId, definition);
         }
         return getJob(ownerId, taskId, versionId, jobId);
+    }
+
+    private MediaProcessingEstimate pendingEstimate() {
+        // 探测前的时长与音轨未知。预留零值，检测完成后由持有租约的 Worker 填写估算。
+        return new MediaProcessingEstimate(mediaProperties.getProcessing().getPricingVersion(), 0, 0, 0, 0, 0, 0,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, COST_NOTICE);
+    }
+
+    private void insertStep(String jobId, StepDefinition definition) {
+        var step = new MediaProcessingStepRecord(null, UUID.randomUUID().toString(), jobId, definition.code(),
+                definition.name(), definition.sequenceNo(), "PENDING", 0, null, null, null, null, null, null);
+        if (processingMapper.insertStep(step) != 1) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "创建媒体预处理步骤失败");
+        }
     }
 
     public MediaProcessingJobResponse getCurrentJob(String ownerId, String taskId, String versionId) {
@@ -214,17 +230,23 @@ public class MediaProcessingService {
         processingMapper.lockDraftVersion(taskId, ownerId, versionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "成片记录不存在"));
         ensureNoCreationRun(taskId, ownerId);
-        requireReadyDraft(ownerId, taskId, versionId);
+        validateEnabledConfiguration();
+        DraftVideoRecord draft = requireDraft(ownerId, taskId, versionId);
+        requireMediaPresent(draft);
         MediaProcessingJobRecord job = requireJob(ownerId, taskId, versionId, jobId);
+        if (processingMapper.hasProbeStep(jobId)) {
+            requirePreparableDraft(draft);
+            var current = processingMapper.findCurrentJob(taskId, ownerId, versionId);
+            if (current.isEmpty() || !jobId.equals(current.get().jobId()))
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "当前版本已选择其他媒体处理任务");
+        } else requireReadyDraft(draft);
         if (!"FAILED".equals(job.status())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只有失败的媒体预处理任务可以重试");
         }
         if (processingMapper.retryJob(taskId, ownerId, versionId, jobId) != 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "媒体预处理任务状态已变化，请刷新后重试");
         }
-        for (StepDefinition definition : STEPS) {
-            processingMapper.updateStep(jobId, definition.code(), "PENDING", 0, null, null);
-        }
+        processingMapper.resetSteps(jobId);
         return getJob(ownerId, taskId, versionId, jobId);
     }
 
@@ -261,16 +283,33 @@ public class MediaProcessingService {
     private DraftVideoRecord requireReadyDraft(String ownerId, String taskId, String versionId) {
         validateEnabledConfiguration();
         DraftVideoRecord draft = requireDraft(ownerId, taskId, versionId);
-        if (draft.mediaDeletedAt() != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "媒体文件已删除，不能重新生成预览和关键画面");
-        }
+        requireReadyDraft(draft);
+        return draft;
+    }
+
+    private void requireReadyDraft(DraftVideoRecord draft) {
+        requireMediaPresent(draft);
         if (!DraftVideoStatus.READY_FOR_REVIEW.name().equals(draft.status())
                 || draft.durationMs() == null
                 || draft.width() == null
                 || draft.height() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "成片必须先通过媒体探测才能开始预处理");
         }
-        return draft;
+    }
+
+    private void requirePreparableDraft(DraftVideoRecord draft) {
+        requireMediaPresent(draft);
+        switch (draft.status()) {
+            case "READY_FOR_REVIEW" -> requireReadyDraft(draft);
+            case "UPLOADED", "PROBING", "PROBE_FAILED" -> { }
+            default -> throw new ResponseStatusException(HttpStatus.CONFLICT, "请先完成成片上传");
+        }
+    }
+
+    private void requireMediaPresent(DraftVideoRecord draft) {
+        if (draft.mediaDeletedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "媒体文件已删除，不能重新生成预览和关键画面");
+        }
     }
 
     private DraftVideoRecord requireDraft(String ownerId, String taskId, String versionId) {

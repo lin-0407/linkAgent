@@ -2,11 +2,11 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import App from './App.vue'
-import router from './router'
-import './styles/theme.css'
-import './styles/workbench.css'
-import './styles/creator-studio.css'
-import './styles/settings.css'
+import router from './app/router'
+import './app/styles/theme.css'
+import './app/styles/workbench.css'
+import './features/creator/styles/creator-studio.css'
+import './features/settings/styles/settings.css'
 
 const app = createApp(App)
 

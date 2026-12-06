@@ -10,7 +10,7 @@ package com.link.linkagent.knowledge.model;
  *   <li>{@link #HYDE}：LLM 生成 1 段假设的优质案例描述，以「假设文档」的语义去检索；</li>
  *   <li>{@link #MULTI_QUERY}：LLM 扩成多条不同角度查询，多路召回后去重合并。</li>
  * </ul>
- * 仅作用于向量检索路径；SQL 兜底始终用原始 query（见 docs/develop/阶段5.2-高级检索链路 §11.1）。
+ * 仅作用于向量检索路径；SQL 兜底始终用原始 query。
  */
 public enum QueryEnhanceStrategy {
     NONE,

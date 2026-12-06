@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>记忆评测 · LinkAgent × DeepEval</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-mark">L<span>↗</span></span><span>LinkAgent<small>本地评测工作台</small></span></a>
+    <div class="workspace-label">记忆评测 · 四步完成</div>
+    <nav aria-label="主导航">
+      <button class="nav-item active" data-page="datasets"><span>1</span> 选择数据 <i id="dataset-count">0</i></button>
+      <button class="nav-item" data-page="run"><span>2</span> 连接与配置</button>
+      <button class="nav-item" data-page="results"><span>3</span> 运行进度 <i id="run-count">0</i></button>
+      <button class="nav-item" data-page="compare"><span>4</span> 报告与回归</button>
+    </nav>
+    <div class="sidebar-note"><span class="tiny-dot"></span> 数据与结果保存在本机<small id="framework-version">正在检查 DeepEval…</small></div>
+  </aside>
+  <div class="main-shell">
+    <header class="topbar"><span>记忆评测 <span class="slash">/</span> <strong id="breadcrumb">1 选择数据</strong></span><span class="local-badge"><span class="tiny-dot"></span> 仅本机保存</span></header>
+    <main>
+      <section id="page-datasets" class="page">
+        <div class="page-heading"><div><h1>1. 选择评测数据</h1><p class="subtitle">现成题目已备好。先用固定 10 题检查连通，再决定是否跑全量。</p></div></div>
+        <div class="benchmark-card" aria-live="polite">
+          <div class="benchmark-heading"><div><h2>LongMemEval · 官方 500 题</h2></div><span class="tag neutral" id="benchmark-status">正在检查</span></div>
+          <p id="benchmark-message">启动时自动载入官方数据，无需手动编题或下载文件。</p>
+          <p class="benchmark-note" id="benchmark-variant-note">Oracle 版只保留包含答案证据的会话，用于先检查记忆正确性；它不等同包含大量无关历史的 S / M 长对话版。</p>
+          <div class="benchmark-footer"><div><a id="benchmark-source" href="https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned" target="_blank" rel="noreferrer">官方数据来源 ↗</a><span>先选题，不调用模型。10 题仅检查连通，不代表官方全量成绩。</span></div><div class="button-row"><button class="button small" id="load-benchmark" disabled>正在载入…</button><button class="button primary" id="use-quickstart" disabled>用前 10 题检查连通 →</button></div></div>
+        </div>
+        <div class="selection-bar panel"><div><strong id="selected-dataset-name">尚未选择数据</strong><span id="selected-dataset-version">选择后会显示固定的数据版本</span></div><button class="button" id="use-selected" disabled>用所选数据继续 →</button></div>
+        <div class="dataset-layout">
+          <div class="panel dataset-list-panel"><div class="panel-heading"><h2>数据集</h2><span id="dataset-list-hint" class="muted">0 份快照</span></div><div id="dataset-list"></div></div>
+          <div class="panel editor-panel">
+            <div class="panel-heading"><div><h2 id="editor-title">预览题目</h2><span class="muted" id="editor-hash">每次保存都会产生一份新快照</span></div><button class="button small" id="export-dataset">导出数据</button></div>
+            <div class="editor-tabs"><button class="selected" data-editor="preview">逐条预览</button><button data-editor="source">JSON 编辑</button></div>
+            <div id="case-preview" class="case-preview empty"><div class="empty-icon">▤</div><h3>官方数据载入后会显示在这里</h3><p>启动时自动准备 LongMemEval；也可从左侧选择已有数据集。</p></div>
+            <textarea id="dataset-source" class="code-editor hidden" spellcheck="false" aria-label="数据集 JSON"></textarea>
+            <div class="editor-footer"><span class="muted" id="editor-status">尚未选择数据</span><div class="button-row" id="dataset-edit-controls"><select id="dataset-review" aria-label="数据审阅状态"><option value="draft">草案</option><option value="approved">已审阅</option></select><button class="button primary" id="save-dataset">保存新快照</button></div></div>
+          </div>
+        </div>
+        <details class="panel advanced-panel data-tools"><summary>自建数据、导入回答与工具样例</summary><p class="field-hint">官方题目不需要手动添加。这里用于导入已有回答，或补充项目自己的测试场景。</p><div class="button-row"><button class="button small" id="new-dataset">＋ 新建数据集</button><label class="button small" for="import-file">导入 JSON / JSONL</label><input type="file" id="import-file" accept=".json,.jsonl" hidden><button class="button small" id="load-example">载入构造样例</button></div></details>
+      </section>
+      <section id="page-run" class="page hidden">
+        <div class="page-heading"><div><h1>2. 连接 LinkAgent，开始评测</h1><p class="subtitle">系统会读取原始历史、生成真实回答，再交给 DeepEval 评分。</p></div></div>
+        <form id="run-form" class="run-layout">
+          <div>
+            <div class="panel form-panel"><h2>本次使用的数据</h2><div class="form-grid"><label>运行名称<input id="run-label" value="记忆连通验证 · 10 题" required maxlength="120"></label><label>数据集<select id="run-dataset" required></select></label></div><p class="dataset-response-note hidden" id="run-dataset-note"></p><p id="run-dataset-version" class="field-hint"></p></div>
+            <div id="target-fields" class="panel form-panel"><h2>连接 LinkAgent</h2><div class="connection-row"><label>评测接口地址<input id="target-url" value="http://127.0.0.1:18081" placeholder="独立评测实例地址"></label><button type="button" class="button" id="check-target">检查连接</button></div><p id="target-status" class="connection-status">填写地址后先检查连接，不会调用模型。</p><label class="check"><input type="checkbox" id="isolated-target">这是独立测试实例，可写入并清理本次评测数据</label>
+            </div>
+            <div class="panel form-panel scoring-summary"><h2>自动评分</h2><p id="scoring-summary-text">按 LongMemEval 题型核对答案，允许意思相同的表达。默认使用 LinkAgent 已配置的模型评分，无需再填 Key。</p><p class="field-hint">生成回答与评分的模型用量分开记录。修改评分方式请展开高级设置。</p><p id="rule-judge-note" class="field-hint hidden">当前只选了精确规则评分，无需评分模型。自然语言答案建议使用语义评分。</p>
+            </div>
+            <details class="panel advanced-panel"><summary>高级设置：对照策略、评分模型与导入模式</summary><label>执行方式<select id="run-mode"><option value="memory_adapter">LinkAgent 记忆评测 · 保留原始历史</option><option value="recorded">导入回答评分 · 不请求 LinkAgent</option><option value="live">旧接口逐轮回放 · 仅自建数据</option></select></label><label>记忆策略<select id="memory-strategy"><option value="long_term">长期记忆 · 使用项目记忆方案</option><option value="full_history">完整历史 · 作为对照组</option><option value="summary">摘要压缩 · 只读摘要与最近消息</option><option value="summary_original">摘要原文对照 · 原文全文 + 同一回答提示词</option></select></label><p class="field-hint">官方历史保持原文。导入模式适合已有系统回答，不需要重新运行 LinkAgent。</p><label>评分模型来源<select id="judge-kind"><option value="linkagent">复用 LinkAgent 已配置模型</option><option value="external">外部兼容模型接口</option></select></label><div id="judge-fields" class="hidden"><div class="form-grid"><label>模型名称<input id="judge-model" placeholder="填写实际使用的模型"></label><label>模型接口 Base URL<input id="judge-url" placeholder="https://…/v1"></label></div><label>API Key<input id="judge-key" type="password" autocomplete="off" placeholder="仅本次使用，不保存到结果文件"></label></div><label class="metric-choice"><input type="checkbox" id="metric-longmemeval" checked><span><strong>LongMemEval 题型评分</strong><small>DeepEval 按官方题型规则核对。不等同论文环境的成绩复现。</small></span></label><label class="metric-choice"><input type="checkbox" id="metric-correctness"><span><strong>通用答案正确性</strong><small>DeepEval G-Eval，根据标准答案判断，允许语义等价表达。</small></span></label><label class="metric-choice"><input type="checkbox" id="metric-fact"><span><strong>精确规则核对</strong><small>比较结构化 JSON 或规范化文本，不适合自由表达的同义答案。</small></span></label><label class="metric-choice"><input type="checkbox" id="metric-retention"><span><strong>对话信息保留</strong><small>DeepEval Knowledge Retention，额外调用评分模型检查遗忘。</small></span></label><div class="form-grid advanced-grid"><label>每题重复次数<input id="run-repeat" type="number" min="1" max="5" value="1"></label><label>评分通过阈值<input id="run-threshold" type="number" min="0" max="1" step="0.05" value="0.8"></label><label>单次请求超时 / 秒<input id="run-timeout" type="number" min="1" max="600" value="180"></label><label>历史会话后等待 / 秒<input id="run-settle" type="number" min="0" max="300" value="0"></label><label>旧接口 Agent 模式<select id="execution-mode"><option value="REACT">ReAct</option><option value="AUTO">AUTO</option><option value="PLAN_EXECUTE">Plan & Execute</option><option value="MULTI_AGENT">Multi-Agent</option></select></label></div><label class="check"><input type="checkbox" id="collect-usage">同时采集测试实例在运行窗口内的模型用量</label><p class="field-hint">窗口采样可能漏掉未结束的后台任务。不能直接当作完整记忆成本。</p></details>
+          </div>
+          <div class="run-side"><div class="panel form-panel start-panel"><h2>准备开始</h2><p id="run-ready-summary" class="run-ready-summary">先选择固定 10 题，再检查连接。</p><p class="field-hint" id="adapter-status">正在检查原始历史适配能力…</p><label class="check" id="allow-calls-wrap"><input id="allow-calls" type="checkbox">允许本次模型调用，知悉可能产生 API 费用</label><button type="submit" class="button primary wide" id="start-run">开始评测 →</button><p class="field-hint">开始后跳转运行进度；结束后查看报告。</p></div></div>
+        </form>
+      </section>
+      <section id="page-results" class="page hidden">
+        <div class="page-heading"><div><h1>3. 查看运行进度</h1><p class="subtitle">每题的回答和分数会逐条保存。执行错误会保留在报告中。</p></div><div class="button-row"><button class="button" id="export-run">导出结果</button><button class="button danger hidden" id="cancel-run">停止后续请求</button><button class="button primary hidden" id="go-report">查看报告 →</button></div></div>
+        <div class="results-layout"><div class="panel history-panel"><div class="panel-heading"><h2>运行记录</h2><button class="text-button" id="refresh-runs">刷新</button></div><div id="run-list"></div></div><div>
+          <div id="run-empty" class="panel empty"><div class="empty-icon">▷</div><h3>还没有评测结果</h3><p>先保存一份数据集，再发起第一次评测。</p><button class="button" id="go-run">配置评测</button></div>
+          <div id="run-detail" class="hidden"><div class="panel run-banner"><div><span id="run-status" class="tag neutral">等待开始</span><h2 id="run-title"></h2><p id="run-progress" class="muted"></p></div><div id="run-framework" class="muted"></div><div class="progress-track"><span id="progress-bar"></span></div></div>
+            <div class="stat-grid"><div class="stat"><span>用例通过 / 总数</span><strong id="stat-passed">—</strong><small>分母包含错误和未完成用例</small></div><div class="stat"><span>未通过 / 执行错误</span><strong id="stat-failed">—</strong><small>评分不通过与调用失败分开</small></div><div class="stat"><span>本次经过时间</span><strong id="stat-seconds">—</strong><small>含回放、等待与评分</small></div><div class="stat"><span>系统 Token · 窗口采样</span><strong id="stat-tokens">未采集</strong><small id="stat-judge">裁判 Token 单列</small></div></div>
+            <p id="usage-note" class="usage-note"></p><div class="panel"><div class="panel-heading"><h2>逐条结果</h2><span class="muted" id="result-count"></span></div><div class="table-scroll"><table><thead><tr><th>用例</th><th>状态</th><th>指标分数</th><th>耗时</th><th></th></tr></thead><tbody id="result-rows"></tbody></table></div></div><details class="panel snapshot" id="run-snapshot-panel"><summary>本次数据与配置快照</summary><pre id="run-snapshot"></pre></details>
+          </div>
+        </div></div>
+      </section>
+      <section id="page-compare" class="page hidden"><div class="page-heading"><div><h1>4. 查看报告与回归</h1><p class="subtitle">先看本次结果，再用同一批题比较修改前后。</p></div></div><div id="report-overview" class="panel report-overview empty"><h3>还没有选中的运行</h3><p>完成一次评测后，这里展示结果概览。</p></div><h2 class="section-label">比较两次运行</h2><div class="panel compare-form"><label>修改前<select id="baseline-run"></select></label><span class="compare-arrow">→</span><label>修改后<select id="candidate-run"></select></label><button class="button primary" id="compare-button">查看变化</button></div><div id="comparison" class="panel empty"><div class="empty-icon">⇄</div><h3>选择两次完整运行</h3><p>数据、评分配置与 DeepEval 版本一致，才进行直接比较。</p></div></section>
+    </main>
+    <footer>LinkAgent 记忆评测 <span>DeepEval · 数据与报告保存在本机</span></footer>
+  </div>
+  <div id="toast" role="status" class="toast hidden"></div>
+  <dialog id="case-dialog"><div class="dialog-heading"><h2 id="case-detail-title"></h2><button class="icon-button" id="close-dialog" aria-label="关闭详情">×</button></div><div id="case-detail-body"></div></dialog>
+</body>
+</html>

@@ -5,7 +5,7 @@ import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
 // 代理目标可覆盖：默认仍是 localhost:8080；本机后端换端口时用 frontend/.env.local 里的
-// VITE_API_PROXY_TARGET 指定（.env.local 被 frontend/.gitignore 的 *.local 规则忽略），仓库默认值不变。
+// VITE_API_PROXY_TARGET 指定；根目录的 Git 忽略规则会排除本机 .env.local。
 const env = loadEnv(process.env.NODE_ENV ?? 'development', process.cwd(), '')
 const apiProxyTarget = env.VITE_API_PROXY_TARGET || 'http://localhost:8080'
 

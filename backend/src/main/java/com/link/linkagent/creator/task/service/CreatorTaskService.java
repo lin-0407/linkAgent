@@ -5,14 +5,15 @@ import com.link.linkagent.creator.task.model.CreatorMaterialRecord;
 import com.link.linkagent.creator.task.model.CreatorMaterialResponse;
 import com.link.linkagent.creator.task.model.CreatorMaterialType;
 import com.link.linkagent.creator.task.model.CreatorTaskCreateRequest;
+import com.link.linkagent.creator.task.model.CreatorTaskName;
 import com.link.linkagent.creator.task.model.CreatorTaskRecord;
 import com.link.linkagent.creator.task.model.CreatorTaskResponse;
 import com.link.linkagent.creator.task.model.CreatorTaskStatus;
 import com.link.linkagent.creator.task.model.CreatorTaskSummaryRecord;
 import com.link.linkagent.creator.task.model.CreatorTaskSummaryResponse;
 import com.link.linkagent.creator.task.model.CreatorTaskUpdateRequest;
-import com.link.linkagent.util.NumberUtil;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.NumberUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -145,6 +146,20 @@ public class CreatorTaskService {
         }
 
         return getTask(taskRecord.getTaskId());
+    }
+
+    public String getTaskName(String taskId) {
+        return getTaskRecord(normalizeTaskId(taskId)).getTaskName();
+    }
+
+    /** 项目名用于识别作品，独立更新时无需重写文稿、发布资料或制作检查点。 */
+    @Transactional
+    public CreatorTaskName renameTask(String taskId, CreatorTaskName.Update request) {
+        var task = getTaskRecord(normalizeTaskId(taskId));
+        String name = request.taskName();
+        if (!name.equals(task.getTaskName()) && creatorTaskMapper.updateTaskName(task.getTaskId(), name) != 1)
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "创作任务不存在");
+        return new CreatorTaskName(task.getTaskId(), name);
     }
 
     /**

@@ -21,7 +21,7 @@ import com.link.linkagent.settings.dto.SettingsStatusResponse;
 import com.link.linkagent.settings.mapper.RuntimeSettingMapper;
 import com.link.linkagent.settings.model.RuntimeSettingKey;
 import com.link.linkagent.settings.model.RuntimeSettingRecord;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;

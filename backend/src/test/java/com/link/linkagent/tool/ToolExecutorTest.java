@@ -1,7 +1,7 @@
 package com.link.linkagent.tool;
 
-import com.link.linkagent.core.Observation;
-import com.link.linkagent.core.ToolCall;
+import com.link.linkagent.agent.Observation;
+import com.link.linkagent.agent.ToolCall;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,9 +23,9 @@ class ToolExecutorTest {
         ToolRegistry registry = new ToolRegistry(List.of(tool));
         registry.init();
         ToolExecutor executor = new ToolExecutor(registry, new ToolExecutionProperties(10, 2));
-        try (var ignored = com.link.linkagent.core.multi.MultiAgentExecutionContext.open(new java.util.concurrent.atomic.AtomicBoolean())) {
+        try (var ignored = com.link.linkagent.agent.multi.MultiAgentExecutionContext.open(new java.util.concurrent.atomic.AtomicBoolean())) {
             assertThatThrownBy(() -> executor.execute(new ToolCall("uncertain", "input")))
-                    .isInstanceOf(com.link.linkagent.core.multi.MultiAgentExecutionContext.OutcomeUnknownException.class);
+                    .isInstanceOf(com.link.linkagent.agent.multi.MultiAgentExecutionContext.OutcomeUnknownException.class);
         }
         assertThat(calls).hasValue(1);
     }

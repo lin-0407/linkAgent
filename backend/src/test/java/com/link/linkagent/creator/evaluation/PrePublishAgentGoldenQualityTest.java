@@ -3,7 +3,7 @@ package com.link.linkagent.creator.evaluation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.link.linkagent.core.AgentExecutor;
+import com.link.linkagent.agent.AgentExecutor;
 import com.link.linkagent.creator.context.service.CreatorContextService;
 import com.link.linkagent.creator.preference.service.CreatorPreferenceService;
 import com.link.linkagent.creator.suggestion.mapper.CreatorSuggestionMapper;

@@ -88,11 +88,11 @@ class PrePublishSuggestionServiceTest {
         var taskMapper=new FakeCreatorTaskMapper(); taskMapper.taskRecord=createTaskRecord();
         taskMapper.materials=List.of(createMaterialRecord());
         var suggestions=new FakeCreatorSuggestionMapper();
-        var agent=org.mockito.Mockito.mock(com.link.linkagent.core.AgentExecutor.class);
+        var agent=org.mockito.Mockito.mock(com.link.linkagent.agent.AgentExecutor.class);
         org.mockito.Mockito.when(agent.runTask(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.eq(com.link.linkagent.core.AgentExecutionMode.PLAN_EXECUTE)))
-                .thenReturn(new com.link.linkagent.dto.AgentChatResponse(null,"实际取证：用户材料明确给出使用边界",null,1,List.of(),
-                        com.link.linkagent.core.AgentExecutionMode.PLAN_EXECUTE,null,List.of()));
+                org.mockito.ArgumentMatchers.eq(com.link.linkagent.agent.AgentExecutionMode.PLAN_EXECUTE)))
+                .thenReturn(new com.link.linkagent.agent.dto.AgentChatResponse(null,"实际取证：用户材料明确给出使用边界",null,1,List.of(),
+                        com.link.linkagent.agent.AgentExecutionMode.PLAN_EXECUTE,null,List.of()));
         var llm=new CapturingLlmService("{\"contentSummary\":\"基于材料生成的方案\",\"titleSuggestions\":[\"标题\"],\"actionableRevisionPlan\":[{\"action\":\"动作\"}]}");
         var service=new PrePublishSuggestionService(taskMapper,suggestions,
                 new CreatorPreferenceService(new TrackingCreatorPreferenceMapper()),emptyContextService(),null,
@@ -103,7 +103,7 @@ class PrePublishSuggestionServiceTest {
         assertThat(candidate.record().getGenerationMode()).isEqualTo("PLAN_EXECUTE_EVIDENCE");
         assertThat(llm.lastUserMessage).contains("实际取证：用户材料明确给出使用边界");
         org.mockito.Mockito.verify(agent).runTask(org.mockito.ArgumentMatchers.contains("不生成发布方案 JSON"),
-                org.mockito.ArgumentMatchers.eq(com.link.linkagent.core.AgentExecutionMode.PLAN_EXECUTE));
+                org.mockito.ArgumentMatchers.eq(com.link.linkagent.agent.AgentExecutionMode.PLAN_EXECUTE));
         assertThat(com.link.linkagent.assistant.AssistantInvocationContext.current()).isNull();
     }
 

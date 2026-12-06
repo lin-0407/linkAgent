@@ -1,7 +1,7 @@
 package com.link.linkagent.memory;
 
-import com.link.linkagent.controller.AgentController;
-import com.link.linkagent.core.AgentExecutor;
+import com.link.linkagent.agent.controller.AgentController;
+import com.link.linkagent.agent.AgentExecutor;
 import com.link.linkagent.memory.model.ConversationMessageRecord;
 import com.link.linkagent.memory.model.ConversationSessionRecord;
 import org.junit.jupiter.api.BeforeEach;

@@ -1,0 +1,30 @@
+{
+  "componentId": "flow-packet",
+  "version": "1.0.0",
+  "file": "components/flow-packet.html",
+  "purpose": "机制流程：一个编号从一侧容器经由真实连线移动到另一侧，到达后目标行亮起",
+  "tags": ["flow", "request", "handoff", "packet"],
+  "durationMs": { "min": 3000, "max": 12000 },
+  "aspects": ["1280x720", "1920x1080"],
+  "params": [
+    { "name": "title", "selector": "#title", "kind": "text", "maxChars": 20 },
+    { "name": "subtitle", "selector": "#sub", "kind": "text", "maxChars": 28 },
+    { "name": "requestId", "selector": "#packet", "kind": "mono", "pattern": "REQ-[0-9A-F]{4}" },
+    { "name": "clientLabel", "selector": "#clientState", "kind": "text", "maxChars": 4 },
+    { "name": "serverLabel", "selector": "#serverState", "kind": "text", "maxChars": 4 },
+    { "name": "sentenceTimes", "selector": "timeline", "kind": "ms[]", "maxItems": 4 }
+  ],
+  "constraints": [
+    "packet 的 left 起点固定 448，位移终点不得超过 748（右面板左边缘 840 留 92px 余量）",
+    "只动画 x / scale / opacity，不动画 left / width",
+    "到达帧必须让服务端对应行同时进入高亮，不要等动画播完再切状态",
+    "标题单行不超过 20 字"
+  ],
+  "compat": { "gsap": "3.14.2", "hyperframes": "0.8.221", "kit": "optional" },
+  "verified": {
+    "checkedAt": "2026-11-11",
+    "seekDeterministic": true,
+    "chineseLongLabel": "已在 1280x720 下检查 20 字标题与 4 字状态词",
+    "notes": "静态检查与逐帧 seek 使用同一份源码；抽帧见 preview 清单"
+  }
+}

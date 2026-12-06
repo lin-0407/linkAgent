@@ -144,6 +144,44 @@ class SceneTemplateProjectionTest {
         assertThat(first).isNotEqualTo(TemplateSpecs.cacheKey("board", 8, "{\"scene\":1}", "{\"colors\":1}", "free", "更亮一点", "model-a"));
     }
 
+    @Test void projectionSurvivesMillisecondQuantization() {
+        // 6730ms 在 30fps 下是 202 帧，契约存回 6733ms。两侧按帧比才认得出这是同一幕。
+        var scene = new Scene("s2", "TITLE_CARD", "机制", List.of(), "第二幕讲机制", 6730,
+                null, null, null, "CONTAIN", "TTS", "v2", List.of(new Cue(0, 6600, "第二幕讲机制")), List.of());
+        var row = row(CreationTemplate.ACCEPTED, true, 202, scene);
+        assertThat(row.getDurationMs()).isEqualTo(6733);
+        var registry = registry(List.of(row), templateVideo("tplVideo", 7.0));
+
+        var applied = registry.project("board", new Candidate(List.of(scene)), List.of());
+
+        assertThat(applied.candidate().scenes().get(0).layout()).isEqualTo("VIDEO_CLIP");
+    }
+
+    @Test void userFootageIsNeverReplacedByAnOlderAnimation() {
+        // 文本没变，但用户换成了自己的视频：旧动画不能盖回去。
+        var scene = new Scene("s2", "VIDEO_CLIP", "机制", List.of(), "第二幕讲机制", 3000,
+                "user-footage", 0L, 3000L, "CONTAIN", "TTS", "v2",
+                List.of(new Cue(0, 2800, "第二幕讲机制")), List.of());
+        var registry = registry(List.of(row(CreationTemplate.ACCEPTED, true, 90)), templateVideo("tplVideo", 3.0));
+
+        var applied = registry.project("board", new Candidate(List.of(scene)), List.of());
+
+        assertThat(applied.candidate().scenes().get(0).visualAssetId()).isEqualTo("user-footage");
+    }
+
+    @Test void originalAudioSceneKeepsItsPicture() {
+        // 原声场景画面与声音一体，换成静音动画等于删掉声音。
+        var row = row(CreationTemplate.ACCEPTED, true, 90);
+        var scene = new Scene("s2", "TITLE_CARD", "机制", List.of(), "第二幕讲机制", 3000,
+                null, null, null, "CONTAIN", "ORIGINAL", null,
+                List.of(new Cue(0, 2800, "第二幕讲机制")), List.of());
+        var registry = registry(List.of(row), templateVideo("tplVideo", 3.0));
+
+        var applied = registry.project("board", new Candidate(List.of(scene)), List.of());
+
+        assertThat(applied.candidate().scenes().get(0).layout()).isEqualTo("TITLE_CARD");
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     Candidate twoScenes() {
@@ -181,24 +219,43 @@ class SceneTemplateProjectionTest {
     }
 
     CreationTemplate row(String status, boolean confirmed, int frames) {
+        return row(status, confirmed, frames, twoScenes().scenes().get(1));
+    }
+
+    CreationTemplate row(String status, boolean confirmed, int frames, Scene scene) {
         var row = new CreationTemplate();
         row.setTemplateId("t1");
         row.setTaskId("task");
         row.setOwnerId("default");
         row.setStoryboardId("board");
         row.setStoryboardRevision(8);
-        row.setSceneId("s2");
+        row.setSceneId(scene.id());
         row.setStatus(status);
         row.setConfirmed(confirmed);
         row.setVideoAssetId("tplVideo");
         row.setDurationMs(Math.round(frames * 1000.0 / 30));
         row.setFrameCount(frames);
+        // 契约存的是 30fps 量化后的场景快照；投影按它逐字段比对当前场景。
+        row.setOriginalSceneJson(snapshot(scene, row.getDurationMs()));
         return row;
+    }
+
+    /** 与 TemplateContractService 一致：毫秒取量化值，body / cues 原样。 */
+    String snapshot(Scene scene, long durationMs) {
+        var node = json.createObjectNode().put("id", scene.id()).put("layout", scene.layout())
+                .put("title", scene.title()).put("audioMode", scene.audioMode()).put("durationMs", durationMs);
+        var body = node.putArray("body");
+        scene.body().forEach(body::add);
+        var cues = node.putArray("cues");
+        scene.cues().forEach(cue -> cues.addObject().put("startMs", cue.startMs()).put("endMs", cue.endMs())
+                .put("text", cue.text()));
+        return node.toString();
     }
 
     /** 只装配投影需要的三个依赖：绑定查询、素材查询、事务模板不参与只读投影。 */
     TemplateRegistry registry(List<CreationTemplate> rows, Asset asset) {
         var templates = mock(CreationTemplateMapper.class);
+        when(templates.projectable(anyString())).thenReturn(rows);
         when(templates.bindable(anyString())).thenReturn(rows);
         var assets = mock(CreationAssetMapper.class);
         if (asset == null) {

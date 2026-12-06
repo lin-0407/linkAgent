@@ -64,6 +64,7 @@ public class SceneTemplateAgent {
     private final TemplateRegistry registry;
     private final LLMService llm;
     private final CreationAgentJournal journal;
+    private final TemplateProgressService progress;
     private final int maxRounds;
     /** 配置默认值；真正生效的预算每次生成时从运行期设置读，支持不重启调整。 */
     private final int defaultMaxTokens;
@@ -74,6 +75,7 @@ public class SceneTemplateAgent {
     public SceneTemplateAgent(SceneTemplateService service, TemplateRegistry registry, LLMService llm,
             CreationAgentJournal journal,
             com.link.linkagent.settings.service.RuntimeSettingService settings,
+            TemplateProgressService progress,
             @Value("${creator.template.agent.max-rounds:5}") int maxRounds,
             @Value("${creator.template.agent.max-tokens:256000}") int defaultMaxTokens,
             @Value("${creator.template.agent.max-cost-cny:0.30}") BigDecimal maxCostCny,
@@ -83,6 +85,7 @@ public class SceneTemplateAgent {
         this.llm = llm;
         this.journal = journal;
         this.settings = settings;
+        this.progress = progress;
         this.maxRounds = maxRounds;
         this.defaultMaxTokens = defaultMaxTokens;
         this.maxCostCny = maxCostCny;
@@ -118,12 +121,27 @@ public class SceneTemplateAgent {
 
     /** Agent 没有产出任何合格版本：交给上层决定是否回退固定循环。 */
     public static class NoCandidate extends RuntimeException {
-        public NoCandidate(String message) { super(message); }
+        private final String reason;
+
+        public NoCandidate(String message, String reason) {
+            super(message);
+            this.reason = reason == null ? "" : reason;
+        }
+
+        /**
+         * 只有「质量没达标」才值得换一套循环再试。预算耗尽、取消这类停止条件是钱或授权的问题，
+         * 换一条链路继续调用模型等于绕过刚刚生效的上限。
+         */
+        public boolean fallbackAllowed() {
+            return !"BUDGET_EXCEEDED".equals(reason) && !"CANCELLED".equals(reason);
+        }
     }
 
     public SceneTemplateService.Result generate(String task, String owner, String boardId, String sceneId,
             boolean regenerate) throws Exception {
         var preparation = service.prepare(task, owner, boardId, sceneId);
+        progress.stage(task, owner, boardId, sceneId, TemplateProgressService.Stage.PREPARE,
+                "读取这一幕的契约与逐句时间码");
         if (!regenerate) {
             var reusable = registry.reusable(task, owner, boardId, sceneId, preparation.cacheKey());
             if (reusable.isPresent())
@@ -137,6 +155,8 @@ public class SceneTemplateAgent {
                 + preparation.cacheKey());
         var session = journal.open(task, owner, CreationAgentModels.Subject.TEMPLATE, subjectId, sceneId,
                 "AGENT", budget);
+        // 运行登记到故事板：这一版即使一次都没渲染出来，费用也能按幕归属，不会被当成「没花钱」。
+        journal.bindBoard(session.runId(), boardId);
         long started = System.currentTimeMillis();
         List<TemplateCandidateSelector.Candidate> candidates = new ArrayList<>();
         List<SceneTemplateService.Outcome> outcomes = new ArrayList<>();
@@ -157,6 +177,12 @@ public class SceneTemplateAgent {
                     break;
                 }
                 session.nextRound();
+                // 模型这一段可能几分钟没有回声：先把「第几轮、已产出几版」推给界面，
+                // 否则页面上就只剩一个不动的「1/18」。
+                progress.attempt(task, owner, boardId, sceneId, attempt);
+                progress.round(task, owner, boardId, sceneId, session.round(), session.budget().maxRounds());
+                progress.stage(task, owner, boardId, sceneId, TemplateProgressService.Stage.THINK,
+                        "第 " + session.round() + "/" + session.budget().maxRounds() + " 轮，模型正在写画面代码");
                 String input = userPrompt(preparation, contract, history, session, candidates);
                 // 思考必须开启：这里的第四个参数是 disableThinking，之前写死 true，
                 // 等于无论设置页与生成按钮选什么都强制关闭推理，模型能力被砍掉一大截。
@@ -190,7 +216,7 @@ public class SceneTemplateAgent {
                         }
                         attempt++;
                         var outcome = service.render(preparation, decision.getHtml(), attempt, started,
-                                session.runId(), "AGENT", null, null);
+                                session.runId(), "AGENT", null, null, regenerate);
                         outcomes.add(outcome);
                         if (outcome.usable()) {
                             candidates.add(new TemplateCandidateSelector.Candidate(attempt, outcome.template(),
@@ -255,7 +281,7 @@ public class SceneTemplateAgent {
                     ? CreationAgentModels.Status.FAILED : status, "NO_CANDIDATE");
             log.info("模板 Agent 没有产出可用版本 任务={} 场景={} 轮次={}", task, sceneId, session.round());
             throw new NoCandidate("模板 Agent 连续 " + Math.max(1, session.round()) + " 轮没有产出可用版本（"
-                    + stopReason + "）");
+                    + stopReason + "）", stopReason);
         }
         CreationTemplate chosen = registry.require(task, owner, selection.best().row().getTemplateId());
         // 这一版的实际成本包含被拒绝的尝试；回填到版本行，列表与按幕汇总才有同一个口径。

@@ -1,7 +1,6 @@
 package com.link.linkagent.creator.interactive.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.common.DocumentExtractionService;
 import com.link.linkagent.creator.interactive.mapper.CreatorInteractiveMapper;
 import com.link.linkagent.creator.interactive.model.InteractiveSessionRecord;
 import com.link.linkagent.creator.task.service.CreatorTaskService;

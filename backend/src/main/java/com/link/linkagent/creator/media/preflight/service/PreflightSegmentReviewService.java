@@ -12,7 +12,7 @@ import com.link.linkagent.creator.media.preflight.provider.VideoUnderstandingPro
 import com.link.linkagent.creator.media.processing.mapper.MediaProcessingMapper;
 import com.link.linkagent.creator.media.processing.model.MediaProcessingAssetRecord;
 import com.link.linkagent.creator.media.storage.ObjectStorageService;
-import com.link.linkagent.util.LlmJsonUtil;
+import com.link.linkagent.llm.LlmJsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;

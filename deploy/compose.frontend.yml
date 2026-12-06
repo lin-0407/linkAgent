@@ -1,0 +1,19 @@
+# 前端开发覆盖层：把宿主机 dist 挂进 nginx，改前端不再需要重建镜像或重启容器。
+#
+# 一次性启用（在 linkAgent/ 目录执行）：
+#   docker compose -f docker-compose.yml -f deploy/compose.frontend.yml up -d --no-deps frontend
+#
+# 之后每次改前端只要两步，全程零 docker 命令（约 2~4 秒）：
+#   cd frontend && npm run build-only
+#   浏览器刷新 http://localhost:8088/creator
+#
+# 想回到「静态文件打进镜像」的正式部署：
+#   docker compose -f docker-compose.yml up -d --no-deps --force-recreate frontend
+#
+# 更快的 HMR 方案（连 build 都省）：宿主机直接 npm run dev，
+# frontend/.env.local 的 VITE_API_PROXY_TARGET 指向 http://localhost:8088，
+# Vite 的 /api 请求经 nginx 转发到 backend 容器，后端无需暴露端口、无需重启。
+services:
+  frontend:
+    volumes:
+      - ./frontend/dist:/usr/share/nginx/html:ro

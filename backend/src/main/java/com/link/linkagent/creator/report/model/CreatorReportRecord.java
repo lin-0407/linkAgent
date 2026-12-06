@@ -20,6 +20,7 @@ public class CreatorReportRecord {
     private String nextActionSuggestions;
     private String creatorPreferenceInsight;
     private String overallConclusion;
+    private String evidenceSources;
     private String rawOutput;
     private String parseStatus;
     private LocalDateTime createTime;
@@ -119,6 +120,14 @@ public class CreatorReportRecord {
 
     public void setOverallConclusion(String overallConclusion) {
         this.overallConclusion = overallConclusion;
+    }
+
+    public String getEvidenceSources() {
+        return evidenceSources;
+    }
+
+    public void setEvidenceSources(String evidenceSources) {
+        this.evidenceSources = evidenceSources;
     }
 
     public String getRawOutput() {

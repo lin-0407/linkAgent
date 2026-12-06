@@ -43,16 +43,16 @@ RUN if [ "$APT_UBUNTU_MIRROR" != "http://archive.ubuntu.com" ]; then \
     && rm -rf /var/lib/apt/lists/*
 
 # 渲染器使用独立虚拟环境，避免修改系统 Python；依赖层不随业务源码变化重装。
-COPY renderer/requirements.txt /opt/renderer/requirements.txt
+COPY renderers/ffmpeg/requirements.txt /opt/renderer/requirements.txt
 RUN python3 -m venv /opt/renderer-venv \
     && /opt/renderer-venv/bin/pip install --no-cache-dir -r /opt/renderer/requirements.txt
 ENV PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-COPY renderer/linkagent_renderer/ /opt/renderer/linkagent_renderer/
+COPY renderers/ffmpeg/linkagent_renderer/ /opt/renderer/linkagent_renderer/
 
 # 展开的依赖使用普通文件 URL，供 DJL 读取原生库资源。
 COPY --from=build /workspace/target/extracted/lib/ /app/lib/
 COPY --from=build /workspace/target/extracted/linkAgent-0.0.1-SNAPSHOT.jar /app/app.jar
-COPY scripts/ /app/scripts/
+COPY integrations/bilibili/ /app/integrations/bilibili/
 
 EXPOSE 8080
 

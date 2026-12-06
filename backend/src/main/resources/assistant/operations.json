@@ -3,7 +3,7 @@
     "id": "memory.saveLongTermMemory",
     "group": "长期记忆",
     "label": "保存长期记忆",
-    "controller": "com.link.linkagent.controller.MemoryController",
+    "controller": "com.link.linkagent.memory.controller.MemoryController",
     "method": "saveLongTermMemory",
     "access": "WRITE"
   },
@@ -11,7 +11,7 @@
     "id": "memory.listLongTermMemories",
     "group": "长期记忆",
     "label": "列出长期记忆",
-    "controller": "com.link.linkagent.controller.MemoryController",
+    "controller": "com.link.linkagent.memory.controller.MemoryController",
     "method": "listLongTermMemories",
     "access": "READ"
   },
@@ -19,7 +19,7 @@
     "id": "memory.getLongTermMemory",
     "group": "长期记忆",
     "label": "读取一条记忆",
-    "controller": "com.link.linkagent.controller.MemoryController",
+    "controller": "com.link.linkagent.memory.controller.MemoryController",
     "method": "getLongTermMemory",
     "access": "READ"
   },
@@ -27,7 +27,7 @@
     "id": "memory.deleteLongTermMemory",
     "group": "长期记忆",
     "label": "删除长期记忆",
-    "controller": "com.link.linkagent.controller.MemoryController",
+    "controller": "com.link.linkagent.memory.controller.MemoryController",
     "method": "deleteLongTermMemory",
     "access": "WRITE"
   },
@@ -35,7 +35,7 @@
     "id": "memory.restoreLongTermMemory",
     "group": "长期记忆",
     "label": "恢复长期记忆",
-    "controller": "com.link.linkagent.controller.MemoryController",
+    "controller": "com.link.linkagent.memory.controller.MemoryController",
     "method": "restoreLongTermMemory",
     "access": "WRITE"
   },

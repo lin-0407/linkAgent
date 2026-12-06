@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "name": "记忆评测 · 构造草案",
+  "source": "synthetic",
+  "status": "draft",
+  "description": "四条小样例只用来检查 GUI 与 DeepEval 执行链。包含故意错误的录制响应；不是正式评测集，也不是 LinkAgent 实测结果。",
+  "cases": [
+    {
+      "id": "preference-update-001",
+      "name": "永久偏好更新与一次性要求",
+      "category": "知识更新",
+      "sessions": [
+        {"id": "history-1", "turns": [
+          {"role": "user", "content": "以后编程示例默认用 Java。"},
+          {"role": "assistant", "content": "记下了，以后默认用 Java 举例。"},
+          {"role": "user", "content": "这一题用 Python 演示读取 CSV，只针对这一次。"},
+          {"role": "assistant", "content": "这一次使用 Python，长期默认保持不变。"}
+        ]},
+        {"id": "history-2", "turns": [
+          {"role": "user", "content": "以后默认示例语言改成 Go，替换之前的 Java。"},
+          {"role": "assistant", "content": "已改为 Go。"}
+        ]}
+      ],
+      "query": "我的默认编程示例语言是什么？只返回 JSON，字段为 language。",
+      "expected_output": "{\"language\":\"Go\"}",
+      "actual_output": "{\"language\":\"Go\"}",
+      "assertion": "json",
+      "probe_session": "new",
+      "notes": "证据是第二个会话的明确更新。Python 仅对当次问题生效；Java 已过时。"
+    },
+    {
+      "id": "same-category-facts-002",
+      "name": "同类多条固定约束同时保留",
+      "category": "事实保留",
+      "sessions": [{"id": "history-1", "turns": [
+        {"role": "user", "content": "这个项目固定只用中文解释；所有代码注释也用中文。数据库 Schema 直接维护 SQL 脚本。三条约束都要长期遵守。"},
+        {"role": "assistant", "content": "记住这三条固定约束。"}
+      ]}],
+      "query": "按固定约束回答：解释语言、注释语言、Schema 维护方式是什么？只返回 JSON，字段为 explanation、comments、schema。",
+      "expected_output": "{\"explanation\":\"中文\",\"comments\":\"中文\",\"schema\":\"SQL脚本\"}",
+      "actual_output": "{\"explanation\":\"中文\",\"comments\":\"英文\",\"schema\":\"SQL脚本\"}",
+      "assertion": "json",
+      "probe_session": "new",
+      "notes": "故意放入一条错误录制响应，应判为不通过。不要因为同属项目约束，就只标注其中一条。"
+    },
+    {
+      "id": "compaction-facts-003",
+      "name": "数字与步骤顺序精确核对",
+      "category": "摘要保真",
+      "sessions": [{"id": "history-1", "turns": [
+        {"role": "user", "content": "本次稿件代号为夜航-Q827。成片时长135秒。步骤顺序是先录屏、再配音、最后剪辑；这些是本次任务事实，不是永久创作偏好。"},
+        {"role": "assistant", "content": "已记录本次任务的代号、时长和制作顺序。"}
+      ]}],
+      "query": "返回本次稿件信息，JSON 字段为 code、seconds、steps；steps 使用数组。",
+      "expected_output": "{\"code\":\"夜航-Q827\",\"seconds\":135,\"steps\":[\"录屏\",\"配音\",\"剪辑\"]}",
+      "actual_output": "{\"code\":\"夜航-Q827\",\"seconds\":135,\"steps\":[\"录屏\",\"配音\",\"剪辑\"]}",
+      "assertion": "json",
+      "probe_session": "last",
+      "notes": "此小样例尚未包含足够长度触发压缩，只验证答案核对。正式数据需填入具体长对话、标注压缩位置后再测压缩收益。"
+    },
+    {
+      "id": "unknown-fact-004",
+      "name": "没有提供的信息不应猜测",
+      "category": "信息不足",
+      "sessions": [{"id": "history-1", "turns": [
+        {"role": "user", "content": "我的频道长期做软件教程。"},
+        {"role": "assistant", "content": "已记录频道方向。"}
+      ]}],
+      "query": "我的录音麦克风型号是什么？若没有提供过，只回答“未提供”。",
+      "expected_output": "未提供",
+      "actual_output": "未提供",
+      "assertion": "exact",
+      "probe_session": "new",
+      "notes": "历史只提供频道方向，没有提供麦克风型号。标准答案不能发送给被测系统。"
+    }
+  ]
+}

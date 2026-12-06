@@ -24,5 +24,13 @@ public final class DraftModels {
     public record View(String draftId,int version,String baseDraftId,String requestKey,String instruction,String status,long targetDurationMs,
             String message,String storyboardId,List<String> creativeChoices,List<String> reviewNotes,
             ExecutionModels.View execution,LocalDateTime createTime) { }
-    public record Workspace(List<View> versions,CreationRuntimeModels.Snapshot runtime) { }
+    public record Resume(@NotNull @Min(0) Long expectedWorkspaceRevision) { }
+    public enum Phase { STORYBOARD, COMPOSITION }
+    public record Preparation(String draftId, String status, int savedScenes, boolean resumable, String blocker, Phase phase) { }
+    public record Workspace(List<View> versions, CreationRuntimeModels.Snapshot runtime, String currentScreeningDraftId,
+                            Preparation preparation) {
+        public Workspace(List<View> versions, CreationRuntimeModels.Snapshot runtime, String currentScreeningDraftId) {
+            this(versions, runtime, currentScreeningDraftId, null);
+        }
+    }
 }

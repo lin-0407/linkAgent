@@ -6,8 +6,7 @@ import com.link.linkagent.llm.usage.LlmApiUsageService;
 import com.link.linkagent.llm.usage.LlmUsageFields;
 import com.link.linkagent.settings.service.RuntimeSettingService;
 import com.link.linkagent.tool.Tool;
-import com.link.linkagent.util.LlmJsonUtil;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -108,18 +107,22 @@ public class LLMService {
     }
 
     private TextRequest textRequest(OpenAiChatOptions options, boolean disableThinking) {
-        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
-        boolean multiAgent = com.link.linkagent.core.multi.MultiAgentExecutionContext.active();
+        return textRequest(options, disableThinking, false);
+    }
+
+    private TextRequest textRequest(OpenAiChatOptions options, boolean disableThinking, boolean singleAttempt) {
+        com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
+        boolean useBoundedClient = singleAttempt || com.link.linkagent.agent.multi.MultiAgentExecutionContext.active();
         ChatClient selectedClient = null;
         boolean environment = true;
         if (runtimeTextModel != null) {
-            var selected = runtimeTextModel.request(options, multiAgent, false);
+            var selected = runtimeTextModel.request(options, useBoundedClient, false);
             environment = selected.environment();
             options = selected.options();
             if (!environment) selectedClient = ChatClient.create(selected.model());
         }
         if (selectedClient == null) {
-            selectedClient = multiAgent ? multiAgentClient : chatClient;
+            selectedClient = useBoundedClient ? multiAgentClient : chatClient;
             if (selectedClient == null) throw new IllegalStateException("模型客户端未初始化");
         }
         if (disableThinking && options != null
@@ -253,6 +256,11 @@ public class LLMService {
         return chatWithUsage(systemPrompt, userMessage).content();
     }
 
+    /** 后台批处理在调用失败后能保留已有结果，单次请求有读超时并记录模型用量。 */
+    public String chatOnce(String systemPrompt, String userMessage) {
+        return chatWithUsage(systemPrompt, userMessage, true).content();
+    }
+
     /**
      * 带用量统计的最简文本对话：使用内置 system prompt，返回含 Token 消耗和耗时的 {@link LlmCallResult}。
      * <p>
@@ -284,12 +292,16 @@ public class LLMService {
      * @throws RuntimeException 主 Provider 失败且无备用 Provider 可用（或备用链全挂）
      */
     public LlmCallResult chatWithUsage(String systemPrompt, String userMessage) {
-        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+        return chatWithUsage(systemPrompt, userMessage, false);
+    }
+
+    private LlmCallResult chatWithUsage(String systemPrompt, String userMessage, boolean singleAttempt) {
+        com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
         validatePromptLength(systemPrompt, userMessage);
         long startNanos = System.nanoTime();
         TextRequest request = null;
         try {
-            request = textRequest(defaultThinkingOptions(), false);
+            request = textRequest(defaultThinkingOptions(), false, singleAttempt);
             OpenAiChatOptions options = request.options();
             ChatResponse chatResponse = request.client()
                     .prompt()
@@ -309,7 +321,7 @@ public class LLMService {
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             recordTextFailure(request == null ? null : request.options().getModel(), elapsedMs, exception);
             // 节点失败可能只是响应丢失，不能在多 Agent 内隐式切到备用供应商再次付费。
-            if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw exception;
+            if (singleAttempt || com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) throw exception;
             // 方案四：主 Provider 失败时尝试备用 Provider 回退链
             if (llmProviderManager != null && llmProviderManager.hasAvailableProvider()) {
                 log.warn("主 LLM Provider 调用失败，尝试备用 Provider 回退链：{}", exception.getMessage());
@@ -388,7 +400,7 @@ public class LLMService {
      * <b>为什么放在 LLMService 而非 AgentExecutor</b>
      * 结构化输出本质是"调模型"能力，归 LLM 层最自然，并自然复用这里的成本 guard
      *（{@link #validatePromptLength}）；不让上层（AgentExecutor / 业务工具）各自持有 ChatClient
-     * 的选项细节，保持关注点分离。泛型设计使 ReAct 步（{@link com.link.linkagent.core.ReActStep}）
+     * 的选项细节，保持关注点分离。泛型设计使 ReAct 步（{@link com.link.linkagent.agent.ReActStep}）
      * 与业务 JSON（如建议 record）共用同一出口，无需维护两套结构化调用逻辑。
      * <p>
      * <b>Token 用量说明</b>
@@ -488,7 +500,7 @@ public class LLMService {
     public <T> StructuredCallResult<T> chatStructuredWithUsage(String systemPrompt, List<Message> messages,
                                                                Class<T> type, boolean disableThinking,
                                                                Integer maxTokens) {
-        com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+        com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
         String messageText = messages == null ? "" : messages.stream()
                 .map(Message::getText)
                 .filter(Objects::nonNull)
@@ -498,7 +510,7 @@ public class LLMService {
             try {
                 return chatStructuredStrictWithUsage(systemPrompt, messages, type, disableThinking, maxTokens);
             } catch (RuntimeException strictException) {
-                if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw strictException;
+                if (com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) throw strictException;
                 // strict 目前依赖 DeepSeek Beta；端点异常或业务校验未通过时回旧链路，不能让结构化能力整体中断。
                 log.warn("严格结构化调用未获得有效结果，回退 json_object：{}", strictException.getMessage());
             }
@@ -542,7 +554,7 @@ public class LLMService {
                 log.info("严格结构化连续 {} 次未拿到合格函数调用，最后一次改为关闭思考的强制函数调用：{}",
                         attempt - 1, type.getSimpleName());
             }
-            com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+            com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
             long startNanos = System.nanoTime();
             ChatResponse chatResponse;
             try {
@@ -586,7 +598,7 @@ public class LLMService {
                             callResult.totalTokens(), elapsedMs);
                 }
                 recordTextFailure(callResult.modelName(), elapsedMs, validationException, callResult);
-                if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw validationException;
+                if (com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) throw validationException;
                 lastError = validationException;
                 log.warn("严格结构化输出第 {}/{} 次业务校验失败：{}",
                         attempt, STRUCTURED_MAX_ATTEMPTS, validationException.getMessage());
@@ -615,7 +627,7 @@ public class LLMService {
         String structuredUserMessage = appendStructuredFormat(userMessage, outputConverter.getFormat());
         RuntimeException lastError = null;
         for (int attempt = 1; attempt <= STRUCTURED_MAX_ATTEMPTS; attempt++) {
-            com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+            com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
             long startNanos = System.nanoTime();
             LlmCallResult callResult = null;
             try {
@@ -640,7 +652,7 @@ public class LLMService {
             } catch (RuntimeException ex) {
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
                 recordTextFailure(request.options().getModel(), elapsedMs, ex, callResult);
-                if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw ex;
+                if (com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) throw ex;
                 // json_object 只保证语法、不保证字段，偶发字段不符或空内容时重试；保留最后一次异常向上抛
                 lastError = ex;
                 log.warn("结构化输出第 {}/{} 次解析失败：{}", attempt, STRUCTURED_MAX_ATTEMPTS, ex.getMessage());
@@ -676,7 +688,7 @@ public class LLMService {
         requestMessages.add(new UserMessage(outputConverter.getFormat()));
         RuntimeException lastError = null;
         for (int attempt = 1; attempt <= STRUCTURED_MAX_ATTEMPTS; attempt++) {
-            com.link.linkagent.core.multi.MultiAgentExecutionContext.check();
+            com.link.linkagent.agent.multi.MultiAgentExecutionContext.check();
             long startNanos = System.nanoTime();
             LlmCallResult callResult = null;
             try {
@@ -701,7 +713,7 @@ public class LLMService {
             } catch (RuntimeException ex) {
                 long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
                 recordTextFailure(request.options().getModel(), elapsedMs, ex, callResult);
-                if (com.link.linkagent.core.multi.MultiAgentExecutionContext.active()) throw ex;
+                if (com.link.linkagent.agent.multi.MultiAgentExecutionContext.active()) throw ex;
                 lastError = ex;
                 log.warn("结构化输出第 {}/{} 次解析失败：{}", attempt, STRUCTURED_MAX_ATTEMPTS, ex.getMessage());
             }

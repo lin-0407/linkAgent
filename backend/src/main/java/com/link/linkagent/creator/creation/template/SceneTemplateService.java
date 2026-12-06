@@ -74,12 +74,14 @@ public class SceneTemplateService {
     private final TemplateRegistry registry;
     private final TemplateArtifactVerifier verifier;
     private final com.link.linkagent.creator.creation.agent.CreationAgentJournal journal;
+    private final TemplateProgressService progress;
 
     public SceneTemplateService(TemplateContractService contracts, TemplateRenderClient renderer,
             StoryboardTextGenerator generator, ObjectStorageService storage, ObjectStorageProperties properties,
             com.link.linkagent.creator.creation.service.CreationRuntimeService runtime, VisionReviewer vision,
             TemplateRegistry registry, TemplateArtifactVerifier verifier,
-            com.link.linkagent.creator.creation.agent.CreationAgentJournal journal) {
+            com.link.linkagent.creator.creation.agent.CreationAgentJournal journal,
+            TemplateProgressService progress) {
         this.contracts = contracts;
         this.renderer = renderer;
         this.generator = generator;
@@ -90,6 +92,7 @@ public class SceneTemplateService {
         this.registry = registry;
         this.verifier = verifier;
         this.journal = journal;
+        this.progress = progress;
     }
 
     public record Result(String sceneId, String templateId, String status, boolean bound, String videoAssetId,
@@ -142,6 +145,9 @@ public class SceneTemplateService {
             // 自由模式最后一次改用结构化提示词兜底：宁可这一条保守，也不要整幕生不出来。
             boolean kitFallback = preparation.style().free() && attempt == attempts;
             String system = systemPrompt(preparation, kitFallback);
+            progress.attempt(task, owner, boardId, sceneId, attempt - 1);
+            progress.stage(task, owner, boardId, sceneId, TemplateProgressService.Stage.THINK,
+                    "第 " + attempt + "/" + attempts + " 次，模型正在写画面代码");
             var raw = generator.generateWithEffort(system, prompt, 16000, null, reasoningEffort);
             // 实测：思考吃掉输出预算时会只给推理不给正文。开启思考时不设 max_tokens（用官方默认 64K/128K），
             // 空内容先重新采样一次，仍然为空才降级关闭思考——正常路径始终保留推理。
@@ -154,7 +160,7 @@ public class SceneTemplateService {
                 }
             }
             var outcome = render(preparation, unwrap(raw.content()), attempt, started, null, "LOOP",
-                    raw.inputTokens(), raw.outputTokens());
+                    raw.inputTokens(), raw.outputTokens(), regenerate);
             if (!outcome.usable()) {
                 lastCode = outcome.failureCode() == null ? "SCENE_TEMPLATE_FAILED" : outcome.failureCode();
                 lastMessage = outcome.feedback();
@@ -186,6 +192,15 @@ public class SceneTemplateService {
         public boolean usable() { return template != null && failureCode == null; }
         public boolean accepted() { return CreationTemplate.ACCEPTED.equals(status); }
     }
+
+    /**
+     * 已经做过的检查与审片结论。
+     *
+     * <p>整片动画链路先单独跑 check / preview / vision，最后才渲染登记；这里把那份结论带进登记流程，
+     * 避免同一份源码被审两次（预览一次、渲染再一次），也避免「报告配的是旧代码」。
+     * 质量门仍然在真实 MP4 上重算：文件解码与帧数只有渲染出来才知道。
+     */
+    public record Precomputed(String checkJson, VisionReviewer.Verdict verdict) { }
 
     public Preparation prepare(String task, String owner, String boardId, String sceneId) throws Exception {
         var rendererStatus = renderer.status();
@@ -244,12 +259,37 @@ public class SceneTemplateService {
     public Outcome render(Preparation preparation, String rawHtml, int attempt, long startedAt,
             String agentRunId, String generationMode, Integer promptTokens, Integer completionTokens)
             throws Exception {
+        return render(preparation, rawHtml, attempt, startedAt, agentRunId, generationMode, promptTokens,
+                completionTokens, false);
+    }
+
+    /**
+     * @param regenerate 为真时不复用同一批输入的历史版本：用户点的是「再写一版」。
+     *                   同一份 HTML 仍然只渲染一次，靠渲染规格摘要去重。
+     */
+    public Outcome render(Preparation preparation, String rawHtml, int attempt, long startedAt,
+            String agentRunId, String generationMode, Integer promptTokens, Integer completionTokens,
+            boolean regenerate) throws Exception {
+        return render(preparation, rawHtml, attempt, startedAt, agentRunId, generationMode, promptTokens,
+                completionTokens, regenerate, null);
+    }
+
+    /**
+     * @param precomputed 非空时跳过静态检查与审片，直接用已绑定的结论；质量门与产物校验照旧在真实 MP4 上执行。
+     */
+    public Outcome render(Preparation preparation, String rawHtml, int attempt, long startedAt,
+            String agentRunId, String generationMode, Integer promptTokens, Integer completionTokens,
+            boolean regenerate, Precomputed precomputed) throws Exception {
         String html = normalizeFor(preparation, rawHtml);
         // 固定循环也要按幕记账：token 归到这一版模板上，界面才能回答「这一幕花了多少」。
         java.math.BigDecimal cost = journal.cost(promptTokens, completionTokens);
         int prompt = promptTokens == null ? 0 : promptTokens;
         int completion = completionTokens == null ? 0 : completionTokens;
-        List<String> violations = inspect(html);
+        progress.attempt(preparation.task(), preparation.owner(), preparation.boardId(), preparation.sceneId(),
+                attempt);
+        progress.stage(preparation.task(), preparation.owner(), preparation.boardId(), preparation.sceneId(),
+                TemplateProgressService.Stage.CHECK, "第 " + attempt + " 版静态检查：外部依赖、字体与结构约束");
+        List<String> violations = precomputed == null ? inspect(html) : List.of();
         if (!violations.isEmpty())
             return new Outcome(null, "STATIC_CHECK", false, String.join("；", violations), violations,
                     "SCENE_TEMPLATE_STATIC_CHECK", null);
@@ -258,13 +298,18 @@ public class SceneTemplateService {
                 preparation.renderer().kitHash(), preparation.renderer().version(), preparation.style().id(),
                 preparation.durationMs(), preparation.frames(), preparation.scene().toString(), null,
                 generator.configuration().fingerprint(), generationMode, agentRunId, attempt,
-                prompt, completion, cost);
+                prompt, completion, cost, !regenerate);
         if (slot.reused())
             return new Outcome(slot.template(), slot.template().getStatus(), true, null, List.of(), null, null);
         var row = slot.template();
+        // 新链路的钱记在 animation_call，模板行只做派生展示；显式标记来源，不能靠日期或生成方式猜。
+        if (precomputed != null) registry.markAccountingSource(row.getTemplateId(), "ANIMATION_CALL");
         // 每次提交都用独立任务名：相同模板并发时不会共用一个工作目录。
         String job = "tpl" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 20);
         try {
+            progress.stage(preparation.task(), preparation.owner(), preparation.boardId(), preparation.sceneId(),
+                    TemplateProgressService.Stage.RENDER,
+                    "第 " + attempt + " 版逐帧渲染 " + preparation.frames() + " 帧");
             renderer.submit(job, html, preparation.width(), preparation.height(), preparation.fps(),
                     preparation.durationMs());
             Object rendered = renderer.render(job);
@@ -277,14 +322,23 @@ public class SceneTemplateService {
             }
             var video = (TemplateRenderClient.Rendered) rendered;
             // 编码、画幅、帧率、帧数先量准；少一帧都不能进整片。
+            progress.stage(preparation.task(), preparation.owner(), preparation.boardId(), preparation.sceneId(),
+                    TemplateProgressService.Stage.VERIFY, "校验编码、画幅、帧率与帧数");
             var probe = verifier.verify(video.video(), preparation.width(), preparation.height(),
                     preparation.fps(), preparation.frames(), PROBE_TIMEOUT_SECONDS);
             var quality = verifier.quality(video.video(), preparation.height());
             // 静态检查与帧数都过不了「这画面讲没讲清楚」，这里让模型看几帧再说。
-            var verdict = vision.review(video.frames(), preparation.scene().path("title").asText());
+            progress.stage(preparation.task(), preparation.owner(), preparation.boardId(), preparation.sceneId(),
+                    TemplateProgressService.Stage.VISION, "模型看几帧，检查文字有没有被压住或溢出");
+            // 同一份源码已经审过就不再花第二次钱；结论与源码摘要绑定，代码变了会重新审。
+            var verdict = precomputed == null
+                    ? vision.review(video.frames(), preparation.scene().path("title").asText())
+                    : precomputed.verdict();
             List<String> issues = new ArrayList<>(quality.issues());
             issues.addAll(verdict.issues());
             String sha = TemplateSpecs.sha256(html);
+            progress.stage(preparation.task(), preparation.owner(), preparation.boardId(), preparation.sceneId(),
+                    TemplateProgressService.Stage.UPLOAD, "上传片段并登记这一版");
             String key = "users/" + preparation.owner() + "/tasks/" + preparation.task() + "/templates/"
                     + preparation.sceneId() + "/" + sha.substring(0, 16) + ".mp4";
             storage.putObject(properties.getBucket(), key, video.video(), "video/mp4");
@@ -297,10 +351,16 @@ public class SceneTemplateService {
                     metadata(probe, preparation.sceneId(), preparation.boardId(), preparation.task(),
                             row.getTemplateId(), preparation.style().id()),
                     objects(key, bytes, artifactSha));
+            // 审片也是真实模型调用：它的 token 归到这一版，重渲才不会被说成「零费用」。
+            int totalPrompt = prompt + verdict.promptTokens();
+            int totalCompletion = completion + verdict.completionTokens();
+            java.math.BigDecimal totalCost = journal.cost(totalPrompt, totalCompletion);
+            String checkJson = precomputed == null || precomputed.checkJson() == null
+                    ? video.checkJson() : precomputed.checkJson();
             registry.complete(row, status, assetId, artifactSha, preparation.renderer().kitHash(),
-                    preparation.renderer().version(), video.checkJson(), json(qualityReport(quality)),
+                    preparation.renderer().version(), checkJson, json(qualityReport(quality)),
                     json(visionReport(verdict)), attempt, System.currentTimeMillis() - startedAt,
-                    generationMode, attempt, prompt, completion, cost);
+                    generationMode, attempt, totalPrompt, totalCompletion, totalCost);
             CreationTemplate current = registry.require(preparation.task(), preparation.owner(), row.getTemplateId());
             String feedback = "复核结论：" + status + (issues.isEmpty() ? "" : "；" + String.join("；", issues));
             return new Outcome(current, status, false, feedback, List.copyOf(issues), null, probe);
@@ -839,7 +899,7 @@ public class SceneTemplateService {
      * 模型常在文档前后加一段说明或代码围栏。只截取真正的 HTML，
      * 否则那段话会被当成正文渲染进画面（实测就出现过画面顶部的说明文字）。
      */
-    static String unwrap(String content) {
+    public static String unwrap(String content) {
         if (content == null) return "";
         String text = content.strip();
         String lower = text.toLowerCase(java.util.Locale.ROOT);
@@ -857,7 +917,7 @@ public class SceneTemplateService {
     }
 
     /** 静态检查先于渲染：省掉一次渲染，也让拒绝原因可解释。 */
-    static List<String> inspect(String html) {
+    public static List<String> inspect(String html) {
         List<String> violations = new ArrayList<>();
         if (html == null || html.isBlank()) {
             violations.add("模板为空");

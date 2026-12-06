@@ -7,19 +7,27 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackClassificationMapper;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackFetchJobMapper;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackFetchJobMapper.Job;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalyzeRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalysisOutput;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackChatRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackChatResponse;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackClassificationResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackDashboardResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackDashboardStatRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackEvidenceRetrievalResult;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchJobResponse;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchJobResponse.Status;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackFetchResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackImportResponse;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemFilter;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemResponse;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemsPage;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackKeywordResponse;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackMetricRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackMetricResponse;
@@ -41,8 +49,7 @@ import com.link.linkagent.llm.LLMService;
 import com.link.linkagent.llm.LlmCallResult;
 import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.prompt.service.PromptService;
-import com.link.linkagent.util.LlmJsonUtil;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,9 +70,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -132,16 +142,10 @@ public class CreatorFeedbackService {
     private static final int FEEDBACK_CHAT_ANSWER_MAX_LENGTH = 4000;
     /** Python 脚本执行超时秒数(3分钟)，防止接口卡死时阻塞工作线程 */
     private static final long SCRIPT_TIMEOUT_SECONDS = 180;
-    /**
-     * LLM 批量分类单次最多提交条数。
-     * 为什么是 200：batch=200 条时 prompt 约 15K token，DeepSeek 输出约 8K token，
-     * 总成本可控；超过 200 可能超过部分模型的输出长度限制，导致 JSON 截断。
-     */
-    private static final int LLM_CLASSIFY_BATCH_SIZE = 200;
     /** B站 BV 号正则：10 位字母数字组合，用于从用户输入中提取有效 BV 号 */
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
     /** B站评论弹幕采集脚本路径（相对于项目根目录） */
-    private static final String FEEDBACK_SCRIPT_PATH = "scripts/bilibili_feedback_fetcher.py";
+    private static final String FEEDBACK_SCRIPT_PATH = "integrations/bilibili/bilibili_feedback_fetcher.py";
     /** 脚本采集结果输出目录（相对于项目根目录），后端固定写入，防止页面参数影响服务端写入位置 */
     private static final String FEEDBACK_EXPORT_PATH = "export/bilibili_feedback";
     /**
@@ -176,6 +180,8 @@ public class CreatorFeedbackService {
     private final PromptService promptService;
     /** 发布后流程门禁，防止反馈入口绕过成片媒体探测 */
     private final CreatorMediaWorkflowGateService mediaWorkflowGateService;
+    private final CreatorFeedbackClassificationMapper classificationMapper;
+    private final CreatorFeedbackFetchJobMapper fetchJobMapper;
 
     public CreatorFeedbackService(CreatorTaskMapper creatorTaskMapper,
                                   CreatorBilibiliMapper creatorBilibiliMapper,
@@ -187,7 +193,9 @@ public class CreatorFeedbackService {
                                   CreatorFeedbackEvidenceRetrievalService evidenceRetrievalService,
                                   PromptService promptService,
                                   CreatorMediaWorkflowGateService mediaWorkflowGateService,
-                                  CreatorPublishedVideoContextService publishedVideoContextService) {
+                                  CreatorPublishedVideoContextService publishedVideoContextService,
+                                  CreatorFeedbackClassificationMapper classificationMapper,
+                                  CreatorFeedbackFetchJobMapper fetchJobMapper) {
         this.creatorTaskMapper = creatorTaskMapper;
         this.creatorBilibiliMapper = creatorBilibiliMapper;
         this.creatorFeedbackMapper = creatorFeedbackMapper;
@@ -199,6 +207,8 @@ public class CreatorFeedbackService {
         this.promptService = promptService;
         this.mediaWorkflowGateService = mediaWorkflowGateService;
         this.publishedVideoContextService = publishedVideoContextService;
+        this.classificationMapper = classificationMapper;
+        this.fetchJobMapper = fetchJobMapper;
     }
 
     /**
@@ -215,6 +225,9 @@ public class CreatorFeedbackService {
     @Transactional
     public CreatorFeedbackResponse saveFeedback(String taskId, CreatorFeedbackSaveRequest request) {
         CreatorTaskRecord taskRecord = getTaskReadyForFeedback(taskId);
+        lockFeedbackTask(taskRecord.getTaskId());
+        classificationMapper.clear(taskRecord.getTaskId());
+        fetchJobMapper.dismissCurrent(taskRecord.getTaskId());
         CreatorFeedbackRecord record = new CreatorFeedbackRecord();
         record.setFeedbackId(UUID.randomUUID().toString());
         record.setTaskId(taskRecord.getTaskId());
@@ -267,10 +280,25 @@ public class CreatorFeedbackService {
      * @throws ResponseStatusException 404 任务不存在，400 反馈样例未提交，409 样例在分析期间变化
      */
     public CreatorFeedbackReportResponse analyze(String taskId, CreatorFeedbackAnalyzeRequest request) {
+        return analyze(taskId, request, null, ignored -> {});
+    }
+
+    public String currentAnalysisSource(String taskId) {
+        String id = getTaskReadyForFeedback(taskId).getTaskId();
+        return analysisSource(id, requireFeedbackRecord(id));
+    }
+
+    public CreatorFeedbackReportResponse analyze(String taskId, CreatorFeedbackAnalyzeRequest request,
+                                                  String expectedSource, Consumer<String> onSaved) {
         CreatorTaskRecord taskRecord = getTaskReadyForFeedback(taskId);
         CreatorFeedbackRecord feedbackRecord = requireFeedbackRecord(taskRecord.getTaskId());
+        String source = analysisSource(taskRecord.getTaskId(), feedbackRecord);
+        if (expectedSource != null && !expectedSource.equals(source)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "反馈样例已更新，请按当前样本重新分析");
+        }
         // 写库前要用同一份提示词复核输入，所以这里先把它固定下来
-        String analysisPrompt = buildUserPrompt(taskRecord, feedbackRecord, request);
+        var sources = CreatorFeedbackAnalysisSources.read(creatorFeedbackMapper, taskRecord.getTaskId(), feedbackRecord);
+        String analysisPrompt = buildUserPrompt(taskRecord, feedbackRecord, request) + "\n\n" + sources.prompt(objectMapper);
 
         CreatorFeedbackAnalysisOutput analysisOutput;
         try (LlmUsageContext.UsageScope ignored = LlmUsageContext.open(taskRecord.getTaskId(), "评论弹幕分析")) {
@@ -281,7 +309,7 @@ public class CreatorFeedbackService {
             );
         }
         return transactionTemplate.execute(status ->
-                persistFeedbackAnalysis(taskRecord.getTaskId(), request, analysisPrompt, analysisOutput));
+                persistFeedbackAnalysis(taskRecord.getTaskId(), request, source, analysisPrompt, sources, analysisOutput, onSaved));
     }
 
     /**
@@ -291,19 +319,32 @@ public class CreatorFeedbackService {
      */
     private CreatorFeedbackReportResponse persistFeedbackAnalysis(String taskId,
                                                                   CreatorFeedbackAnalyzeRequest request,
+                                                                  String generatedSource,
                                                                   String generatedPrompt,
-                                                                  CreatorFeedbackAnalysisOutput analysisOutput) {
-        CreatorTaskRecord taskRecord = getTaskRecord(taskId);
+                                                                  CreatorFeedbackAnalysisSources generatedSources,
+                                                                  CreatorFeedbackAnalysisOutput analysisOutput,
+                                                                  Consumer<String> onSaved) {
+        CreatorTaskRecord taskRecord = lockFeedbackTask(taskId);
         CreatorFeedbackRecord feedbackRecord = requireFeedbackRecord(taskRecord.getTaskId());
-        if (!generatedPrompt.equals(buildUserPrompt(taskRecord, feedbackRecord, request))) {
+        var sources = CreatorFeedbackAnalysisSources.read(creatorFeedbackMapper, taskId, feedbackRecord);
+        String currentPrompt = buildUserPrompt(taskRecord, feedbackRecord, request) + "\n\n" + sources.prompt(objectMapper);
+        if (!generatedSource.equals(analysisSource(taskId, feedbackRecord))
+                || !generatedSources.equals(sources) || !generatedPrompt.equals(currentPrompt)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "反馈样例在分析期间发生变化，本次分析结果已丢弃，请重新分析");
         }
-        CreatorFeedbackReportRecord reportRecord = buildReportRecord(taskRecord.getTaskId(), analysisOutput);
+        CreatorFeedbackReportRecord reportRecord = buildReportRecord(taskRecord.getTaskId(), analysisOutput, sources);
         creatorFeedbackMapper.upsertReport(reportRecord);
         invalidateAfterFeedbackAnalysis(taskRecord.getTaskId());
         creatorTaskMapper.updateTaskStatus(taskRecord.getTaskId(), CreatorTaskStatus.FEEDBACK_ANALYZED.name());
+        onSaved.accept(reportRecord.getReportId());
         return getReport(taskRecord.getTaskId());
+    }
+
+    private String analysisSource(String taskId, CreatorFeedbackRecord feedback) {
+        TaskVideoBindingRecord binding = getBoundVideoBinding(taskId);
+        return String.join("|", Objects.toString(feedback.getFeedbackId(), ""), binding.getBvid(),
+                Objects.toString(binding.getBindingId(), ""), Objects.toString(binding.getPublishedVersionId(), ""));
     }
 
     /**
@@ -348,15 +389,15 @@ public class CreatorFeedbackService {
         String fileName = normalizeFileName(file.getOriginalFilename());
         String text = readUploadText(file);
 
-        return importFeedbackText(taskRecord, fileName, text, "从用户上传文件 " + fileName + " 导入", List.of());
+        return importFeedbackText(taskRecord.getTaskId(), fileName, text);
     }
 
     /**
      * 从 B 站采集评论弹幕（BV 号驱动脚本采集）。
      * <p>
      * 执行流程：提取 BV 号 → 定位项目根目录和脚本路径 → 运行 Python 脚本
-     * → 读取脚本生成的 JSON → 分类后落库（落库走导入方法内部的短事务）。
-     * 脚本执行不在事务内（脚本涉及网络 IO），LLM 分类同样在事务外，只有写库阶段开事务。
+     * → 读取脚本生成的 JSON → 保存原文并登记后台分类。
+     * 脚本执行涉及网络 IO，只有写库阶段开事务。
      *
      * @param taskId 创作任务 ID
      * @param request 采集请求，含 BV 输入、最大评论数、最大弹幕数等参数
@@ -364,42 +405,146 @@ public class CreatorFeedbackService {
      * @throws ResponseStatusException 400 BV号无效，409 与任务绑定视频不一致，502 脚本执行失败，504 脚本超时
      */
     public CreatorFeedbackFetchResponse fetchFeedback(String taskId, CreatorFeedbackFetchRequest request) {
-        CreatorTaskRecord taskRecord = getTaskReadyForFeedback(taskId);
+        return runFetchJob(startFetchJob(taskId, UUID.randomUUID().toString(), request, true));
+    }
+
+    public CreatorFeedbackFetchJobResponse enqueueFetch(String taskId, String requestKey, CreatorFeedbackFetchRequest request) {
+        return toFetchJobResponse(startFetchJob(taskId, requestKey.trim(), request, false));
+    }
+
+    public Optional<CreatorFeedbackFetchJobResponse> getCurrentFetch(String taskId) {
+        return fetchJobMapper.findCurrent(getTaskRecord(taskId).getTaskId()).map(this::toFetchJobResponse);
+    }
+
+    public Optional<CreatorFeedbackFetchJobResponse> cancelFetch(String taskId, String jobId) {
+        return transactionTemplate.execute(status -> {
+            String id = taskId.trim();
+            lockFeedbackTask(id);
+            fetchJobMapper.cancel(id, jobId);
+            return fetchJobMapper.findById(id, jobId).map(this::toFetchJobResponse);
+        });
+    }
+
+    private Job startFetchJob(String taskId, String requestKey, CreatorFeedbackFetchRequest request, boolean runNow) {
+        String id = getTaskReadyForFeedback(taskId).getTaskId();
         String bvid = extractBvid(request.bvInput());
-        TaskVideoBindingRecord binding = getBoundVideoBinding(taskRecord.getTaskId());
+        TaskVideoBindingRecord binding = getBoundVideoBinding(id);
         if (!bvid.equals(binding.getBvid())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只能读取当前任务已绑定的视频反馈");
         }
+        if (request.maxComments() == 0 && request.maxDanmaku() == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请至少读取一种反馈，评论数和弹幕数不能同时为 0");
+        }
+        CreatorFeedbackFetchRequest input = new CreatorFeedbackFetchRequest(
+                bvid, request.maxComments(), request.maxRepliesPerComment(), request.maxDanmaku(), request.format());
+        Job job = new Job(UUID.randomUUID().toString(), id, requestKey, bvid, binding.getBindingId(),
+                binding.getPublishedVersionId(), writeFetchJson(input), Status.QUEUED, null, null, null);
+        return transactionTemplate.execute(status -> {
+            lockFeedbackTask(id);
+            requireFetchBinding(job);
+            Optional<Job> previous = fetchJobMapper.findByRequest(id, requestKey);
+            if (previous.isPresent()) {
+                Job accepted = previous.get();
+                if (!input.equals(readFetchJson(accepted.requestJson(), CreatorFeedbackFetchRequest.class))) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "读取参数有变化，请重新提交");
+                }
+                return accepted;
+            }
+            if (fetchJobMapper.findCurrent(id).map(current -> current.status().isActive()).orElse(false)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "此项目正在读取反馈");
+            }
+            fetchJobMapper.dismissCurrent(id);
+            fetchJobMapper.enqueue(job);
+            // 同步接口仍直接返回读取结果，共用项目内的防重复和写入顺序。
+            if (runNow && fetchJobMapper.claim(job.jobId()) == 0) throw stoppedFetch();
+            return job;
+        });
+    }
+
+    CreatorFeedbackFetchResponse runFetchJob(Job job) {
+        try {
+            if (!fetchJobMapper.isRunning(job.jobId())) throw stoppedFetch();
+            getTaskReadyForFeedback(job.taskId());
+            requireFetchBinding(job);
+            return collectAndImport(job);
+        } catch (ResponseStatusException exception) {
+            fetchJobMapper.fail(job.jobId(), TextUtil.abbreviateWithSuffix(
+                    TextUtil.trimToDefault(exception.getReason(), "读取反馈失败"), 600, "…"));
+            throw exception;
+        } catch (RuntimeException exception) {
+            fetchJobMapper.fail(job.jobId(), "保存读取结果失败，可以重新读取。");
+            throw exception;
+        }
+    }
+
+    private CreatorFeedbackFetchResponse collectAndImport(Job job) {
+        CreatorFeedbackFetchRequest request = readFetchJson(job.requestJson(), CreatorFeedbackFetchRequest.class);
+        String bvid = job.bvid();
         Path projectRoot = resolveProjectRoot();
         Path scriptPath = resolveRelativePath(projectRoot, FEEDBACK_SCRIPT_PATH);
         Path outputDir = resolveFeedbackOutputDir(projectRoot);
 
-        runFeedbackScript(projectRoot, scriptPath, outputDir, bvid, request);
+        runFeedbackScript(projectRoot, scriptPath, outputDir, bvid, request,
+                () -> fetchJobMapper.isRunning(job.jobId()));
+        if (fetchJobMapper.beginImport(job.jobId()) == 0) throw stoppedFetch();
 
-        String jsonFileName = bvid + "_feedback.json";
-        Path jsonPath = outputDir.resolve(jsonFileName).normalize();
-        String jsonText = readGeneratedText(jsonPath);
-        CreatorFeedbackImportResponse importResponse = importFeedbackText(
-                taskRecord,
-                jsonFileName,
-                jsonText,
-                "从页面 BV 参数 " + bvid + " 执行项目内脚本导入",
-                List.of()
-        );
-        if (importResponse == null) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "评论弹幕导入事务没有返回结果");
+        List<String> warnings = new ArrayList<>();
+        JsonNode payload = readFeedbackJson(readGeneratedText(outputDir.resolve(bvid + "_feedback.json")));
+        ImportedFeedback imported = readScriptFeedback(payload, warnings);
+        List<CreatorFeedbackItemRecord> items = limitImportedItems(imported.items(), warnings);
+        validateFetchedFeedback(job.bvid(), request, payload, items.isEmpty(), warnings);
+        int classificationCount = prepareImportedItems(job.taskId(), items);
+        List<String> files = listGeneratedOutputFiles(outputDir, bvid, request.format());
+        return transactionTemplate.execute(status -> {
+            String id = job.taskId();
+            lockFeedbackTask(id);
+            requireFetchBinding(job);
+            if (!fetchJobMapper.isRunning(job.jobId())) throw stoppedFetch();
+            // 新发布视频可能还没有评论，空样本也有正常回执，但不会替换已有分析和明细。
+            CreatorFeedbackImportResponse counts = items.isEmpty()
+                    ? new CreatorFeedbackImportResponse(id, 0, 0, false, warnings)
+                    : persistImportedFeedback(id, items, classificationCount, imported.metric(),
+                            "从 B 站视频 " + bvid + " 读取", warnings);
+            CreatorFeedbackFetchResponse result = new CreatorFeedbackFetchResponse(
+                    id, bvid, outputDir.toString(), files,
+                    counts.commentCount(), counts.danmakuCount(), counts.metricImported(), counts.warnings());
+            if (fetchJobMapper.complete(job.jobId(), writeFetchJson(result)) == 0) throw stoppedFetch();
+            return result;
+        });
+    }
+
+    private void requireFetchBinding(Job job) {
+        TaskVideoBindingRecord binding = getBoundVideoBinding(job.taskId());
+        if (!job.bvid().equals(binding.getBvid()) || !Objects.equals(job.bindingId(), binding.getBindingId())
+                || !Objects.equals(job.publishedVersionId(), binding.getPublishedVersionId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已发布视频发生变化，请按当前绑定重新读取");
         }
+    }
 
-        return new CreatorFeedbackFetchResponse(
-                taskRecord.getTaskId(),
-                bvid,
-                outputDir.toString(),
-                listGeneratedOutputFiles(outputDir, bvid, request.format()),
-                importResponse.commentCount(),
-                importResponse.danmakuCount(),
-                importResponse.metricImported(),
-                importResponse.warnings()
-        );
+    private ResponseStatusException stoppedFetch() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "反馈读取已停止");
+    }
+
+    private CreatorFeedbackFetchJobResponse toFetchJobResponse(Job job) {
+        return new CreatorFeedbackFetchJobResponse(job.jobId(), job.bvid(), job.status(),
+                job.resultJson() == null ? null : readFetchJson(job.resultJson(), CreatorFeedbackFetchResponse.class),
+                job.errorMessage(), job.finishedAt());
+    }
+
+    private String writeFetchJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException exception) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "保存反馈读取记录失败", exception);
+        }
+    }
+
+    private <T> T readFetchJson(String json, Class<T> type) {
+        try {
+            return objectMapper.readValue(json, type);
+        } catch (JsonProcessingException exception) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "无法读取反馈采集记录", exception);
+        }
     }
 
     /**
@@ -413,6 +558,7 @@ public class CreatorFeedbackService {
      * @return 仪表盘聚合数据
      * @throws ResponseStatusException 404 任务不存在或明细未导入
      */
+    @Transactional(readOnly = true)
     public CreatorFeedbackDashboardResponse getDashboard(String taskId) {
         getTaskRecord(taskId);
         // 仪表盘从已落库明细恢复，不依赖上传请求的临时状态，页面刷新后也能稳定展示。
@@ -423,7 +569,7 @@ public class CreatorFeedbackService {
 
         List<String> warnings = new ArrayList<>();
         if (items.size() >= DASHBOARD_ITEM_LIMIT) {
-            warnings.add("仪表盘最多读取最近 " + DASHBOARD_ITEM_LIMIT + " 条明细，更多数据后续再做分页。");
+            warnings.add("关键词和弹幕时间线最多统计最近 " + DASHBOARD_ITEM_LIMIT + " 条明细。原始反馈可查看完整明细。");
         }
         CreatorFeedbackMetricResponse metric = creatorFeedbackMapper.findMetricByTaskId(taskId.trim())
                 .map(this::toMetricResponse)
@@ -457,8 +603,34 @@ public class CreatorFeedbackService {
                 buildDanmakuTimeline(items),
                 topCommentItems,
                 recentItems,
-                warnings
+                warnings,
+                classificationMapper.findStatus(taskId.trim()).orElse(null)
         );
+    }
+
+    public Optional<CreatorFeedbackClassificationResponse> getClassification(String taskId) {
+        return classificationMapper.findStatus(getTaskRecord(taskId).getTaskId());
+    }
+
+    @Transactional
+    public Optional<CreatorFeedbackClassificationResponse> retryClassification(String taskId) {
+        String id = getTaskReadyForFeedback(taskId).getTaskId();
+        lockFeedbackTask(id);
+        classificationMapper.retry(id, UUID.randomUUID().toString());
+        return classificationMapper.findStatus(id);
+    }
+
+    @Transactional(readOnly = true)
+    public CreatorFeedbackItemsPage listItems(String taskId, CreatorFeedbackItemFilter filter, int requestedPage, int size) {
+        String id = getTaskRecord(taskId).getTaskId();
+        long total = creatorFeedbackMapper.countFilteredItems(id, filter);
+        if (total == 0) return new CreatorFeedbackItemsPage(List.of(), 0, 1, size);
+        // 重新导入后页数可能变少，回到仍有数据的最后一页。
+        int page = (int) Math.min(requestedPage, (total - 1) / size + 1);
+        long offset = (long) (page - 1) * size;
+        var items = creatorFeedbackMapper.listFilteredItems(id, filter, size, offset)
+                .stream().map(this::toItemResponse).toList();
+        return new CreatorFeedbackItemsPage(items, total, page, size);
     }
 
     /**
@@ -540,37 +712,27 @@ public class CreatorFeedbackService {
      * 事务边界：分类是一次或多次模型调用，必须放在事务外；写库阶段的软删除与批量插入必须同一事务，
      * 否则用户可能看到"旧明细已删、新明细没进来"的空窗。
      *
-     * @param taskRecord 创作任务记录
+     * @param taskId 创作任务 ID
      * @param fileName 导入文件名（用于判断 JSON 还是 TXT 解析路径）
      * @param text 原始文本内容
-     * @param sourceDescription 来源描述（用于旧分析入口的补充上下文）
-     * @param initialWarnings 初始警告（如文件截断提示）
      * @return 导入结果统计
      */
-    private CreatorFeedbackImportResponse importFeedbackText(CreatorTaskRecord taskRecord,
-                                                             String fileName,
-                                                             String text,
-                                                             String sourceDescription,
-                                                             List<String> initialWarnings) {
-        List<String> warnings = new ArrayList<>(initialWarnings);
+    private CreatorFeedbackImportResponse importFeedbackText(String taskId, String fileName, String text) {
+        List<String> warnings = new ArrayList<>();
         ImportedFeedback importedFeedback = parseImportedFeedback(fileName, text, warnings);
         List<CreatorFeedbackItemRecord> items = limitImportedItems(importedFeedback.items(), warnings);
         if (items.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "导入文件没有可用的评论或弹幕内容");
         }
 
-        // 先做不需要模型的规则过滤，减少送进模型的条数，再把 LLM 分类放在事务外执行
-        List<CreatorFeedbackItemRecord> itemsNeedingClassification =
-                applyTaskIdAndRuleFilters(taskRecord.getTaskId(), items);
-        classifyItemsWithFallback(itemsNeedingClassification);
+        int classificationCount = prepareImportedItems(taskId, items);
 
-        CreatorFeedbackImportResponse importResponse = transactionTemplate.execute(status -> persistImportedFeedback(
-                taskRecord,
-                items,
-                importedFeedback.metric(),
-                sourceDescription,
-                warnings
-        ));
+        CreatorFeedbackImportResponse importResponse = transactionTemplate.execute(status -> {
+            lockFeedbackTask(taskId);
+            fetchJobMapper.dismissCurrent(taskId);
+            return persistImportedFeedback(taskId, items, classificationCount, importedFeedback.metric(),
+                    "从用户上传文件 " + fileName + " 导入", warnings);
+        });
         if (importResponse == null) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "评论弹幕导入事务没有返回结果");
         }
@@ -580,29 +742,36 @@ public class CreatorFeedbackService {
     /**
      * 短事务内的导入落库：先软删旧明细再插入新批次，最后回填旧入口样例并让下游结论失效。
      */
-    private CreatorFeedbackImportResponse persistImportedFeedback(CreatorTaskRecord taskRecord,
+    private CreatorFeedbackImportResponse persistImportedFeedback(String taskId,
                                                                  List<CreatorFeedbackItemRecord> items,
+                                                                 int classificationCount,
                                                                  CreatorFeedbackMetricRecord metric,
                                                                  String sourceDescription,
                                                                  List<String> warnings) {
         // 每次导入都让新批次覆盖旧明细，是为了让仪表盘、旧分析入口和当前页面看到同一批样例。
-        creatorFeedbackMapper.softDeleteItemsByTaskId(taskRecord.getTaskId());
-        creatorFeedbackMapper.softDeleteMetricByTaskId(taskRecord.getTaskId());
+        creatorFeedbackMapper.softDeleteItemsByTaskId(taskId);
+        creatorFeedbackMapper.softDeleteMetricByTaskId(taskId);
         for (CreatorFeedbackItemRecord item : items) {
             creatorFeedbackMapper.insertItem(item);
         }
         if (metric != null) {
-            metric.setTaskId(taskRecord.getTaskId());
+            metric.setTaskId(taskId);
             creatorFeedbackMapper.upsertMetric(metric);
         }
         // 旧 LLM 分析接口仍读取整段样例；这里回填旧表，是为了让"导入后直接分析反馈"这条链路不断。
-        upsertLegacyFeedbackFromItems(taskRecord.getTaskId(), sourceDescription, items);
-        invalidateAfterFeedbackChange(taskRecord.getTaskId());
+        upsertLegacyFeedbackFromItems(taskId, sourceDescription, items);
+        invalidateAfterFeedbackChange(taskId);
+        // 分类队列和原文同事务写入，防止页面看到没有对应明细的作业。
+        if (classificationCount > 0) {
+            classificationMapper.enqueue(taskId, UUID.randomUUID().toString(), classificationCount);
+        } else {
+            classificationMapper.clear(taskId);
+        }
 
         int commentCount = countBySource(items, "COMMENT");
         int danmakuCount = countBySource(items, "DANMAKU");
         return new CreatorFeedbackImportResponse(
-                taskRecord.getTaskId(),
+                taskId,
                 commentCount,
                 danmakuCount,
                 metric != null,
@@ -639,7 +808,7 @@ public class CreatorFeedbackService {
      *   <li>user.dir（当前工作目录）</li>
      *   <li>classpath 位置（从 JAR/WAR 部署路径反推）</li>
      * </ol>
-     * 对每个候选路径向上遍历父目录，找到包含 scripts/bilibili_feedback_fetcher.py 的那一级作为项目根目录。
+     * 对每个候选路径向上遍历父目录，找到包含 integrations/bilibili/bilibili_feedback_fetcher.py 的那一级作为项目根目录。
      * 这种向上查找策略兼容 IDE 内部运行（working directory 在子模块）和 JAR 部署两种场景。
      *
      * @return 项目根目录 Path
@@ -717,13 +886,15 @@ public class CreatorFeedbackService {
      * @param outputDir 输出目录
      * @param bvid BV 号
      * @param request 采集请求参数（最大评论数、弹幕数、格式）
+     * @param running 作业未停止且仍在有效期内
      * @throws ResponseStatusException 500 脚本不存在或 Python 不可用，502 脚本执行失败，504 超时
      */
     private void runFeedbackScript(Path projectRoot,
                                    Path scriptPath,
                                    Path outputDir,
                                    String bvid,
-                                   CreatorFeedbackFetchRequest request) {
+                                   CreatorFeedbackFetchRequest request,
+                                   BooleanSupplier running) {
         if (!Files.isRegularFile(scriptPath)) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "B 站评论弹幕采集脚本不存在");
         }
@@ -745,27 +916,41 @@ public class CreatorFeedbackService {
         ProcessBuilder processBuilder = new ProcessBuilder(command);
         processBuilder.directory(projectRoot.toFile());
         processBuilder.redirectErrorStream(true);
+        processBuilder.environment().put("PYTHONIOENCODING", "utf-8");
+        Path logPath = outputDir.resolve(".collector.log");
+        // 先重定向输出，避免 stdout 管道写满时脚本和等待它退出的线程相互阻塞。
+        processBuilder.redirectOutput(logPath.toFile());
 
+        Process process = null;
         try {
-            // 脚本执行设置总超时，是为了防止平台接口卡住时占用后端工作线程。
-            Process process = processBuilder.start();
-            boolean finished = process.waitFor(SCRIPT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly();
-                throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "B 站评论弹幕采集脚本执行超时");
+            if (!running.getAsBoolean()) throw stoppedFetch();
+            process = processBuilder.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SCRIPT_TIMEOUT_SECONDS);
+            while (!process.waitFor(1, TimeUnit.SECONDS)) {
+                if (!running.getAsBoolean()) throw stoppedFetch();
+                if (System.nanoTime() >= deadline) {
+                    throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "B 站反馈读取超时，可以重新读取");
+                }
             }
-            String scriptOutput = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             if (process.exitValue() != 0) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_GATEWAY,
-                        "B 站评论弹幕采集脚本执行失败：" + normalizeScriptOutput(scriptOutput)
-                );
+                try (var stream = Files.newInputStream(logPath)) {
+                    String scriptOutput = new String(stream.readNBytes(4096), StandardCharsets.UTF_8);
+                    throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                            "B 站反馈读取失败：" + normalizeScriptOutput(scriptOutput));
+                }
             }
         } catch (IOException exception) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "执行 Python 脚本失败，请确认本机 python 命令可用");
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "B 站评论弹幕采集脚本被中断");
+        } finally {
+            if (process != null && process.isAlive()) process.destroyForcibly();
+            try {
+                Files.deleteIfExists(logPath);
+            } catch (IOException ignored) {
+                // 子进程刚停止时文件句柄可能尚未释放，不影响已记录的读取结果。
+            }
         }
     }
 
@@ -823,6 +1008,11 @@ public class CreatorFeedbackService {
         );
         getBoundVideoBinding(taskRecord.getTaskId());
         return taskRecord;
+    }
+
+    private CreatorTaskRecord lockFeedbackTask(String taskId) {
+        return creatorTaskMapper.lockTaskForDeletion(taskId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "创作任务不存在"));
     }
 
     /**
@@ -914,15 +1104,46 @@ public class CreatorFeedbackService {
     }
 
     private ImportedFeedback parseScriptJson(String text, List<String> warnings) {
+        return readScriptFeedback(readFeedbackJson(text), warnings);
+    }
+
+    private JsonNode readFeedbackJson(String text) {
         try {
-            JsonNode rootNode = objectMapper.readTree(text);
-            List<CreatorFeedbackItemRecord> items = new ArrayList<>();
-            readJsonWarnings(rootNode, warnings);
-            readJsonComments(rootNode.path("comments").path("rootComments"), items);
-            readJsonDanmaku(rootNode.path("danmaku").path("pages"), items);
-            return new ImportedFeedback(items, buildMetricRecord(rootNode));
+            return objectMapper.readTree(text);
         } catch (JsonProcessingException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "JSON 文件格式不正确");
+        }
+    }
+
+    private ImportedFeedback readScriptFeedback(JsonNode rootNode, List<String> warnings) {
+        List<CreatorFeedbackItemRecord> items = new ArrayList<>();
+        readJsonWarnings(rootNode, warnings);
+        readJsonComments(rootNode.path("comments").path("rootComments"), items);
+        readJsonDanmaku(rootNode.path("danmaku").path("pages"), items);
+        return new ImportedFeedback(items, buildMetricRecord(rootNode));
+    }
+
+    private void validateFetchedFeedback(String bvid, CreatorFeedbackFetchRequest request, JsonNode payload,
+                                         boolean empty, List<String> warnings) {
+        String returnedBvid = TextUtil.trimToNull(payload.path("video").path("bvid").asText(null));
+        if (returnedBvid != null && !bvid.equals(returnedBvid)) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "B 站返回了不同视频的数据，请重新读取");
+        }
+        JsonNode comments = payload.path("comments");
+        JsonNode danmaku = payload.path("danmaku");
+        if ((request.maxComments() > 0 && !comments.path("rootComments").isArray())
+                || (request.maxDanmaku() > 0 && !danmaku.path("pages").isArray())) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "B 站采集结果缺少评论或弹幕数据");
+        }
+        boolean commentFailure = request.maxComments() > 0
+                && ("FAILED".equals(comments.path("status").asText()) || comments.hasNonNull("emptyReason"));
+        String danmakuStatus = danmaku.path("status").asText();
+        boolean danmakuFailure = request.maxDanmaku() > 0 && ("FAILED".equals(danmakuStatus) || "PARTIAL".equals(danmakuStatus));
+        if (commentFailure || danmakuFailure) {
+            String message = commentFailure && danmakuFailure ? "评论和弹幕未能读取"
+                    : commentFailure ? "评论未能读取" : "有弹幕未能读取";
+            if (empty) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, message + "，请稍后重新读取");
+            if (warnings.isEmpty()) warnings.add(message + "，已保存本次读取到的明细");
         }
     }
 
@@ -1128,7 +1349,7 @@ public class CreatorFeedbackService {
         if (items.size() <= IMPORT_ITEM_MAX_COUNT) {
             return items;
         }
-        warnings.add("导入明细超过 " + IMPORT_ITEM_MAX_COUNT + " 条，当前版本已截断，后续可改为分页导入。");
+        warnings.add("文件超过单次导入范围，本次保留最先读取的 " + IMPORT_ITEM_MAX_COUNT + " 条明细。");
         return new ArrayList<>(items.subList(0, IMPORT_ITEM_MAX_COUNT));
     }
 
@@ -1149,24 +1370,10 @@ public class CreatorFeedbackService {
         return record;
     }
 
-    /**
-     * 为导入明细应用任务 ID，并做不需要模型的第一阶段过滤（规则前置）。
-     * <p>
-     * 过滤空语义和重复内容——这两个判断不需要 LLM，规则即可 100% 准确判断。
-     * 先过滤可以降低 LLM 待分类条数，节省 Token 成本。
-     * <p>
-     * 为什么拆成两段：本方法不调用模型，可以和写库事务一起重新安排；
-     * 真正的 LLM 分类被放进 {@link #classifyItemsWithFallback(List)}，必须在事务外调用。
-     *
-     * @param taskId 创作任务 ID
-     * @param items 待分类明细列表（原地修改，每个 item 会被设置 taskId / noise / category / sentiment / reason）
-     * @return 还需要 LLM 分类的明细列表
-     */
-    private List<CreatorFeedbackItemRecord> applyTaskIdAndRuleFilters(String taskId,
-                                                                     List<CreatorFeedbackItemRecord> items) {
+    /** 标记噪声并给有效明细加上初始标签，返回待模型分类的条数。 */
+    private int prepareImportedItems(String taskId, List<CreatorFeedbackItemRecord> items) {
         Map<String, Integer> seenContent = new LinkedHashMap<>();
-        // 第一步：过滤空语义和重复内容（不需要 LLM，规则即可准确判断）
-        List<CreatorFeedbackItemRecord> itemsNeedingClassification = new ArrayList<>();
+        int classificationCount = 0;
         for (CreatorFeedbackItemRecord item : items) {
             item.setTaskId(taskId);
             String normalized = normalizeForDuplicate(item.getContent());
@@ -1187,30 +1394,10 @@ public class CreatorFeedbackService {
                 continue;
             }
             item.setNoise(false);
-            itemsNeedingClassification.add(item);
+            classifyItemByRules(item);
+            classificationCount++;
         }
-        return itemsNeedingClassification;
-    }
-
-    /**
-     * 第二阶段：使用 LLM 批量分类剩余的"有效内容"，分批次提交避免 prompt 过长。
-     * <p>
-     * LLM 失败时自动降级为关键词规则分类，保证导入流程不中断——宁可分类精度降低，
-     * 也不让用户因为一次 LLM 故障就无法导入数据。
-     * <p>
-     * 本方法必须在数据库事务外调用：一次导入可能触发多批模型调用，包在事务里会长期占用连接。
-     */
-    private void classifyItemsWithFallback(List<CreatorFeedbackItemRecord> itemsNeedingClassification) {
-        if (itemsNeedingClassification.isEmpty()) {
-            return;
-        }
-        boolean llmClassified = classifyItemsByLlm(itemsNeedingClassification);
-        if (!llmClassified) {
-            // LLM 分类失败时降级为关键词规则，保证导入流程不中断
-            for (CreatorFeedbackItemRecord item : itemsNeedingClassification) {
-                classifyItemByRules(item);
-            }
-        }
+        return classificationCount;
     }
 
     /**
@@ -1252,133 +1439,7 @@ public class CreatorFeedbackService {
         return lowerValue.matches("(ha|haha|hhh|233|666|www)+") || normalized.matches("[哈啊]+");
     }
 
-    /**
-     * 使用 LLM 批量分类评论/弹幕。
-     * 相比关键词规则，LLM 能理解语境和讽刺，分类准确率从 ~60% 提升到 ~90%。
-     *
-     * @return true 表示 LLM 分类成功，false 表示需要降级
-     */
-    private boolean classifyItemsByLlm(List<CreatorFeedbackItemRecord> items) {
-        try {
-            // 分批提交，避免单次 prompt 过长
-            for (int batchStart = 0; batchStart < items.size(); batchStart += LLM_CLASSIFY_BATCH_SIZE) {
-                int batchEnd = Math.min(batchStart + LLM_CLASSIFY_BATCH_SIZE, items.size());
-                List<CreatorFeedbackItemRecord> batch = items.subList(batchStart, batchEnd);
-                Map<Integer, ClassificationResult> results = callLlmForClassification(batch);
-                // 将 LLM 返回的分类结果写入每条记录
-                for (int i = 0; i < batch.size(); i++) {
-                    CreatorFeedbackItemRecord item = batch.get(i);
-                    ClassificationResult result = results.get(i);
-                    if (result != null) {
-                        item.setCategory(result.category);
-                        item.setSentiment(result.sentiment);
-                        item.setReason(result.reason);
-                    } else {
-                        // LLM 漏掉了这一条，降级为规则分类
-                        classifyItemByRules(item);
-                    }
-                }
-            }
-            return true;
-        } catch (Exception exception) {
-            // LLM 调用失败（网络、超时、返回格式错误等），静默降级
-            return false;
-        }
-    }
-
-    /**
-     * 调用 LLM 对一批评论/弹幕进行批量分类。
-     * 使用结构化 prompt 要求 LLM 返回 JSON 数组，每个元素对应一条内容的分类结果。
-     */
-    private Map<Integer, ClassificationResult> callLlmForClassification(List<CreatorFeedbackItemRecord> batch) {
-        // 构建批量分类 prompt
-        StringBuilder itemsText = new StringBuilder();
-        for (int i = 0; i < batch.size(); i++) {
-            CreatorFeedbackItemRecord item = batch.get(i);
-            itemsText.append(i)
-                    .append(". [")
-                    .append("DANMAKU".equals(item.getSourceType()) ? "弹幕" : "评论")
-                    .append("] ")
-                    .append(item.getContent())
-                    .append("\n");
-        }
-
-        String systemPrompt = """
-                你是一个B站评论弹幕分类助手。你需要为每条内容同时给出分类和情绪标签。
-
-                评论分类选项（7选1）：
-                - QUESTION：提问、求解答
-                - SUGGESTION：提出建议或改进方向
-                - DOUBT：质疑、反驳、指出错误
-                - APPROVAL：认可、感谢、觉得有用
-                - EMOTION：纯情绪表达（感叹、好笑、感动等）
-                - INTERACTION：催更、求关注、求资料等互动诉求
-                - OTHER：以上都不适用
-
-                弹幕分类选项（7选1）：
-                - QUESTION_POINT：对特定时间点的疑问
-                - COMPLAINT：吐槽、不满、抱怨节奏/语速/内容
-                - EMOTION_PEAK：情绪高峰反应（好笑、燃、泪目等）
-                - RESONANCE：认同、共鸣、表示理解
-                - KNOWLEDGE_REACTION：对知识点/工具/流程的认知反应
-                - OTHER：以上都不适用
-
-                情绪分类（3选1）：POSITIVE / NEGATIVE / NEUTRAL
-
-                输出格式：严格 JSON 数组，每个元素包含 index（数字，对应输入编号）、category（字符串）、sentiment（字符串）、reason（简短的一句话解释为什么这么分）。
-
-                示例输出：
-                [{"index":0,"category":"QUESTION","sentiment":"NEUTRAL","reason":"用户在询问具体操作步骤"},
-                 {"index":1,"category":"APPROVAL","sentiment":"POSITIVE","reason":"用户表示感谢和认可"}]
-                """;
-
-        String userPrompt = "请为以下内容逐条分类：\n\n" + itemsText;
-
-        String rawResponse = llmService.chat(systemPrompt, userPrompt);
-        return parseClassificationResponse(rawResponse);
-    }
-
-    /**
-     * 解析 LLM 返回的批量分类 JSON 结果。
-     */
-    private Map<Integer, ClassificationResult> parseClassificationResponse(String rawResponse) {
-        Map<Integer, ClassificationResult> results = new LinkedHashMap<>();
-        try {
-            // LLM 可能返回带有 markdown 代码块的 JSON，先用工具方法提取纯 JSON
-            JsonNode rootNode = objectMapper.readTree(LlmJsonUtil.extractJsonObject(rawResponse));
-            if (rootNode.isArray()) {
-                for (JsonNode node : rootNode) {
-                    int index = node.get("index").asInt(-1);
-                    if (index < 0) {
-                        continue;
-                    }
-                    String category = node.has("category") ? node.get("category").asText("OTHER") : "OTHER";
-                    String sentiment = node.has("sentiment") ? node.get("sentiment").asText("NEUTRAL") : "NEUTRAL";
-                    String reason = node.has("reason") ? node.get("reason").asText("LLM 批量分类") : "LLM 批量分类";
-                    results.put(index, new ClassificationResult(category, sentiment, reason));
-                }
-            }
-        } catch (Exception exception) {
-            // JSON 解析失败，返回空结果，让调用方降级为规则分类
-        }
-        return results;
-    }
-
-    /**
-     * LLM 分类结果内部数据结构。
-     */
-    private record ClassificationResult(String category, String sentiment, String reason) {}
-
-    /**
-     * 关键词规则分类 —— LLM 分类失败时的降级方案。
-     * <p>
-     * 保留原有关键词匹配逻辑，确保导入流程不会因为 LLM 不可用而中断。
-     * 为什么不做更复杂的规则（如正则嵌套、词典优先级）：规则越复杂越容易误判，
-     * B站评论区语义多变（反讽、玩梗、缩写），关键词匹配的精度天花板约 60%，
-     * 追加规则对精度提升有限，保留简单透明实现即可。真正的精度提升交给 LLM。
-     *
-     * @param item 待分类的明细记录（原地修改 category / sentiment / reason）
-     */
+    /** 给原文生成可直接查看的初始标签。 */
     private void classifyItemByRules(CreatorFeedbackItemRecord item) {
         if ("DANMAKU".equals(item.getSourceType())) {
             item.setCategory(classifyDanmakuByRules(item.getContent()));
@@ -1386,7 +1447,7 @@ public class CreatorFeedbackService {
             item.setCategory(classifyCommentByRules(item.getContent()));
         }
         item.setSentiment(classifySentimentByRules(item.getContent(), item.getCategory()));
-        item.setReason("当前版本降级使用关键词规则分类，后续 LLM 可用时自动切换。");
+        item.setReason("按关键词进行初步分类。");
     }
 
     private String classifyCommentByRules(String content) {
@@ -1673,7 +1734,8 @@ public class CreatorFeedbackService {
 
     private CreatorFeedbackReportRecord buildReportRecord(
             String taskId,
-            CreatorFeedbackAnalysisOutput analysisOutput
+            CreatorFeedbackAnalysisOutput analysisOutput,
+            CreatorFeedbackAnalysisSources sources
     ) {
         CreatorFeedbackReportRecord record = new CreatorFeedbackReportRecord();
         record.setReportId(UUID.randomUUID().toString());
@@ -1683,12 +1745,16 @@ public class CreatorFeedbackService {
         record.setSentimentSummary(analysisOutput.sentimentSummary());
         record.setControversyPoints(writeJson(analysisOutput.controversyPoints()));
         record.setMisunderstandingPoints(writeJson(analysisOutput.misunderstandingPoints()));
-        record.setNextContentSuggestions(writeJson(analysisOutput.nextContentSuggestions()));
+        Set<String> cited = new LinkedHashSet<>();
+        record.setNextContentSuggestions(writeJson(sources.resolveActions(analysisOutput.nextContentSuggestions(),
+                CreatorFeedbackAnalysisOutput.NextContentSuggestion::evidenceRefs, objectMapper, cited)));
         record.setInteractionSuggestions(writeJson(analysisOutput.interactionSuggestions()));
         record.setCreatorFeedbackDilemma(analysisOutput.creatorFeedbackDilemma());
         record.setAudienceCoreConcern(analysisOutput.audienceCoreConcern());
         record.setMisunderstandingSourceAnalysis(writeJson(analysisOutput.misunderstandingSourceAnalysis()));
-        record.setFeedbackActionPlan(writeJson(analysisOutput.feedbackActionPlan()));
+        record.setFeedbackActionPlan(writeJson(sources.resolveActions(analysisOutput.feedbackActionPlan(),
+                CreatorFeedbackAnalysisOutput.FeedbackAction::evidenceRefs, objectMapper, cited)));
+        if (!cited.isEmpty()) record.setEvidenceSources(writeJson(sources.citedQuotes(cited)));
         record.setRawOutput(writeJson(analysisOutput));
         record.setParseStatus("PARSED");
         return record;
@@ -1936,6 +2002,7 @@ public class CreatorFeedbackService {
                 record.getAudienceCoreConcern(),
                 record.getMisunderstandingSourceAnalysis(),
                 record.getFeedbackActionPlan(),
+                record.getEvidenceSources(),
                 record.getRawOutput(),
                 record.getParseStatus(),
                 record.getCreateTime(),

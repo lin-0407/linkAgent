@@ -151,7 +151,7 @@ public class StoryboardWorker implements AutoCloseable {
             // 模型只能用 null 表达“没有”，但自动生成的 schema 不给 null 分支，实际会填 0 或空串；
             // 先归一化再走严格校验，避免把占位值当成业务违规。“没有草稿”时模型自选的制作方式也必须丢弃。
             // 代码块包裹或前后带解释仍按同一份 JSON 处理，不能因为多了一行 markdown 就整次失败。
-            var root=codec.read(com.link.linkagent.util.LlmJsonUtil.extractJsonObject(raw.content()));
+            var root=codec.read(com.link.linkagent.llm.LlmJsonUtil.extractJsonObject(raw.content()));
             var context=request.path("context");
             var allowedSources=new LinkedHashSet<String>(Set.of("brief:user"));
             for(var node:List.of(context.path("sources").path("materials"),context.path("sources").path("revisions")))

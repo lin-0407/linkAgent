@@ -108,9 +108,11 @@ public record CreatorReportAnalysisOutput(
     public record NextActionSuggestion(
             String suggestion,
             String reason,
-            String priority
+            String priority,
+            List<String> evidenceRefs
     ) {
         public NextActionSuggestion {
+            evidenceRefs = evidenceRefs == null ? List.of() : evidenceRefs;
             suggestion = requireText(suggestion, "nextActionSuggestions[].suggestion");
             reason = requireText(reason, "nextActionSuggestions[].reason");
             priority = requireText(priority, "nextActionSuggestions[].priority");

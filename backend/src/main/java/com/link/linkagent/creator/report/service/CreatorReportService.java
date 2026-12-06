@@ -6,11 +6,13 @@ import com.link.linkagent.assistant.CreatorBusinessAgentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.link.linkagent.creator.competitor.mapper.CreatorCompetitorMapper;
 import com.link.linkagent.creator.competitor.model.CreatorCompetitorReportRecord;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackMetricRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackReportRecord;
+import com.link.linkagent.creator.feedback.service.CreatorFeedbackAnalysisSources;
 import com.link.linkagent.creator.media.workflow.CreatorMediaWorkflowGateService;
 import com.link.linkagent.creator.preference.service.CreatorPreferenceService;
 import com.link.linkagent.creator.report.mapper.CreatorReportMapper;
@@ -26,16 +28,20 @@ import com.link.linkagent.creator.task.model.CreatorTaskSummaryRecord;
 import com.link.linkagent.llm.LLMService;
 import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.prompt.service.PromptService;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * 创作复盘报告服务 —— 创作者工作流终段：聚合发布后视频指标、观众反馈分析和竞品对比结果，
@@ -43,8 +49,7 @@ import java.util.UUID;
  *
  * <h3>架构定位</h3>
  * 位于创作者工作流管道的最末端（实际发布 → 反馈分析/竞品分析 → 复盘报告）。该服务
- * 的角色是"汇总者"而非"入口"——它只读取已落库的发布后数据，不直接访问 B 站 API
- * 或原始评论数据，也不读取发布方案、制作蓝图或任务原始素材。
+ * 聚合已落库的发布后数据，并从当前任务的反馈明细中提供可核对的原文。
  *
  * <h3>核心设计决策</h3>
  * <ol>
@@ -170,6 +175,17 @@ public class CreatorReportService {
      * @throws ResponseStatusException 发布后分析结果不存在时抛 BAD_REQUEST，阶段或结果不完整时抛 CONFLICT
      */
     public CreatorReportResponse analyze(String taskId, CreatorReportAnalyzeRequest request) {
+        return analyze(taskId, request, null, ignored -> {});
+    }
+
+    public String currentAnalysisSource(String taskId) {
+        String id = getTaskReadyForReport(taskId).getTaskId();
+        return analysisSource(requireParsedFeedbackReport(id), findParsedCompetitorReport(id),
+                creatorFeedbackMapper.findMetricByTaskId(id).orElse(null));
+    }
+
+    public CreatorReportResponse analyze(String taskId, CreatorReportAnalyzeRequest request,
+                                         String expectedSource, Consumer<String> onSaved) {
         CreatorTaskRecord taskRecord = getTaskReadyForReport(taskId);
         // 复盘只校验发布后分析结果，已有成片任务无需补造发布方案或制作蓝图。
         CreatorFeedbackReportRecord feedbackReportRecord = requireParsedFeedbackReport(taskRecord.getTaskId());
@@ -177,11 +193,16 @@ public class CreatorReportService {
         CreatorFeedbackMetricRecord videoMetricRecord = creatorFeedbackMapper
                 .findMetricByTaskId(taskRecord.getTaskId())
                 .orElse(null);
+        String source = analysisSource(feedbackReportRecord, competitorReportRecord, videoMetricRecord);
+        if (expectedSource != null && !expectedSource.equals(source)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "复盘所用的反馈或竞品资料已更新，请重新生成");
+        }
 
         // 拉取同一创作者最近几期复盘报告摘要，供 LLM 识别"反复出现的问题"和"持续进步的方向"
         String crossPeriodContext = buildCrossPeriodContext(taskRecord);
+        var sources = readFeedbackSources(taskRecord.getTaskId());
         String reportPrompt = buildUserPrompt(taskRecord, videoMetricRecord, feedbackReportRecord,
-                competitorReportRecord, crossPeriodContext, request);
+                competitorReportRecord, crossPeriodContext, request) + "\n\n" + sources.prompt(objectMapper);
 
         CreatorReportAnalysisOutput analysisOutput;
         // 用 try-with-resources 打开用量上下文，确保 LLM 调用被 Langfuse 正确追踪
@@ -195,7 +216,7 @@ public class CreatorReportService {
             );
         }
         return transactionTemplate.execute(status ->
-                persistReportAnalysis(taskRecord.getTaskId(), request, reportPrompt, analysisOutput));
+                persistReportAnalysis(taskRecord.getTaskId(), request, source, reportPrompt, sources, analysisOutput, onSaved));
     }
 
     /**
@@ -206,8 +227,13 @@ public class CreatorReportService {
      */
     private CreatorReportResponse persistReportAnalysis(String taskId,
                                                         CreatorReportAnalyzeRequest request,
+                                                        String generatedSource,
                                                         String generatedPrompt,
-                                                        CreatorReportAnalysisOutput analysisOutput) {
+                                                        CreatorFeedbackAnalysisSources generatedSources,
+                                                        CreatorReportAnalysisOutput analysisOutput,
+                                                        Consumer<String> onSaved) {
+        creatorTaskMapper.lockTaskForDeletion(taskId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "创作任务不存在"));
         CreatorTaskRecord taskRecord = getTaskReadyForReport(taskId);
         CreatorFeedbackReportRecord feedbackReportRecord = requireParsedFeedbackReport(taskRecord.getTaskId());
         CreatorCompetitorReportRecord competitorReportRecord = findParsedCompetitorReport(taskRecord.getTaskId());
@@ -215,9 +241,11 @@ public class CreatorReportService {
                 .findMetricByTaskId(taskRecord.getTaskId())
                 .orElse(null);
         String crossPeriodContext = buildCrossPeriodContext(taskRecord);
+        var sources = readFeedbackSources(taskId);
         String currentPrompt = buildUserPrompt(taskRecord, videoMetricRecord, feedbackReportRecord,
-                competitorReportRecord, crossPeriodContext, request);
-        if (!generatedPrompt.equals(currentPrompt)) {
+                competitorReportRecord, crossPeriodContext, request) + "\n\n" + sources.prompt(objectMapper);
+        if (!generatedSource.equals(analysisSource(feedbackReportRecord, competitorReportRecord, videoMetricRecord))
+                || !generatedSources.equals(sources) || !generatedPrompt.equals(currentPrompt)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "发布资料、反馈或竞品分析结果在复盘期间发生变化，本次复盘结果已丢弃，请重新生成");
         }
@@ -239,7 +267,7 @@ public class CreatorReportService {
         creatorReportMapper.findByTaskId(taskId).filter(old -> "PARSED".equals(old.getParseStatus()))
                 .ifPresent(old -> creatorReportMapper.insertHistory(old.getReportId(), taskId,
                         null, null, writeJson(toResponse(old))));
-        CreatorReportRecord reportRecord = buildReportRecord(taskRecord.getTaskId(), analysisOutput);
+        CreatorReportRecord reportRecord = buildReportRecord(taskRecord.getTaskId(), analysisOutput, sources);
         creatorReportMapper.upsert(reportRecord);
         // 复盘完成后，将 LLM 识别出的创作者偏好洞察沉淀到偏好表，供后续发布前优化复用
         creatorPreferenceService.saveFromReport(taskRecord, reportRecord);
@@ -247,7 +275,15 @@ public class CreatorReportService {
         CreatorReportResponse response = getReport(taskRecord.getTaskId());
         creatorReportMapper.insertHistory(response.reportId(), taskId, feedbackReportRecord.getReportId(),
                 competitorReportRecord == null ? null : competitorReportRecord.getReportId(), writeJson(response));
+        onSaved.accept(response.reportId());
         return response;
+    }
+
+    private String analysisSource(CreatorFeedbackReportRecord feedback, CreatorCompetitorReportRecord competitor,
+                                  CreatorFeedbackMetricRecord metrics) {
+        return String.join("|", Objects.toString(feedback.getReportId(), ""),
+                competitor == null ? "" : Objects.toString(competitor.getReportId(), ""),
+                metrics == null ? "" : Objects.toString(metrics.getMetricId(), ""));
     }
 
     /**
@@ -346,7 +382,8 @@ public class CreatorReportService {
     }
 
     /** 将已完成字段校验的模型输出映射到现有报告表。 */
-    private CreatorReportRecord buildReportRecord(String taskId, CreatorReportAnalysisOutput analysisOutput) {
+    private CreatorReportRecord buildReportRecord(String taskId, CreatorReportAnalysisOutput analysisOutput,
+                                                  CreatorFeedbackAnalysisSources sources) {
         CreatorReportRecord record = new CreatorReportRecord();
         record.setReportId(UUID.randomUUID().toString());
         record.setTaskId(taskId);
@@ -356,7 +393,10 @@ public class CreatorReportService {
         record.setAudienceFeedbackSummary(analysisOutput.audienceFeedbackSummary());
         record.setCompetitorComparison(writeJson(analysisOutput.competitorComparison()));
         record.setControversyAndMisunderstanding(writeJson(analysisOutput.controversyAndMisunderstanding()));
-        record.setNextActionSuggestions(writeJson(analysisOutput.nextActionSuggestions()));
+        Set<String> cited = new LinkedHashSet<>();
+        record.setNextActionSuggestions(writeJson(sources.resolveActions(analysisOutput.nextActionSuggestions(),
+                CreatorReportAnalysisOutput.NextActionSuggestion::evidenceRefs, objectMapper, cited)));
+        if (!cited.isEmpty()) record.setEvidenceSources(writeJson(sources.citedQuotes(cited)));
         record.setCreatorPreferenceInsight(writeJson(analysisOutput.creatorPreferenceInsight()));
         record.setOverallConclusion(analysisOutput.overallConclusion());
         record.setRawOutput(writeJson(analysisOutput));
@@ -590,6 +630,11 @@ public class CreatorReportService {
         return limitSection(TextUtil.trimToDefault(value, "未提供"), SECTION_MAX_LENGTH);
     }
 
+    private CreatorFeedbackAnalysisSources readFeedbackSources(String taskId) {
+        return CreatorFeedbackAnalysisSources.read(creatorFeedbackMapper, taskId,
+                creatorFeedbackMapper.findFeedbackByTaskId(taskId).orElse(null));
+    }
+
     /**
      * 对段落文本做长度截断，null/空串回退"未提供"。
      * 截断时使用 {@link TextUtil#abbreviateWithSuffix} 做字符级精确截断，并附加截断标记。
@@ -639,7 +684,7 @@ public class CreatorReportService {
         appendMarkdownSection(builder, "观众反馈摘要", reportRecord.getAudienceFeedbackSummary());
         appendMarkdownSection(builder, "竞品对照结论", reportRecord.getCompetitorComparison());
         appendMarkdownSection(builder, "争议与误解", reportRecord.getControversyAndMisunderstanding());
-        appendMarkdownSection(builder, "下一步动作建议", reportRecord.getNextActionSuggestions());
+        appendMarkdownSection(builder, "下一步动作建议", actionSuggestionsForMarkdown(reportRecord));
         appendMarkdownSection(builder, "创作者偏好洞察", reportRecord.getCreatorPreferenceInsight());
         appendMarkdownSection(builder, "复盘总判断", reportRecord.getOverallConclusion());
 
@@ -654,6 +699,41 @@ public class CreatorReportService {
     private void appendMarkdownSection(StringBuilder builder, String title, String value) {
         builder.append("## ").append(title).append("\n\n");
         builder.append(formatMarkdownValue(value)).append("\n\n");
+    }
+
+    private String actionSuggestionsForMarkdown(CreatorReportRecord report) {
+        String suggestions = report.getNextActionSuggestions();
+        if (suggestions == null || report.getEvidenceSources() == null) return suggestions;
+        try {
+            JsonNode actions = objectMapper.readTree(suggestions);
+            JsonNode sources = objectMapper.readTree(report.getEvidenceSources());
+            for (JsonNode item : actions) {
+                if (!(item instanceof ObjectNode action)) continue;
+                JsonNode refs = action.remove("evidenceRefs");
+                if (refs == null || !refs.isArray()) continue;
+                var quotes = objectMapper.createArrayNode();
+                for (JsonNode ref : refs) {
+                    JsonNode quote = sources.path(ref.asText());
+                    String text = quote.path("content").asText("");
+                    if (!TextUtil.hasText(text)) continue;
+                    String label = switch (quote.path("sourceType").asText()) {
+                        case "DANMAKU" -> "弹幕";
+                        case "COMMENT_SAMPLE" -> "粘贴的评论样本";
+                        case "DANMAKU_SAMPLE" -> "粘贴的弹幕样本";
+                        default -> "评论";
+                    };
+                    String time = quote.path("occurTimeText").asText("");
+                    if (!time.isBlank()) label += " · " + time;
+                    if (quote.path("excerpt").asBoolean()) label += " · 节选";
+                    quotes.add(label + "　" + text.replaceAll("\\R", " ").replace("&", "&amp;")
+                            .replace("<", "&lt;").replace(">", "&gt;"));
+                }
+                if (!quotes.isEmpty()) action.set("feedbackQuotes", quotes);
+            }
+            return actions.toString();
+        } catch (JsonProcessingException exception) {
+            return suggestions;
+        }
     }
 
     /**
@@ -796,6 +876,7 @@ public class CreatorReportService {
             case "impact" -> "影响";
             case "action" -> "处理建议";
             case "suggestion" -> "动作建议";
+            case "feedbackQuotes" -> "观众原文";
             case "reason" -> "依据";
             case "priority" -> "优先级";
             case "title" -> "标题";
@@ -825,6 +906,7 @@ public class CreatorReportService {
                 record.getNextActionSuggestions(),
                 record.getCreatorPreferenceInsight(),
                 record.getOverallConclusion(),
+                record.getEvidenceSources(),
                 record.getRawOutput(),
                 record.getParseStatus(),
                 record.getCreateTime(),

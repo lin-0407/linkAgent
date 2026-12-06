@@ -2,7 +2,7 @@ package com.link.linkagent.creator.creation.aivideo.provider;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.link.linkagent.creator.creation.aivideo.service.CreationVideoProperties;
-import com.link.linkagent.util.BoundedBodyReader;
+import com.link.linkagent.common.util.BoundedBodyReader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;

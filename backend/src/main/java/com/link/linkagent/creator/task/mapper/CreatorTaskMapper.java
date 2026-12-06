@@ -50,7 +50,7 @@ public interface CreatorTaskMapper {
             """)
     Optional<CreatorTaskRecord> findTaskByTaskId(@Param("taskId") String taskId);
 
-    // 删除和制作受理共用任务行锁，防止检查通过后又受理新的运行或费用。
+    // 删除任务、受理制作和写入反馈共用任务行锁，防止归档后仍有新写入。
     @Select("""
             SELECT id, task_id, user_id, task_name, video_type, status, planning_skipped, create_time, update_time
             FROM creator_task WHERE task_id=#{taskId} AND is_deleted=0 LIMIT 1 FOR UPDATE

@@ -9,6 +9,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import java.util.List;
 
 /** 配音准备只开放估算、明确授权受理与状态查询；取消沿用运行入口。 */
 @RestController
@@ -21,10 +22,13 @@ public class CreationVoiceController {
 
     public CreationVoiceController(CreationVoiceService service) { this.service = service; }
 
+    /** sceneIds 可只估其中几幕：只重配一幕时不该按整片金额向作者要授权。 */
     @GetMapping("/storyboards/{storyboardId}/voice:estimate")
     public ResponseEntity<Estimate> estimate(@PathVariable @Pattern(regexp = ID) String taskId,
-            @PathVariable @Pattern(regexp = ID) String storyboardId) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.estimate(taskId, "default", storyboardId));
+            @PathVariable @Pattern(regexp = ID) String storyboardId,
+            @RequestParam(required = false) @Size(max = 60) List<@Pattern(regexp = ID) String> sceneIds) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(service.estimate(taskId, "default", storyboardId, sceneIds));
     }
 
     @PostMapping("/storyboards/{storyboardId}/voice")

@@ -82,8 +82,9 @@ public class CreationRuntimeService {
     public Snapshot updateBudget(String taskId, String ownerId, long expectedRevision, BigDecimal amount) {
         lock(taskId, ownerId); var current = initialized(taskId, ownerId); revision(current, expectedRevision);
         amount = money(amount, false);
-        if (amount.compareTo(mapper.totals(taskId, ownerId).occupied()) < 0)
-            throw conflict("预算不能低于已结算、预留与待核实费用之和");
+        // 单幕动画的费用只记在模板行上：不算进来，用户就能把预算调到比实际已经花掉的还低。
+        if (amount.compareTo(mapper.totals(taskId, ownerId).occupied().add(mapper.templateCost(taskId, ownerId))) < 0)
+            throw conflict("预算不能低于已结算、预留、待核实与单幕动画费用之和");
         if (mapper.budget(taskId, ownerId, amount, expectedRevision) != 1) throw conflict("工作区已变化");
         return snapshot(taskId, ownerId);
     }
@@ -169,14 +170,35 @@ public class CreationRuntimeService {
         Budget budget = null;
         if (value.budgetLimitCny() != null) {
             var totals = mapper.totals(taskId, ownerId);
-            budget = new Budget(value.budgetLimitCny(), totals.knownCny(), totals.reservedCny(), totals.unknownCny(),
-                    value.budgetLimitCny().subtract(totals.occupied()).max(BigDecimal.ZERO),
-                    blocked(totals) || totals.occupied().compareTo(value.budgetLimitCny()) >= 0);
+            // 单幕动画没有预留/结算链路，费用只记在模板行上；不并进来，预算展示会永远少这一块。
+            BigDecimal scenes = mapper.templateCost(taskId, ownerId);
+            BigDecimal known = totals.knownCny().add(scenes);
+            BigDecimal occupied = known.add(totals.reservedCny()).add(totals.unknownCny());
+            budget = new Budget(value.budgetLimitCny(), known, totals.reservedCny(), totals.unknownCny(),
+                    value.budgetLimitCny().subtract(occupied).max(BigDecimal.ZERO),
+                    blocked(totals) || occupied.compareTo(value.budgetLimitCny()) >= 0);
         }
         // 可受理制作不代表本条内容已就绪，更不代表初始化预算就允许扣费。
         return new Snapshot(budget != null, value.workspaceRevision(), budget, active, available, "CREATION_RUNTIME_ONLY",
                 value.subtitleSize(), value.visualStyle(), value.visualStylePrompt(),
                 value.visualAccent(), value.visualRadius(), value.visualGrid());
+    }
+
+    /**
+     * 单幕动画：这条链路没有费用预留与结算，至少在发起付费调用前挡一次。
+     * 未初始化预算的任务不受此限（模板侧仍有自己的单次 token / 费用上限）。
+     */
+    @Transactional(readOnly = true)
+    public void requireTemplateBudget(String taskId, String ownerId) {
+        requireTask(taskId, ownerId);
+        var current = mapper.workspace(taskId, ownerId).orElse(null);
+        if (current == null || current.budgetLimitCny() == null) return;
+        var totals = mapper.totals(taskId, ownerId);
+        if (blocked(totals))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "存在待核实费用，暂停新增付费调用");
+        BigDecimal occupied = totals.occupied().add(mapper.templateCost(taskId, ownerId));
+        if (occupied.compareTo(current.budgetLimitCny()) >= 0)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "任务预算已用尽，不能再生成单幕动画；调整预算上限后再试");
     }
 
     @Transactional(readOnly = true)
@@ -269,6 +291,25 @@ public class CreationRuntimeService {
         if (mapper.resumeFailedPreparation(taskId, ownerId, runId) != 1)
             throw conflict("运行状态已变化，请刷新后重试");
         if (mapper.activate(taskId, ownerId, runId, expectedRevision) != 1)
+            throw conflict("工作区已变化，请刷新后重试");
+        return run(taskId, ownerId, runId);
+    }
+
+    /** 重试本地初稿合成时复用冻结的输入、授权和输出代数。 */
+    public Run resumeDraftRender(String taskId, String ownerId, String runId, long expectedRevision) {
+        lock(taskId, ownerId);
+        checkConfiguration();
+        var original = run(taskId, ownerId, runId);
+        if (!"FAILED".equals(original.status()) || !"PREPARE".equals(original.kind())
+                || !"DRAFT".equals(purpose(original.requestJson())))
+            throw conflict("本地合成状态已变化，请刷新后重试");
+        var current = initialized(taskId, ownerId);
+        revision(current, expectedRevision);
+        idle(taskId, ownerId, current);
+        var approval = approval(taskId, ownerId, original.approvalId());
+        if (!"ACTIVE".equals(approval.status())) throw conflict("本版合成授权已失效，请结束后重新确认制作");
+        if (mapper.resumeFailedDraftRender(taskId, ownerId, runId) != 1
+                || mapper.activate(taskId, ownerId, runId, expectedRevision) != 1)
             throw conflict("工作区已变化，请刷新后重试");
         return run(taskId, ownerId, runId);
     }

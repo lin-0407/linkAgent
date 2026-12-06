@@ -1,0 +1,27 @@
+{
+  "componentId": "state-queue",
+  "version": "1.0.0",
+  "file": "components/state-queue.html",
+  "purpose": "状态迁移：同一行数据在队列里依次经过待处理 / 处理中 / 已确认，编号不变",
+  "tags": ["state", "queue", "transition", "backlog"],
+  "durationMs": { "min": 3500, "max": 14000 },
+  "aspects": ["1280x720", "1920x1080"],
+  "params": [
+    { "name": "title", "selector": "#title", "kind": "text", "maxChars": 20 },
+    { "name": "itemIds", "selector": ".mono", "kind": "mono[]", "maxItems": 3, "pattern": "MSG-[0-9]{4}" },
+    { "name": "states", "selector": ".node", "kind": "text[]", "maxItems": 3, "maxChars": 3 },
+    { "name": "activeIndex", "selector": ".node.on", "kind": "index", "max": 2 }
+  ],
+  "constraints": [
+    "同一时刻只有一个 node 带 .on",
+    "行高亮只在当前处理行，其余行保持常态",
+    "只动画 transform 与背景色，不改变布局尺寸"
+  ],
+  "compat": { "gsap": "3.14.2", "hyperframes": "0.8.221", "kit": "optional" },
+  "verified": {
+    "checkedAt": "2026-11-11",
+    "seekDeterministic": true,
+    "chineseLongLabel": "状态词限制在 3 字内，避免与编号挤同一行",
+    "notes": "三段状态迁移各自独立配对时间码，重复 seek 结果一致"
+  }
+}

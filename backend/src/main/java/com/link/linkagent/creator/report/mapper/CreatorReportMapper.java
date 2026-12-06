@@ -32,6 +32,7 @@ public interface CreatorReportMapper {
                 next_action_suggestions,
                 creator_preference_insight,
                 overall_conclusion,
+                evidence_sources,
                 raw_output,
                 parse_status
             )
@@ -47,6 +48,7 @@ public interface CreatorReportMapper {
                 #{nextActionSuggestions},
                 #{creatorPreferenceInsight},
                 #{overallConclusion},
+                #{evidenceSources,jdbcType=VARCHAR},
                 #{rawOutput},
                 #{parseStatus}
             )
@@ -61,6 +63,7 @@ public interface CreatorReportMapper {
                 next_action_suggestions = VALUES(next_action_suggestions),
                 creator_preference_insight = VALUES(creator_preference_insight),
                 overall_conclusion = VALUES(overall_conclusion),
+                evidence_sources = VALUES(evidence_sources),
                 raw_output = VALUES(raw_output),
                 parse_status = VALUES(parse_status),
                 is_deleted = 0,
@@ -81,6 +84,7 @@ public interface CreatorReportMapper {
                    next_action_suggestions,
                    creator_preference_insight,
                    overall_conclusion,
+                   evidence_sources,
                    raw_output,
                    parse_status,
                    create_time,
@@ -103,6 +107,7 @@ public interface CreatorReportMapper {
             @Result(column = "next_action_suggestions", property = "nextActionSuggestions"),
             @Result(column = "creator_preference_insight", property = "creatorPreferenceInsight"),
             @Result(column = "overall_conclusion", property = "overallConclusion"),
+            @Result(column = "evidence_sources", property = "evidenceSources"),
             @Result(column = "raw_output", property = "rawOutput"),
             @Result(column = "parse_status", property = "parseStatus"),
             @Result(column = "create_time", property = "createTime"),

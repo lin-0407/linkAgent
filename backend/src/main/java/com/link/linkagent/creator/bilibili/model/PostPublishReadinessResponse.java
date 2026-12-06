@@ -7,6 +7,7 @@ package com.link.linkagent.creator.bilibili.model;
 public record PostPublishReadinessResponse(
         String taskId,
         boolean ready,
-        String blockingReason
+        String blockingReason,
+        BindingVideoVersion version
 ) {
 }

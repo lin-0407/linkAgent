@@ -9,7 +9,7 @@ import com.link.linkagent.creator.bilibili.model.BilibiliVideoSyncResponse;
 import com.link.linkagent.creator.bilibili.model.BilibiliVideoVerificationResult;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
 import com.link.linkagent.creator.media.workflow.CreatorMediaWorkflowGateService;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,13 +63,7 @@ public class BilibiliVideoSyncPersistenceService {
     public BilibiliVideoSyncResponse persist(BilibiliAccountRecord account,
                                              BilibiliVideoSyncPayload payload,
                                              List<TaskVideoBindingRecord> bindings) {
-        BilibiliAccountRecord currentAccount = bilibiliMapper.lockAccountById(account.getAccountId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
-                        "同步期间账号绑定已变化，请重新同步"));
-        if (!Objects.equals(account.getBilibiliUid(), currentAccount.getBilibiliUid())
-                || !Objects.equals(account.getUserId(), currentAccount.getUserId())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "同步期间账号绑定已变化，请重新同步");
-        }
+        lockUnchangedAccount(account);
         Set<String> warningSet = new LinkedHashSet<>();
         for (String warning : payload.warnings()) {
             if (TextUtil.hasText(warning)) {
@@ -85,12 +79,7 @@ public class BilibiliVideoSyncPersistenceService {
             bilibiliMapper.insertVideo(toVideoRecord(account.getBilibiliUid(), item, syncTime));
         }
 
-        Map<String, BilibiliVideoVerificationResult> verificationMap = new LinkedHashMap<>();
-        for (BilibiliVideoVerificationResult verification : payload.verificationResults()) {
-            if (verification != null && TextUtil.hasText(verification.bvid())) {
-                verificationMap.put(verification.bvid(), verification);
-            }
-        }
+        Map<String, BilibiliVideoVerificationResult> verificationMap = indexVerifications(payload);
 
         int linkedCount = 0;
         int anomalyCount = 0;
@@ -109,19 +98,10 @@ public class BilibiliVideoSyncPersistenceService {
                 if (!canUpdateBindingStatus(binding, decision.status(), warningSet)) {
                     continue;
                 }
-                int updated = bilibiliMapper.updateBindingStatus(
-                        binding.getBindingId(),
-                        decision.status(),
-                        decision.message()
-                );
-                if (updated == 0) {
+                if (!saveBindingDecision(binding, decision)) {
                     continue;
                 }
                 if ("BOUND".equals(decision.status())) {
-                    if (!"BOUND".equals(binding.getBindingStatus())) {
-                        bilibiliMapper.freezePublishedSnapshot(binding.getBindingId());
-                    }
-                    bilibiliMapper.markBoundVersionPublished(binding.getBindingId());
                     linkedCount++;
                 } else {
                     anomalyCount++;
@@ -164,6 +144,69 @@ public class BilibiliVideoSyncPersistenceService {
                 payload.hasMore(),
                 message
         );
+    }
+
+    /** 核对单条 BV 时，保留确认时的账号、BV 和试映版本，只写这一条绑定及其视频缓存。 */
+    @Transactional
+    public TaskVideoBindingRecord persistVerification(BilibiliAccountRecord account,
+                                                      BilibiliVideoSyncPayload payload,
+                                                      TaskVideoBindingRecord previous) {
+        lockUnchangedAccount(account);
+        Set<String> warnings = new LinkedHashSet<>(payload.warnings());
+        TaskVideoBindingRecord binding = lockUnchangedBindings(account, List.of(previous), warnings).stream()
+                .findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "核对期间绑定已变化，请重新读取后再核对"));
+        if ("BOUND".equals(binding.getBindingStatus())) {
+            return binding;
+        }
+        var videos = collectValidVideos(account, payload, warnings);
+        var decision = decideBinding(account, binding, videos, indexVerifications(payload), warnings);
+        var video = videos.get(binding.getBvid());
+        if (decision.status() == null || ("BOUND".equals(decision.status()) && video == null)) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "暂时无法核对这条 B 站视频，请稍后重试");
+        }
+        if (!canUpdateBindingStatus(binding, decision.status(), warnings)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "已保存的发布版本尚未通过试映检查，请核对成片后重新确认绑定");
+        }
+        if (video != null) {
+            bilibiliMapper.insertVideo(toVideoRecord(account.getBilibiliUid(), video, LocalDateTime.now()));
+        }
+        saveBindingDecision(binding, decision);
+        return bilibiliMapper.findBindingByTaskId(binding.getTaskId()).orElseThrow();
+    }
+
+    private void lockUnchangedAccount(BilibiliAccountRecord account) {
+        BilibiliAccountRecord current = bilibiliMapper.lockAccountById(account.getAccountId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "B 站账号已变化，请重新读取后再操作"));
+        if (!Objects.equals(account.getBilibiliUid(), current.getBilibiliUid())
+                || !Objects.equals(account.getUserId(), current.getUserId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "B 站账号已变化，请重新读取后再操作");
+        }
+    }
+
+    private Map<String, BilibiliVideoVerificationResult> indexVerifications(BilibiliVideoSyncPayload payload) {
+        Map<String, BilibiliVideoVerificationResult> results = new LinkedHashMap<>();
+        for (BilibiliVideoVerificationResult verification : payload.verificationResults()) {
+            if (verification != null && TextUtil.hasText(verification.bvid())) {
+                results.put(verification.bvid(), verification);
+            }
+        }
+        return results;
+    }
+
+    private boolean saveBindingDecision(TaskVideoBindingRecord binding, BindingDecision decision) {
+        if (bilibiliMapper.updateBindingStatus(binding.getBindingId(), decision.status(), decision.message()) == 0) {
+            return false;
+        }
+        if ("BOUND".equals(decision.status())) {
+            if (!"BOUND".equals(binding.getBindingStatus())) {
+                bilibiliMapper.freezePublishedSnapshot(binding.getBindingId());
+            }
+            bilibiliMapper.markBoundVersionPublished(binding.getBindingId());
+        }
+        return true;
     }
 
     private List<TaskVideoBindingRecord> lockUnchangedBindings(BilibiliAccountRecord account,

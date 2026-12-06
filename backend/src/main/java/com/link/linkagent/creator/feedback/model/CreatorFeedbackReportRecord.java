@@ -23,6 +23,7 @@ public class CreatorFeedbackReportRecord {
     private String audienceCoreConcern;
     private String misunderstandingSourceAnalysis;
     private String feedbackActionPlan;
+    private String evidenceSources;
     private String rawOutput;
     private String parseStatus;
     private LocalDateTime createTime;
@@ -138,6 +139,14 @@ public class CreatorFeedbackReportRecord {
 
     public void setFeedbackActionPlan(String feedbackActionPlan) {
         this.feedbackActionPlan = feedbackActionPlan;
+    }
+
+    public String getEvidenceSources() {
+        return evidenceSources;
+    }
+
+    public void setEvidenceSources(String evidenceSources) {
+        this.evidenceSources = evidenceSources;
     }
 
     public String getRawOutput() {

@@ -2,7 +2,7 @@ package com.link.linkagent.assistant;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.dto.AgentChatResponse;
+import com.link.linkagent.agent.dto.AgentChatResponse;
 import org.springframework.stereotype.Service;
 import java.util.UUID;
 import java.util.function.Supplier;

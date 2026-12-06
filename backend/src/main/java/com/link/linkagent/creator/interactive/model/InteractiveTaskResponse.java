@@ -18,6 +18,7 @@ public record InteractiveTaskResponse(
         String understandingStatus,
         LocalDateTime createTime,
         LocalDateTime updateTime,
-        List<CreativeIdeaOptionResponse> options
+        List<CreativeIdeaOptionResponse> options,
+        String taskName
 ) {
 }

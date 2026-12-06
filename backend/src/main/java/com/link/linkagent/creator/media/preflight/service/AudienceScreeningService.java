@@ -120,7 +120,7 @@ public class AudienceScreeningService {
         try {
             // 已付费的单次结果不能再因为代码块包裹或前后解释而作废：先取最外层 JSON 再严格校验字段。
             var entity=objectMapper.readerFor(AudienceOutput.class).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                    .readValue(com.link.linkagent.util.LlmJsonUtil.extractJsonObject(raw.content()));
+                    .readValue(com.link.linkagent.llm.LlmJsonUtil.extractJsonObject(raw.content()));
             Integer total=raw.inputTokens()==null || raw.outputTokens()==null?null:Math.addExact(raw.inputTokens(),raw.outputTokens());
             return new StructuredCallResult<>((AudienceOutput)entity,raw.inputTokens(),raw.outputTokens(),total,0L);
         } catch(Exception error){throw new AudienceScreeningException("观众试映结果格式无效，已保留本次用量，不自动重新付费");}

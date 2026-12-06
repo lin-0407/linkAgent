@@ -3,7 +3,7 @@ package com.link.linkagent.creator.bilibili.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.bilibili.model.BilibiliVideoSyncPayload;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -38,7 +38,7 @@ public class BilibiliVideoSyncProvider {
     private static final long SCRIPT_OUTPUT_MAX_SIZE = 5L * 1024 * 1024;
     /** 第一版同步最近 100 条视频，已绑定 BV 另行定向校验，不会因视频较旧而漏掉。 */
     private static final int MAX_RECENT_VIDEOS = 100;
-    private static final String SYNC_SCRIPT_PATH = "scripts/bilibili_creator_videos_fetcher.py";
+    private static final String SYNC_SCRIPT_PATH = "integrations/bilibili/bilibili_creator_videos_fetcher.py";
     private static final Pattern BVID_PATTERN = Pattern.compile("^BV[0-9A-Za-z]{10}$");
 
     private final ObjectMapper objectMapper;
@@ -55,9 +55,17 @@ public class BilibiliVideoSyncProvider {
      * @return 脚本解析后的同步数据
      */
     public BilibiliVideoSyncPayload fetch(String bilibiliUid, List<String> targetBvids) {
+        return fetch(bilibiliUid, targetBvids, false);
+    }
+
+    public BilibiliVideoSyncPayload verifyVideo(String bilibiliUid, String bvid) {
+        return fetch(bilibiliUid, List.of(bvid), true);
+    }
+
+    private BilibiliVideoSyncPayload fetch(String bilibiliUid, List<String> targetBvids, boolean targetsOnly) {
         Path projectRoot = resolveProjectRoot();
         Path scriptPath = resolveRelativePath(projectRoot, SYNC_SCRIPT_PATH);
-        List<String> command = buildCommand(scriptPath, bilibiliUid, targetBvids);
+        List<String> command = buildCommand(scriptPath, bilibiliUid, targetBvids, targetsOnly);
 
         Path outputFile = null;
         Path errorFile = null;
@@ -106,7 +114,7 @@ public class BilibiliVideoSyncProvider {
         }
     }
 
-    private List<String> buildCommand(Path scriptPath, String bilibiliUid, List<String> targetBvids) {
+    private List<String> buildCommand(Path scriptPath, String bilibiliUid, List<String> targetBvids, boolean targetsOnly) {
         List<String> command = new ArrayList<>(List.of(
                 "python",
                 scriptPath.toString(),
@@ -115,6 +123,7 @@ public class BilibiliVideoSyncProvider {
                 "--max-videos",
                 String.valueOf(MAX_RECENT_VIDEOS)
         ));
+        if (targetsOnly) command.add("--targets-only");
         if (targetBvids == null) {
             return command;
         }

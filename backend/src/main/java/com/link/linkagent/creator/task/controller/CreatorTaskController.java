@@ -1,6 +1,7 @@
 package com.link.linkagent.creator.task.controller;
 
 import com.link.linkagent.creator.task.model.CreatorTaskCreateRequest;
+import com.link.linkagent.creator.task.model.CreatorTaskName;
 import com.link.linkagent.creator.task.model.CreatorTaskResponse;
 import com.link.linkagent.creator.task.model.CreatorTaskUpdateRequest;
 import com.link.linkagent.creator.task.model.CreatorTaskSummaryResponse;
@@ -17,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -58,6 +60,13 @@ public class CreatorTaskController {
 
             @Valid @RequestBody CreatorTaskUpdateRequest request) {
         return creatorTaskService.updateTask(taskId, request);
+    }
+
+    @PatchMapping("/{taskId}/name")
+    public CreatorTaskName renameTask(
+            @PathVariable @NotBlank @Size(max = 64) String taskId,
+            @Valid @RequestBody CreatorTaskName.Update request) {
+        return creatorTaskService.renameTask(taskId, request);
     }
 
     @PostMapping("/{taskId}:skip-to-preflight")

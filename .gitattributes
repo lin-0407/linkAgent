@@ -1,0 +1,4 @@
+# 脚本需要在 Linux 容器和 Windows Git Bash 中直接运行。
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf

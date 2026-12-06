@@ -11,6 +11,7 @@ import com.link.linkagent.creator.competitor.model.CreatorCompetitorSaveRequest;
 import com.link.linkagent.creator.competitor.model.CreatorCompetitorSampleRecord;
 import com.link.linkagent.creator.competitor.model.CreatorCompetitorSampleResponse;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemFilter;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackReportRecord;
@@ -545,6 +546,17 @@ class CreatorCompetitorServiceTest {
         public List<com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord> listTopCommentItemsByTaskId(
                 String taskId,
                 int limit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public long countFilteredItems(String taskId, CreatorFeedbackItemFilter filter) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord> listFilteredItems(
+                String taskId, CreatorFeedbackItemFilter filter, int size, long offset) {
             throw new UnsupportedOperationException();
         }
 

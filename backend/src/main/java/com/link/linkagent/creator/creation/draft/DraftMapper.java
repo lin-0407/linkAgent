@@ -30,9 +30,34 @@ public interface DraftMapper {
         """)
     int update(@Param("id")String id,@Param("status")String status,@Param("board")String board,
             @Param("execution")String execution,@Param("message")String message);
+
+    @Update("""
+        UPDATE creator_creation_draft
+        SET status='PREPARING', expected_workspace_revision=#{revision}, error_message=NULL, dispatch_failures=0
+        WHERE draft_id=#{id} AND task_id=#{task} AND owner_id=#{owner}
+          AND status='WAITING_USER' AND storyboard_id IS NULL AND execution_id IS NULL
+        """)
+    int resumePreparation(@Param("task") String task, @Param("owner") String owner,
+                          @Param("id") String id, @Param("revision") long revision);
+
+    record PreparationCheckpoint(String status, String errorCode, String requestJson,
+                                 java.math.BigDecimal authorizationLimitCny, String approvalStatus, int savedScenes) { }
+
+    @Select("""
+        SELECT r.status, r.error_code, r.request_json, r.authorization_limit_cny, a.status AS approval_status,
+               (SELECT COUNT(*) FROM creator_creation_storyboard_draft s
+                WHERE s.run_id=r.run_id AND s.task_id=r.task_id AND s.owner_id=r.owner_id AND s.status<>'REJECTED') AS saved_scenes
+        FROM creator_creation_run r
+        LEFT JOIN creator_creation_approval a ON a.approval_id=r.approval_id
+            AND a.task_id=r.task_id AND a.owner_id=r.owner_id
+        WHERE r.task_id=#{task} AND r.owner_id=#{owner} AND r.run_id=#{run} AND r.kind='PREPARE'
+        """)
+    Optional<PreparationCheckpoint> preparation(@Param("task") String task, @Param("owner") String owner,
+                                                @Param("run") String run);
+
     @Update("""
         UPDATE creator_creation_draft SET dispatch_failures=dispatch_failures+1,
-            status=IF(dispatch_failures>=3,'WAITING_USER',status),
+            status=IF(dispatch_failures>=3 AND status<>'CANCEL_REQUESTED','WAITING_USER',status),
             error_message='本地制作恢复失败，已保留进度。请查看后端日志，结束本次制作后重试。'
         WHERE draft_id=#{id} AND status IN ('PREPARING','EXECUTING','CANCEL_REQUESTED')
         """)

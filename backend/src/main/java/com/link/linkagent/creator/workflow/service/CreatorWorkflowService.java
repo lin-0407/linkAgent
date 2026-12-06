@@ -45,7 +45,7 @@ import com.link.linkagent.llm.usage.LlmApiUsageService;
 import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.llm.usage.WorkflowUsageResponse;
 import com.link.linkagent.settings.service.RuntimeSettingService;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;

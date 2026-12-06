@@ -25,6 +25,13 @@ public class DraftController {
             @RequestHeader("Idempotency-Key") @NotBlank @Size(max=128)String key,@RequestBody @Valid Start input) {
         return ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(service.start(taskId,"default",key,input));
     }
+    @PostMapping("/drafts/{id}:resume")
+    public ResponseEntity<View> resume(@PathVariable @Pattern(regexp=ID) String taskId,
+                                       @PathVariable @Pattern(regexp=ID) String id,
+                                       @RequestBody @Valid Resume input) {
+        return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                .body(service.resume(taskId, "default", id, input));
+    }
     @PostMapping("/drafts/{id}:cancel")
     public ResponseEntity<View> cancel(@PathVariable @Pattern(regexp=ID)String taskId,@PathVariable @Pattern(regexp=ID)String id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.cancel(taskId,"default",id));

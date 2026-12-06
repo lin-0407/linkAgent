@@ -3,7 +3,7 @@ package com.link.linkagent.creator.transaction;
 import com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.common.DocumentExtractionService;
+import com.link.linkagent.creator.interactive.service.DocumentExtractionService;
 import com.link.linkagent.creator.bilibili.mapper.CreatorBilibiliMapper;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
 import com.link.linkagent.creator.competitor.mapper.CreatorCompetitorMapper;
@@ -12,6 +12,8 @@ import com.link.linkagent.creator.competitor.model.CreatorCompetitorAnalysisOutp
 import com.link.linkagent.creator.competitor.model.CreatorCompetitorSampleRecord;
 import com.link.linkagent.creator.competitor.service.CreatorCompetitorService;
 import com.link.linkagent.creator.context.service.CreatorContextService;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackClassificationMapper;
+import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackFetchJobMapper;
 import com.link.linkagent.creator.feedback.mapper.CreatorFeedbackMapper;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalyzeRequest;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalysisOutput;
@@ -82,6 +84,7 @@ class PhaseZeroStaleResultTest {
         LLMService llmService = mock(LLMService.class);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(feedbackTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(feedbackTask()));
         when(bilibiliMapper.findBindingByTaskId("task-1")).thenReturn(Optional.of(boundBinding()));
         // 生成时读到第一批样例，保存前复核时已经变成第二批：模拟分析期间用户重新导入或粘贴
         when(feedbackMapper.findFeedbackByTaskId("task-1"))
@@ -101,7 +104,9 @@ class PhaseZeroStaleResultTest {
                 promptServiceMirroringVariables(),
                 mock(CreatorMediaWorkflowGateService.class)
         ,
-                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class));
+                org.mockito.Mockito.mock(com.link.linkagent.creator.bilibili.service.CreatorPublishedVideoContextService.class),
+                mock(CreatorFeedbackClassificationMapper.class),
+                mock(CreatorFeedbackFetchJobMapper.class));
 
         assertThatThrownBy(() -> service.analyze("task-1", new CreatorFeedbackAnalyzeRequest(null, null, null)))
                 .isInstanceOfSatisfying(ResponseStatusException.class, exception ->
@@ -198,6 +203,7 @@ class PhaseZeroStaleResultTest {
         LLMService llmService = mock(LLMService.class);
 
         when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(reportTask()));
+        when(taskMapper.lockTaskForDeletion("task-1")).thenReturn(Optional.of(reportTask()));
         when(taskMapper.listTasksByUser(anyString(), anyInt())).thenReturn(List.of());
         when(feedbackMapper.findReportByTaskId("task-1")).thenReturn(
                 Optional.of(feedbackReport("旧反馈摘要")),
@@ -428,14 +434,16 @@ class PhaseZeroStaleResultTest {
                         "完整示例后续篇",
                         "评论高频请求",
                         "补充可运行项目",
-                        "避免重复本期内容"
+                        "避免重复本期内容",
+                        List.of()
                 )),
                 List.of(),
                 List.of(new CreatorFeedbackAnalysisOutput.FeedbackAction(
                         "HIGH",
                         "补充完整示例",
                         "高频反馈",
-                        "降低理解成本"
+                        "降低理解成本",
+                        List.of()
                 ))
         );
     }

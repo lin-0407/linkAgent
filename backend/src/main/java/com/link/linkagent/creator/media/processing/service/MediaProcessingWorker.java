@@ -9,15 +9,19 @@ import com.link.linkagent.creator.media.processing.mapper.MediaProcessingMapper;
 import com.link.linkagent.creator.media.processing.model.MediaProcessingAssetRecord;
 import com.link.linkagent.creator.media.processing.model.MediaProcessingJobRecord;
 import com.link.linkagent.creator.media.processing.model.MediaProcessingOptionsRequest;
+import com.link.linkagent.creator.media.probe.service.DraftVideoProbeService;
 import com.link.linkagent.creator.media.storage.ObjectStorageService;
 import com.link.linkagent.creator.media.upload.mapper.MediaUploadMapper;
 import com.link.linkagent.creator.media.upload.model.DraftVideoRecord;
+import com.link.linkagent.creator.media.upload.model.DraftVideoResponse;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -64,6 +68,8 @@ public class MediaProcessingWorker {
     private final MediaUploadMapper uploadMapper;
     private final ObjectStorageService storage;
     private final ObjectMapper objectMapper;
+    private final DraftVideoProbeService probeService;
+    private final MediaProcessingCostEstimator costEstimator;
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "media-processing-worker");
@@ -80,12 +86,16 @@ public class MediaProcessingWorker {
                                  MediaProcessingMapper mapper,
                                  MediaUploadMapper uploadMapper,
                                  ObjectStorageService storage,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 DraftVideoProbeService probeService,
+                                 MediaProcessingCostEstimator costEstimator) {
         this.properties = properties;
         this.mapper = mapper;
         this.uploadMapper = uploadMapper;
         this.storage = storage;
         this.objectMapper = objectMapper;
+        this.probeService = probeService;
+        this.costEstimator = costEstimator;
     }
 
     @Scheduled(fixedDelayString = "${creator.media.processing.poll-interval-ms:2000}")
@@ -131,6 +141,10 @@ public class MediaProcessingWorker {
                 () -> renewLease(jobId, leaseOwner),
                 heartbeatSeconds, heartbeatSeconds, TimeUnit.SECONDS);
         try {
+            mapper.resetSteps(jobId);
+            if (mapper.hasProbeStep(jobId)) {
+                runStep(job, leaseOwner, MediaProcessingService.PROBE, 0, () -> prepareSource(job, leaseOwner));
+            }
             DraftVideoRecord draft = uploadMapper.findDraftVideoByVersion(job.taskId(), job.ownerId(), job.versionId())
                     .orElseThrow(() -> new ProcessingFailure("原片记录不存在"));
             Path root = Path.of(properties.getProcessing().getWorkRoot()).toAbsolutePath().normalize();
@@ -148,7 +162,6 @@ public class MediaProcessingWorker {
             workDir = candidateDir;
             Path taskDir = workDir;
             Files.createDirectories(taskDir.resolve("frames"));
-            mapper.resetSteps(jobId);
             mapper.deleteAssets(jobId);
             runStep(job, leaseOwner, "DOWNLOAD", 1, () -> {
                 storage.downloadObject(draft.bucketName(), draft.objectKey(), taskDir.resolve("source.mp4"));
@@ -206,6 +219,49 @@ public class MediaProcessingWorker {
         }
     }
 
+    private String prepareSource(MediaProcessingJobRecord job, String leaseOwner) throws InterruptedException {
+        try {
+            var draft = readOrProbe(job);
+            if (!"READY_FOR_REVIEW".equals(draft.status()) || draft.durationMs() == null
+                    || draft.width() == null || draft.height() == null) {
+                throw new ProcessingFailure("成片检测未完成，请查看原片后重试");
+            }
+            if (job.estimatedFrameCount() == 0) {
+                var options = new MediaProcessingOptionsRequest(job.frameIntervalSeconds(),
+                        MediaProcessingOptionsRequest.Resolution.valueOf(job.targetResolution()),
+                        MediaProcessingOptionsRequest.ModelPlan.valueOf(job.modelPlan()), job.includeAsr());
+                var estimate = costEstimator.estimate(draft.durationMs(), Boolean.TRUE.equals(draft.hasAudio()), options);
+                if (mapper.applyProbedEstimate(job.jobId(), leaseOwner, estimate) != 1)
+                    throw new ProcessingFailure("准备任务状态已变化");
+            }
+            return "已读取时长、分辨率与音轨";
+        } catch (ResponseStatusException error) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            throw new ProcessingFailure(error.getReason() == null ? "成片检测失败，请重试" : error.getReason(), error);
+        }
+    }
+
+    private DraftVideoResponse readOrProbe(MediaProcessingJobRecord job) throws InterruptedException {
+        var draft = probeService.getDraftVideo(job.ownerId(), job.taskId(), job.versionId());
+        if ("READY_FOR_REVIEW".equals(draft.status())) return draft;
+        if (!"PROBING".equals(draft.status())) {
+            try {
+                return probeService.probeDraftVideo(job.ownerId(), job.taskId(), job.versionId());
+            } catch (ResponseStatusException error) {
+                if (!HttpStatus.CONFLICT.equals(error.getStatusCode())) throw error;
+                // 另一个入口刚领取了同一版本时等待它写回结果，避免重复运行 ffprobe。
+                draft = probeService.getDraftVideo(job.ownerId(), job.taskId(), job.versionId());
+                if (!"PROBING".equals(draft.status()) && !"READY_FOR_REVIEW".equals(draft.status())) throw error;
+            }
+        }
+        long deadline = System.nanoTime() + properties.getProcessing().getProbeTimeout().plusSeconds(5).toNanos();
+        while ("PROBING".equals(draft.status()) && System.nanoTime() < deadline) {
+            Thread.sleep(250);
+            draft = probeService.getDraftVideo(job.ownerId(), job.taskId(), job.versionId());
+        }
+        return draft;
+    }
+
     private String runStep(MediaProcessingJobRecord job, String owner, String code, int sequence,
                            StepAction action) throws Exception {
         return runStep(job, owner, code, sequence, action, null);
@@ -231,7 +287,7 @@ public class MediaProcessingWorker {
         mapper.updateStep(job.jobId(), code, status, stepProgress, output, failure);
         int progress = status.equals("COMPLETED") || status.equals("SKIPPED")
                 ? sequence * 100 / 6 : (sequence - 1) * 100 / 6 + stepProgress / 6;
-        mapper.updateJobProgress(job.jobId(), owner, code, Math.min(99, progress),
+        mapper.updateJobProgress(job.jobId(), owner, code, Math.clamp(progress, 0, 99),
                 LocalDateTime.now().plus(properties.getProcessing().getLeaseDuration()));
     }
 

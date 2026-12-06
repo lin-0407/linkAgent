@@ -4,9 +4,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.link.linkagent.core.AgentExecutor;
-import com.link.linkagent.core.AgentStep;
-import com.link.linkagent.dto.AgentChatResponse;
+import com.link.linkagent.agent.AgentExecutor;
+import com.link.linkagent.agent.AgentStep;
+import com.link.linkagent.agent.dto.AgentChatResponse;
 import com.link.linkagent.creator.interactive.model.InteractiveSessionRecord;
 import com.link.linkagent.creator.interactive.tool.WebSearchTool;
 import com.link.linkagent.llm.LLMService;
@@ -20,7 +20,7 @@ import com.link.linkagent.prompt.service.PromptService;
 import com.link.linkagent.tool.ToolExecutionProperties;
 import com.link.linkagent.tool.ToolExecutor;
 import com.link.linkagent.tool.ToolRegistry;
-import com.link.linkagent.util.LlmJsonUtil;
+import com.link.linkagent.llm.LlmJsonUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.slf4j.Logger;
@@ -90,23 +90,18 @@ class CreativeIdeaManualEvaluationTest {
             """;
     private static final Path DOT_ENV_PATH_FROM_BACKEND = Path.of("..", ".env");
     private static final Path DOT_ENV_PATH_FROM_ROOT = Path.of(".env");
-    private static final Path INPUT_PATH_FROM_BACKEND = Path.of(
-            "..", "docs", "develop", "creative_idea_manual_eval_v1_inputs.json"
-    );
-    private static final Path INPUT_PATH_FROM_ROOT = Path.of(
-            "docs", "develop", "creative_idea_manual_eval_v1_inputs.json"
-    );
+    private static final String INPUT_FIXTURE = "/fixtures/creative-idea/manual-inputs.json";
     private static final Path RESULT_PATH_FROM_BACKEND = Path.of(
-            "..", "docs", "develop", "creative_idea_manual_eval_v1_results.json"
+            "..", "export", "creative-idea", "creative_idea_manual_eval_v1_results.json"
     );
     private static final Path RESULT_PATH_FROM_ROOT = Path.of(
-            "docs", "develop", "creative_idea_manual_eval_v1_results.json"
+            "export", "creative-idea", "creative_idea_manual_eval_v1_results.json"
     );
     private static final Path SUMMARY_PATH_FROM_BACKEND = Path.of(
-            "..", "docs", "develop", "creative_idea_manual_eval_v1_summary.json"
+            "..", "export", "creative-idea", "creative_idea_manual_eval_v1_summary.json"
     );
     private static final Path SUMMARY_PATH_FROM_ROOT = Path.of(
-            "docs", "develop", "creative_idea_manual_eval_v1_summary.json"
+            "export", "creative-idea", "creative_idea_manual_eval_v1_summary.json"
     );
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
@@ -736,8 +731,12 @@ class CreativeIdeaManualEvaluationTest {
      * 输入与生成结果分文件保存，避免重新生成回答时意外修改评测问题本身。
      */
     private EvaluationInputDataset readInputDataset() throws IOException {
-        Path path = resolveExistingPath(INPUT_PATH_FROM_BACKEND, INPUT_PATH_FROM_ROOT);
-        return evaluationObjectMapper().readValue(path.toFile(), EvaluationInputDataset.class);
+        try (var input = CreativeIdeaManualEvaluationTest.class.getResourceAsStream(INPUT_FIXTURE)) {
+            if (input == null) {
+                throw new IOException("缺少创意评测用例 " + INPUT_FIXTURE);
+            }
+            return evaluationObjectMapper().readValue(input, EvaluationInputDataset.class);
+        }
     }
 
     /**
@@ -788,12 +787,11 @@ class CreativeIdeaManualEvaluationTest {
     /**
      * 选择评测输出文件的写入位置。
      *
-     * 通过父目录是否存在判断当前工作目录，保证无论作者从 backend 还是项目根目录执行，
-     * 结果最终都写入同一个 docs/develop 目录。
+     * 通过统一 SQL 的位置识别工作目录，导出目录尚未生成时也能写到项目根目录下。
      */
     private Path resolveWritablePath(Path backendRelativePath, Path rootRelativePath) {
         Path backendPath = backendRelativePath.toAbsolutePath().normalize();
-        if (Files.exists(backendPath.getParent())) {
+        if (Files.isRegularFile(Path.of("src", "main", "resources", "sql", "init.sql"))) {
             return backendPath;
         }
         return rootRelativePath.toAbsolutePath().normalize();

@@ -55,7 +55,7 @@ public class KnowledgeReferenceAutoCollectionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "已有采集正在运行，请等待完成或先停止");
         }
         Path root = fetchService.resolveProjectRoot();
-        Path script = root.resolve("scripts/bilibili_reference_auto.py");
+        Path script = root.resolve("integrations/bilibili/bilibili_reference_auto.py");
         if (!Files.isRegularFile(script)) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "没有找到自动采集脚本");
         }
@@ -141,9 +141,9 @@ public class KnowledgeReferenceAutoCollectionService {
 
     private ObjectNode loadConfig() {
         Path root = fetchService.resolveProjectRoot();
-        Path local = root.resolve("scripts/bilibili_reference_auto.local.json");
+        Path local = root.resolve("integrations/bilibili/bilibili_reference_auto.local.json");
         Path source = configPath.isBlank()
-                ? (Files.isRegularFile(local) ? local : root.resolve("scripts/bilibili_reference_auto.example.json"))
+                ? (Files.isRegularFile(local) ? local : root.resolve("integrations/bilibili/bilibili_reference_auto.example.json"))
                 : Path.of(configPath).toAbsolutePath().normalize();
         try {
             JsonNode node = mapper.readTree(source.toFile());

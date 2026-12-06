@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.creation.template.FactGuard;
 import com.link.linkagent.creator.suggestion.model.PrePublishEvidenceRef;
 import com.link.linkagent.creator.task.model.CreatorMaterialRecord;
-import com.link.linkagent.util.LlmJsonUtil;
+import com.link.linkagent.llm.LlmJsonUtil;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;

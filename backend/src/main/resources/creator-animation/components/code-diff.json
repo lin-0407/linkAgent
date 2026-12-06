@@ -1,0 +1,27 @@
+{
+  "componentId": "code-diff",
+  "version": "1.0.0",
+  "file": "components/code-diff.html",
+  "purpose": "代码或数据变化：左侧代码只有一行被改动，右侧结果同步变化",
+  "tags": ["code", "diff", "data", "compare"],
+  "durationMs": { "min": 3000, "max": 12000 },
+  "aspects": ["1280x720", "1920x1080"],
+  "params": [
+    { "name": "title", "selector": "#title", "kind": "text", "maxChars": 20 },
+    { "name": "changedLine", "selector": "#target", "kind": "lineIndex", "max": 3 },
+    { "name": "codeLines", "selector": ".line", "kind": "text[]", "maxItems": 5, "maxChars": 34 },
+    { "name": "resultRows", "selector": ".row", "kind": "kv[]", "maxItems": 3 }
+  ],
+  "constraints": [
+    "只允许一行处于高亮状态：两行同时高亮会让观众找不到变化点",
+    "代码行超过 34 个字符必须换行或缩短，不许横向溢出容器",
+    "高亮用背景色渐变，不要用描边闪烁"
+  ],
+  "compat": { "gsap": "3.14.2", "hyperframes": "0.8.221", "kit": "optional" },
+  "verified": {
+    "checkedAt": "2026-11-11",
+    "seekDeterministic": true,
+    "chineseLongLabel": "代码区使用等宽字体，中文标签只在标题与结果列出现",
+    "notes": "上游 code-diff 原版依赖 CDN 并动画 height，本组件改为本地依赖与 transform，已重新检查"
+  }
+}

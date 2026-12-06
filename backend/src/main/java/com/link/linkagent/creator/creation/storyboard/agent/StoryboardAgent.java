@@ -15,7 +15,7 @@ import com.link.linkagent.creator.creation.storyboard.service.StoryboardCodec;
 import com.link.linkagent.creator.creation.storyboard.service.StoryboardCompiler;
 import com.link.linkagent.creator.creation.storyboard.service.StoryboardModelOutput;
 import com.link.linkagent.creator.creation.storyboard.service.StoryboardTextGenerator;
-import com.link.linkagent.util.LlmJsonUtil;
+import com.link.linkagent.llm.LlmJsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;

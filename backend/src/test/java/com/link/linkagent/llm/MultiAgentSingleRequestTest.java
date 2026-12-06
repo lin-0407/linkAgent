@@ -1,7 +1,7 @@
 package com.link.linkagent.llm;
 
-import com.link.linkagent.core.multi.MultiAgentExecutionContext;
-import com.link.linkagent.core.multi.WorkerPlan;
+import com.link.linkagent.agent.multi.MultiAgentExecutionContext;
+import com.link.linkagent.agent.multi.WorkerPlan;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;

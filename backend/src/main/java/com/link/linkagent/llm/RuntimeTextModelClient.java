@@ -5,7 +5,7 @@ import com.link.linkagent.llm.config.mapper.UserLlmConfigMapper;
 import com.link.linkagent.llm.config.model.UserLlmConfigRecord;
 import com.link.linkagent.settings.mapper.RuntimeSettingMapper;
 import com.link.linkagent.settings.model.RuntimeSettingRecord;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;

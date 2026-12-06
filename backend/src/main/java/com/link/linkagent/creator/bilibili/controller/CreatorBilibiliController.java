@@ -117,6 +117,14 @@ public class CreatorBilibiliController {
         return bilibiliService.bindBvToTask(taskId, request);
     }
 
+    @PostMapping("/tasks/{taskId}/video-binding:verify")
+    public TaskVideoBindingResponse verifyTaskBinding(
+            @PathVariable @Pattern(regexp = "^[a-zA-Z0-9_-]{1,64}$", message = "任务ID格式不正确") String taskId,
+            @RequestParam @Pattern(regexp = "^BV[0-9A-Za-z]{10}$", message = "BV号格式不正确") String bvid,
+            @RequestParam @Pattern(regexp = "^[a-zA-Z0-9_-]{1,64}$", message = "成片版本ID格式不正确") String versionId) {
+        return bilibiliService.verifyTaskBinding(taskId, "default", bvid, versionId);
+    }
+
     /**
      * 查询任务是否已完成成片试映并可进入 BV 绑定。
      * 该 GET 只返回当前事实，不会触发媒体任务恢复或放宽后续 POST 的服务端门禁。

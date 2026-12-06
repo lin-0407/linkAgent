@@ -15,6 +15,7 @@ public record CreatorFeedbackDashboardResponse(
         List<CreatorFeedbackTimelineResponse> danmakuTimeline,
         List<CreatorFeedbackItemResponse> topCommentItems,
         List<CreatorFeedbackItemResponse> recentItems,
-        List<String> warnings
+        List<String> warnings,
+        CreatorFeedbackClassificationResponse classification
 ) {
 }

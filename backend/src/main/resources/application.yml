@@ -238,6 +238,46 @@ creator:
       max-tokens: ${TEMPLATE_AGENT_MAX_TOKENS:256000}
       max-cost-cny: ${TEMPLATE_AGENT_MAX_COST_CNY:2.00}
       max-wall-seconds: ${TEMPLATE_AGENT_MAX_WALL_SECONDS:1800}
+    # 整片动画：同一视频的所有动画幕共用一个持久会话，按分镜顺序生成、按真实检查问题局部修复。
+    animation:
+      # 关闭后退回旧的单幕 Agent / 固定循环，便于对照与回滚。
+      enabled: ${TEMPLATE_ANIMATION_ENABLED:true}
+      # 单次调用输出上限：首版写作 24k，第一次修复 12k，末次修复 / 受控整篇恢复 32k。
+      author-max-tokens: ${TEMPLATE_ANIMATION_AUTHOR_MAX_TOKENS:24576}
+      first-repair-max-tokens: ${TEMPLATE_ANIMATION_FIRST_REPAIR_MAX_TOKENS:12288}
+      final-repair-max-tokens: ${TEMPLATE_ANIMATION_FINAL_REPAIR_MAX_TOKENS:32768}
+      decision-max-tokens: ${TEMPLATE_ANIMATION_DECISION_MAX_TOKENS:2048}
+      vision-max-tokens: ${TEMPLATE_ANIMATION_VISION_MAX_TOKENS:2048}
+      # 每幕槽位：资源读取 4 次、首次写作 1 次、修复 2 次（含一次可整篇恢复）。
+      resource-slots: ${TEMPLATE_ANIMATION_RESOURCE_SLOTS:4}
+      author-slots: ${TEMPLATE_ANIMATION_AUTHOR_SLOTS:1}
+      repair-slots: ${TEMPLATE_ANIMATION_REPAIR_SLOTS:2}
+      preview-calls-per-scene: ${TEMPLATE_ANIMATION_PREVIEW_CALLS:3}
+      max-preview-frames: ${TEMPLATE_ANIMATION_MAX_PREVIEW_FRAMES:12}
+      max-vision-frames: ${TEMPLATE_ANIMATION_MAX_VISION_FRAMES:8}
+      # 动画上下文上限；还会与模型窗口、全局 guard 取最小值。
+      max-input-tokens: ${TEMPLATE_ANIMATION_MAX_INPUT_TOKENS:131072}
+      # 每幕累计 token（所有物理调用输入加输出）；原来那个 256000 的含义是累计输入加输出，这里作为缺省继承值。
+      max-total-tokens-per-scene: ${TEMPLATE_ANIMATION_MAX_TOTAL_TOKENS:256000}
+      max-cost-cny: ${TEMPLATE_ANIMATION_MAX_COST_CNY:2.00}
+      max-wall-seconds: ${TEMPLATE_ANIMATION_MAX_WALL_SECONDS:1800}
+      model-timeout-seconds: ${TEMPLATE_ANIMATION_MODEL_TIMEOUT_SECONDS:300}
+      connect-timeout-seconds: ${TEMPLATE_ANIMATION_CONNECT_TIMEOUT_SECONDS:10}
+      max-html-bytes: ${TEMPLATE_ANIMATION_MAX_HTML_BYTES:262144}
+      max-patch-edits: ${TEMPLATE_ANIMATION_MAX_PATCH_EDITS:12}
+      max-patch-chars: ${TEMPLATE_ANIMATION_MAX_PATCH_CHARS:65536}
+      # 计价口径：输入按全部未命中预留，结算时按供应商返回的命中/未命中拆分。
+      input-usd-per-million-tokens: ${TEMPLATE_ANIMATION_INPUT_PRICE:0.20}
+      cache-hit-usd-per-million-tokens: ${TEMPLATE_ANIMATION_CACHE_HIT_PRICE:0.05}
+      output-usd-per-million-tokens: ${TEMPLATE_ANIMATION_OUTPUT_PRICE:0.80}
+      default-effort-policy: ${TEMPLATE_ANIMATION_EFFORT_POLICY:AUTO}
+      # 单进程一个有界 worker + 数据库扫描；心跳必须短于租约。
+      worker-threads: ${TEMPLATE_ANIMATION_WORKER_THREADS:1}
+      scan-interval-ms: ${TEMPLATE_ANIMATION_SCAN_INTERVAL_MS:3000}
+      lease-seconds: ${TEMPLATE_ANIMATION_LEASE_SECONDS:60}
+      heartbeat-seconds: ${TEMPLATE_ANIMATION_HEARTBEAT_SECONDS:15}
+      compat-wait-seconds: ${TEMPLATE_ANIMATION_COMPAT_WAIT_SECONDS:25}
+      bundle-version: ${TEMPLATE_ANIMATION_BUNDLE_VERSION:2026-11-11.1}
   # 修订解释器的模型兜底：固定写法命中不了时才调用，失败最多重试两次。
   revision:
     model-interpret-enabled: ${REVISION_MODEL_INTERPRET_ENABLED:true}

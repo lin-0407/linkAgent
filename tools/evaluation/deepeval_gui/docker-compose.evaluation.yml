@@ -1,0 +1,127 @@
+# 固定项目名并单独维护卷、网络和端口，防止评测数据写入作者的创作环境。
+name: linkagent-evaluation
+
+x-logging: &evaluation-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "2"
+
+services:
+  mysql:
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=64M
+      - --max-connections=30
+      - --performance-schema=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: linkagent_evaluation_root_local
+      MYSQL_DATABASE: link_agent_evaluation
+      MYSQL_USER: linkagent_evaluation
+      MYSQL_PASSWORD: linkagent_evaluation_local
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 启动器从统一 init.sql 生成副本，只修改库名，避免两份 Schema 漂移。
+      - ../../../.tmp/linkagent-evaluation/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+    logging: *evaluation-logging
+    restart: "no"
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging: *evaluation-logging
+    restart: "no"
+
+  # 每次启动把统一 init.sql 的幂等补丁再跑一遍：数据卷是持久的，initdb 只在空库时执行，
+  # 不加这一步的话新增列（如原生协议 tool_call_id/tool_arguments）在旧卷上会缺列。
+  # 脚本由启动器从 backend/src/main/resources/sql/init.sql 生成到 .tmp/linkagent-evaluation/init/。
+  db-init:
+    image: mysql:8.4
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_ROOT_PASSWORD: linkagent_evaluation_root_local
+    volumes:
+      - ../../../.tmp/linkagent-evaluation/init:/init:ro
+    entrypoint: ["sh", "-c", "mysql -h mysql -u root -p\"$$MYSQL_ROOT_PASSWORD\" --default-character-set=utf8mb4 < /init/01-init.sql && echo 'evaluation schema patched'"]
+    logging: *evaluation-logging
+    restart: "no"
+
+  backend:
+    build:
+      context: ../../..
+      dockerfile: tools/evaluation/deepeval_gui/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: evaluation
+      AGENT_EVALUATION_ENABLED: "true"
+      SERVER_PORT: "8080"
+      DB_URL: "jdbc:mysql://mysql:3306/link_agent_evaluation?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai"
+      DB_USERNAME: linkagent_evaluation
+      DB_PASSWORD: linkagent_evaluation_local
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ""
+      REDIS_DATABASE: "15"
+      SHORT_TERM_MEMORY_STORE_TYPE: redis
+      LONG_TERM_MEMORY_WORKER_ENABLED: "false"
+      # 只传回答与记忆向量化的模型配置；根 .env 中的 OSS、业务库和其他凭证不会进入容器。
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      VECTOR_STORE_TYPE: none
+      # 长期记忆直接把向量存在自己的 SQL 表中，不依赖 Milvus，但需要真实向量模型参与相关性排序。
+      EMBEDDING_MODEL_TYPE: ${EMBEDDING_MODEL_TYPE:-openai}
+      LLM_EMBEDDING_API_KEY: ${LLM_EMBEDDING_API_KEY:-${DASHSCOPE_API_KEY:-}}
+      LLM_EMBEDDING_BASE_URL: ${LLM_EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com}
+      LLM_EMBEDDING_PATH: ${LLM_EMBEDDING_PATH:-/compatible-mode/v1/embeddings}
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-text-embedding-v4}
+      LLM_EMBEDDING_DIMENSIONS: ${LLM_EMBEDDING_DIMENSIONS:-1024}
+      SUMMARY_MEMORY_ENABLED: ${SUMMARY_MEMORY_ENABLED:-true}
+      SUMMARY_MEMORY_TRIGGER_TOKEN_THRESHOLD: ${SUMMARY_MEMORY_TRIGGER_TOKEN_THRESHOLD:-256000}
+      SUMMARY_MEMORY_RETAINED_TOKEN_BUDGET: ${SUMMARY_MEMORY_RETAINED_TOKEN_BUDGET:-16000}
+      SUMMARY_MEMORY_RETAINED_MESSAGE_COUNT: ${SUMMARY_MEMORY_RETAINED_MESSAGE_COUNT:-2}
+      CREATOR_FEEDBACK_RAG_ENABLED: "false"
+      KNOWLEDGE_RAG_ENABLED: "false"
+      CREATOR_MEDIA_ENABLED: "false"
+      KNOWLEDGE_REFERENCE_MAINTENANCE_ENABLED: "false"
+      WEB_SEARCH_ENABLED: "false"
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:18081:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # 基础镜像自带 Bash，直接读取协议而非只测端口，启动器还会再次解析完整 JSON。
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /api/evaluation/capabilities HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3; grep -q '\"protocol_version\":\"memory-eval-v1\",\"memory_adapter\":true' <&3"]
+      interval: 5s
+      timeout: 10s
+      retries: 36
+      start_period: 30s
+    logging: *evaluation-logging
+    restart: "no"
+
+volumes:
+  mysql-data:
+  redis-data:

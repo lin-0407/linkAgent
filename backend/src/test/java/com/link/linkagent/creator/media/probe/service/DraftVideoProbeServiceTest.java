@@ -87,8 +87,9 @@ class DraftVideoProbeServiceTest {
         ObjectStorageService storageService = mock(ObjectStorageService.class);
         FfprobeMediaProbeService ffprobeService = mock(FfprobeMediaProbeService.class);
         DraftVideoRecord uploaded = draft("UPLOADED", null, null, null, null, null, null, null);
+        long overLimitDuration = new CreatorMediaProperties().getMaxDurationMs() + 1;
         MediaProbeResult overLimit = new MediaProbeResult(
-                1_800_001L,
+                overLimitDuration,
                 1920,
                 1080,
                 new BigDecimal("30.000000"),
@@ -105,7 +106,7 @@ class DraftVideoProbeServiceTest {
                 .thenReturn(1);
         when(mapper.updateDraftVideoProbeResult(
                 eq("task-1"), eq("default"), eq("version-1"), eq("PROBING"), anyString(),
-                eq("PROBE_FAILED"), eq(1_800_001L), eq(1920), eq(1080),
+                eq("PROBE_FAILED"), eq(overLimitDuration), eq(1920), eq(1080),
                 eq(new BigDecimal("30.000000")), eq("h264"), eq("aac"), eq(true)
         )).thenReturn(1);
 
@@ -118,7 +119,7 @@ class DraftVideoProbeServiceTest {
         assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
         verify(mapper).updateDraftVideoProbeResult(
                 eq("task-1"), eq("default"), eq("version-1"), eq("PROBING"), anyString(),
-                eq("PROBE_FAILED"), eq(1_800_001L), eq(1920), eq(1080),
+                eq("PROBE_FAILED"), eq(overLimitDuration), eq(1920), eq(1080),
                 eq(new BigDecimal("30.000000")), eq("h264"), eq("aac"), eq(true)
         );
     }

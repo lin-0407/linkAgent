@@ -23,6 +23,12 @@ public record BindBvRequest(
 
         @NotBlank(message = "BV号不能为空")
         @Pattern(regexp = "^BV[0-9A-Za-z]{10}$", message = "BV号格式不正确，应为BV+10位字母数字")
-        String bvid
+        String bvid,
+
+        @Pattern(regexp = "^[A-Za-z0-9_-]{1,64}$", message = "成片版本ID格式不正确")
+        String expectedVersionId
 ) {
+    public BindBvRequest(String userId, String bilibiliUid, String bvid) {
+        this(userId, bilibiliUid, bvid, null);
+    }
 }

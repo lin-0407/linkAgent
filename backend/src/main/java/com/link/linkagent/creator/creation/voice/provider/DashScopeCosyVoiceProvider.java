@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.link.linkagent.creator.creation.voice.service.CreationVoiceProperties;
 import com.link.linkagent.creator.media.config.CreatorMediaProperties;
-import com.link.linkagent.util.BoundedBodyReader;
+import com.link.linkagent.common.util.BoundedBodyReader;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;

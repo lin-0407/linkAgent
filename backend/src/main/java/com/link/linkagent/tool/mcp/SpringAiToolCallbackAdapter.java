@@ -1,7 +1,7 @@
 package com.link.linkagent.tool.mcp;
 
 import com.link.linkagent.tool.Tool;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 

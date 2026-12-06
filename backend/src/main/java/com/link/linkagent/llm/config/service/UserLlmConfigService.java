@@ -7,7 +7,7 @@ import com.link.linkagent.llm.config.mapper.UserLlmConfigMapper;
 import com.link.linkagent.llm.config.model.UserLlmConfigRecord;
 import com.link.linkagent.llm.config.model.UserLlmConfigResponse;
 import com.link.linkagent.llm.config.model.UserLlmConfigSaveRequest;
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;

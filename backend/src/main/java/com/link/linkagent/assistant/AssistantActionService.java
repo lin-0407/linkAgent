@@ -2,9 +2,8 @@ package com.link.linkagent.assistant;
 
 import com.link.linkagent.assistant.AssistantModels.*;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackAnalyzeRequest;
-import com.link.linkagent.creator.feedback.service.CreatorFeedbackService;
+import com.link.linkagent.creator.report.job.CreatorReviewJobService;
 import com.link.linkagent.creator.report.model.CreatorReportAnalyzeRequest;
-import com.link.linkagent.creator.report.service.CreatorReportService;
 import com.link.linkagent.creator.task.mapper.CreatorTaskMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -22,14 +21,13 @@ public class AssistantActionService {
     private final AssistantMapper mapper;
     private final PlatformAssistantContextService context;
     private final CreatorTaskMapper tasks;
-    private final CreatorFeedbackService feedbackService;
-    private final CreatorReportService reportService;
+    private final CreatorReviewJobService reviewJobs;
 
     public AssistantActionService(AssistantMapper mapper, PlatformAssistantContextService context,
             CreatorTaskMapper tasks,
-            CreatorFeedbackService feedbackService, CreatorReportService reportService) {
+            CreatorReviewJobService reviewJobs) {
         this.mapper=mapper; this.context=context; this.tasks=tasks;
-        this.feedbackService=feedbackService; this.reportService=reportService;
+        this.reviewJobs=reviewJobs;
     }
 
     public ActionProposal prepare(PrepareAction request) {
@@ -66,9 +64,9 @@ public class AssistantActionService {
         }
         try {
             if (proposal.actionType()==ActionType.ANALYZE_FEEDBACK) {
-                feedbackService.analyze(proposal.taskId(),new CreatorFeedbackAnalyzeRequest(proposal.guidance(),null,null));
+                reviewJobs.analyzeFeedbackNow(proposal.taskId(),new CreatorFeedbackAnalyzeRequest(proposal.guidance(),null,null));
             } else {
-                reportService.analyze(proposal.taskId(),new CreatorReportAnalyzeRequest(proposal.guidance(),null,null));
+                reviewJobs.analyzeReportNow(proposal.taskId(),new CreatorReportAnalyzeRequest(proposal.guidance(),null,null));
             }
             mapper.finishAction(proposalId,"SUCCEEDED","结果已保存，可在对应业务页面查看。");
         } catch (RuntimeException error) {

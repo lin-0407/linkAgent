@@ -52,7 +52,7 @@ class KnowledgeReferenceAutoCollectionServiceTest {
     }
 
     private void prepare() throws Exception {
-        Path scripts = Files.createDirectories(root.resolve("scripts"));
+        Path scripts = Files.createDirectories(root.resolve("integrations/bilibili"));
         Files.writeString(scripts.resolve("bilibili_reference_auto.example.json"),
                 "{\"rids\":[],\"min_index\":60,\"max_imports\":10,\"max_checks\":100}");
         // 控制脚本只验证进程、参数、报告与停止，不访问真实B站或业务数据库。

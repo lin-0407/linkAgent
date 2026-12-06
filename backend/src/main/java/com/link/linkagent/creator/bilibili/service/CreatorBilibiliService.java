@@ -8,6 +8,7 @@ import com.link.linkagent.creator.bilibili.model.BilibiliVideoResponse;
 import com.link.linkagent.creator.bilibili.model.BilibiliVideoSyncResponse;
 import com.link.linkagent.creator.bilibili.model.BindAccountRequest;
 import com.link.linkagent.creator.bilibili.model.BindBvRequest;
+import com.link.linkagent.creator.bilibili.model.BindingVideoVersion;
 import com.link.linkagent.creator.bilibili.model.PostPublishReadinessResponse;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingRecord;
 import com.link.linkagent.creator.bilibili.model.TaskVideoBindingResponse;
@@ -238,6 +239,7 @@ public class CreatorBilibiliService {
         if (existingBinding.isPresent()
                 && ("BOUND".equals(existingBinding.get().getBindingStatus())
                     || bilibiliMapper.countPermanentPublishingFact(existingBinding.get().getBindingId()) > 0)) {
+            requireExpectedVersion(request.expectedVersionId(), existingBinding.get().getPublishedVersionId());
             log.info("任务已有BV绑定，直接返回：taskId={}, bvid={}", taskId, existingBinding.get().getBvid());
             return toBindingResponse(existingBinding.get());
         }
@@ -246,6 +248,7 @@ public class CreatorBilibiliService {
                 task.getTaskId(),
                 task.getUserId()
         );
+        requireExpectedVersion(request.expectedVersionId(), publishedVersionId);
 
         var account = bilibiliMapper.findAccountByUserId(request.userId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -347,6 +350,31 @@ public class CreatorBilibiliService {
         return toBindingResponse(created);
     }
 
+    private void requireExpectedVersion(String expected, String actual) {
+        if (expected != null && !expected.equals(actual)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "成片版本已变化，请核对版本后重新提交 BV");
+        }
+    }
+
+    /** 查询公开详情在事务外执行，写回时再次核对账号和保存的成片版本。 */
+    public TaskVideoBindingResponse verifyTaskBinding(String taskId, String ownerId, String bvid, String versionId) {
+        var binding = bilibiliMapper.findBindingByTaskId(taskId)
+                .filter(record -> ownerId.equals(record.getUserId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "请先保存这条视频的 BV"));
+        if (!bvid.equals(binding.getBvid()) || !versionId.equals(binding.getPublishedVersionId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "已保存的 BV 或成片版本已变化，请重新读取");
+        }
+        if ("BOUND".equals(binding.getBindingStatus())) {
+            return toBindingResponse(binding);
+        }
+        var account = bilibiliMapper.findAccountByUserId(ownerId)
+                .filter(record -> Objects.equals(record.getBilibiliUid(), binding.getBilibiliUid()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                        "B 站账号已变化，请按当前 UID 修正已保存的 BV"));
+        var payload = syncProvider.verifyVideo(account.getBilibiliUid(), bvid);
+        return toBindingResponse(syncPersistenceService.persistVerification(account, payload, binding));
+    }
+
     /**
      * 查询任务视频绑定。
      * <p>
@@ -382,7 +410,8 @@ public class CreatorBilibiliService {
         return new PostPublishReadinessResponse(
                 taskId,
                 readiness.ready(),
-                readiness.blockingReason()
+                readiness.blockingReason(),
+                BindingVideoVersion.from(readiness.draft())
         );
     }
 
@@ -521,6 +550,12 @@ public class CreatorBilibiliService {
      * @return 前端可消费的绑定响应
      */
     private TaskVideoBindingResponse toBindingResponse(TaskVideoBindingRecord record) {
+        String versionId = record.getPublishedVersionId();
+        var version = versionId == null ? null : mediaWorkflowGateService
+                .findBindingVersion(record.getTaskId(), record.getUserId(), versionId)
+                .map(BindingVideoVersion::from).orElse(null);
+        String videoTitle = "BOUND".equals(record.getBindingStatus()) && versionId != null
+                ? bilibiliMapper.findPublishedSnapshotTitle(record.getBindingId()).orElse(null) : null;
         return new TaskVideoBindingResponse(
                 record.getBindingId(),
                 record.getTaskId(),
@@ -531,7 +566,9 @@ public class CreatorBilibiliService {
                 record.getVerifyMessage(),
                 record.getCreateTime(),
                 record.getUpdateTime(),
-                record.getPublishedVersionId()
+                versionId,
+                version,
+                videoTitle
         );
     }
 }

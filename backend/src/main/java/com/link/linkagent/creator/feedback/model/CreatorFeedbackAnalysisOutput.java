@@ -104,13 +104,15 @@ public record CreatorFeedbackAnalysisOutput(
             String topic,
             String sourceSignal,
             String executionHint,
-            String risk
+            String risk,
+            List<String> evidenceRefs
     ) {
         public NextContentSuggestion {
             topic = requireText(topic, "nextContentSuggestions[].topic");
             sourceSignal = requireText(sourceSignal, "nextContentSuggestions[].sourceSignal");
             executionHint = requireText(executionHint, "nextContentSuggestions[].executionHint");
             risk = requireText(risk, "nextContentSuggestions[].risk");
+            evidenceRefs = evidenceRefs == null ? List.of() : evidenceRefs;
         }
     }
 
@@ -130,9 +132,11 @@ public record CreatorFeedbackAnalysisOutput(
             String priority,
             String action,
             String reason,
-            String expectedResult
+            String expectedResult,
+            List<String> evidenceRefs
     ) {
         public FeedbackAction {
+            evidenceRefs = evidenceRefs == null ? List.of() : evidenceRefs;
             priority = requireText(priority, "feedbackActionPlan[].priority");
             action = requireText(action, "feedbackActionPlan[].action");
             reason = requireText(reason, "feedbackActionPlan[].reason");

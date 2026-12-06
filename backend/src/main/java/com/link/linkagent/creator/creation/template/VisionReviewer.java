@@ -57,9 +57,16 @@ public class VisionReviewer {
         this.timeout = Duration.ofSeconds(timeoutSeconds);
     }
 
-    public record Verdict(boolean checked, boolean passed, List<String> issues, String raw) {
+    /** usage 一并带回：审片也是真花钱的模型调用，账本不能只记「没调用」。 */
+    public record Verdict(boolean checked, boolean passed, List<String> issues, String raw,
+            int promptTokens, int completionTokens) {
+        /** 没有用量信息时按 0 记：离线构造与旧调用点不必关心计费字段。 */
+        public Verdict(boolean checked, boolean passed, List<String> issues, String raw) {
+            this(checked, passed, issues, raw, 0, 0);
+        }
+
         static Verdict skipped(String why) {
-            return new Verdict(false, true, List.of(), why);
+            return new Verdict(false, true, List.of(), why, 0, 0);
         }
     }
 
@@ -100,7 +107,8 @@ public class VisionReviewer {
                 return Verdict.skipped("审片请求失败：" + response.statusCode());
             }
             String text = JSON.readTree(response.body()).path("choices").path(0).path("message").path("content").asText("");
-            return parse(text);
+            var usage = JSON.readTree(response.body()).path("usage");
+            return parse(text, usage.path("prompt_tokens").asInt(0), usage.path("completion_tokens").asInt(0));
         } catch (IOException | InterruptedException error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             log.info("审片调用异常 类型={}", error.getClass().getSimpleName());
@@ -124,6 +132,10 @@ public class VisionReviewer {
     }
 
     Verdict parse(String text) {
+        return parse(text, 0, 0);
+    }
+
+    Verdict parse(String text, int promptTokens, int completionTokens) {
         if (text == null || text.isBlank()) return Verdict.skipped("审片返回为空");
         int begin = text.indexOf('{'), end = text.lastIndexOf('}');
         if (begin < 0 || end <= begin) return Verdict.skipped("审片结论不是 JSON");
@@ -138,7 +150,8 @@ public class VisionReviewer {
                 String value = item.asText("").strip();
                 if (!value.isEmpty()) issues.add(value);
             }
-            return new Verdict(true, ok && issues.isEmpty(), List.copyOf(issues), text.trim());
+            return new Verdict(true, ok && issues.isEmpty(), List.copyOf(issues), text.trim(),
+                    Math.max(0, promptTokens), Math.max(0, completionTokens));
         } catch (IOException error) {
             return Verdict.skipped("审片结论 JSON 无法解析");
         }

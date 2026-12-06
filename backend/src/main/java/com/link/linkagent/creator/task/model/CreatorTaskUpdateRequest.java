@@ -1,6 +1,6 @@
 package com.link.linkagent.creator.task.model;
 
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Size;
 

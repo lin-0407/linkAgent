@@ -46,12 +46,12 @@ class KnowledgeReferenceFetchServiceTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void shouldKeepConcurrentSameBvFetchesInIndependentDirectories(boolean metadataOnly) throws Exception {
-        Path scripts = Files.createDirectories(temporaryDirectory.resolve("scripts"));
+        Path scripts = Files.createDirectories(temporaryDirectory.resolve("integrations/bilibili"));
         Files.writeString(scripts.resolve("bilibili_reference_fetcher.py"), """
                 import json, sys, time
                 from pathlib import Path
                 args = sys.argv
-                root = Path(__file__).resolve().parent.parent
+                root = Path.cwd()
                 out = Path(args[args.index('--output-dir') + 1])
                 category = args[args.index('--category') + 1] if '--category' in args else 'B'
                 def wait_for(path):
@@ -112,7 +112,7 @@ class KnowledgeReferenceFetchServiceTest {
         Path archivePath = temporaryDirectory.resolve("application.jar");
         try (FileSystem jarFileSystem = FileSystems.newFileSystem(archivePath, Map.of("create", "true"))) {
             Path jarRootPath = jarFileSystem.getPath("/");
-            String relativeScriptPath = "scripts/bilibili_reference_fetcher.py";
+            String relativeScriptPath = "integrations/bilibili/bilibili_reference_fetcher.py";
 
             // 模拟 fat JAR 类加载位置参与项目根探测时，脚本相对路径仍由该文件系统自行解析。
             assertThatCode(() -> KnowledgeReferenceFetchService.resolveRelativePath(
@@ -125,14 +125,14 @@ class KnowledgeReferenceFetchServiceTest {
                     relativeScriptPath
             );
             assertThat(resolvedPath.getFileSystem()).isSameAs(jarFileSystem);
-            assertThat(resolvedPath.toString()).isEqualTo("/scripts/bilibili_reference_fetcher.py");
+            assertThat(resolvedPath.toString()).isEqualTo("/integrations/bilibili/bilibili_reference_fetcher.py");
         }
     }
 
     @Test
     void shouldBuildLightweightMetadataCommandWithoutCommentsOrDanmaku() {
         List<String> command = KnowledgeReferenceFetchService.buildReferenceScriptCommand(
-                Path.of("scripts/bilibili_reference_fetcher.py"),
+                Path.of("integrations/bilibili/bilibili_reference_fetcher.py"),
                 Path.of("export/bilibili_reference"),
                 "BV1xx411c7mD",
                 null,

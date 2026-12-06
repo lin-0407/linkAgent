@@ -2,6 +2,7 @@ package com.link.linkagent.creator.feedback.mapper;
 
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackDashboardStatRecord;
+import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemFilter;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackItemRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackMetricRecord;
 import com.link.linkagent.creator.feedback.model.CreatorFeedbackReportRecord;
@@ -92,6 +93,7 @@ public interface CreatorFeedbackMapper {
                 audience_core_concern,
                 misunderstanding_source_analysis,
                 feedback_action_plan,
+                evidence_sources,
                 raw_output,
                 parse_status
             )
@@ -109,6 +111,7 @@ public interface CreatorFeedbackMapper {
                 #{audienceCoreConcern},
                 #{misunderstandingSourceAnalysis},
                 #{feedbackActionPlan},
+                #{evidenceSources,jdbcType=VARCHAR},
                 #{rawOutput},
                 #{parseStatus}
             )
@@ -125,6 +128,7 @@ public interface CreatorFeedbackMapper {
                 audience_core_concern = VALUES(audience_core_concern),
                 misunderstanding_source_analysis = VALUES(misunderstanding_source_analysis),
                 feedback_action_plan = VALUES(feedback_action_plan),
+                evidence_sources = VALUES(evidence_sources),
                 raw_output = VALUES(raw_output),
                 parse_status = VALUES(parse_status),
                 is_deleted = 0,
@@ -147,6 +151,7 @@ public interface CreatorFeedbackMapper {
                    audience_core_concern,
                    misunderstanding_source_analysis,
                    feedback_action_plan,
+                   evidence_sources,
                    raw_output,
                    parse_status,
                    create_time,
@@ -171,6 +176,7 @@ public interface CreatorFeedbackMapper {
             @Result(column = "audience_core_concern", property = "audienceCoreConcern"),
             @Result(column = "misunderstanding_source_analysis", property = "misunderstandingSourceAnalysis"),
             @Result(column = "feedback_action_plan", property = "feedbackActionPlan"),
+            @Result(column = "evidence_sources", property = "evidenceSources"),
             @Result(column = "raw_output", property = "rawOutput"),
             @Result(column = "parse_status", property = "parseStatus"),
             @Result(column = "create_time", property = "createTime"),
@@ -310,6 +316,32 @@ public interface CreatorFeedbackMapper {
             @Result(column = "create_time", property = "createTime")
     })
     List<CreatorFeedbackItemRecord> listItemsByTaskId(@Param("taskId") String taskId, @Param("limit") int limit);
+
+    String FILTERED_ITEMS = """
+            FROM creator_feedback_item
+            WHERE task_id = #{taskId} AND is_deleted = 0
+            <if test="filter.sourceType != null">AND source_type = #{filter.sourceType}</if>
+            <if test="!filter.includeNoise">AND is_noise = 0</if>
+            <if test="filter.query != null">AND LOCATE(#{filter.query}, content) &gt; 0</if>
+            """;
+
+    @Select("<script>SELECT COUNT(*) " + FILTERED_ITEMS + "</script>")
+    long countFilteredItems(@Param("taskId") String taskId, @Param("filter") CreatorFeedbackItemFilter filter);
+
+    @Select("""
+            <script>
+            SELECT id, item_id, task_id, source_type, source_id, content, occur_time_text,
+                   like_count, reply_count, category, sentiment, is_noise, reason, create_time
+            """ + FILTERED_ITEMS + """
+            ORDER BY
+            <if test="filter.byLikes">COALESCE(like_count, 0) DESC, COALESCE(reply_count, 0) DESC,</if>
+            id DESC
+            LIMIT #{size} OFFSET #{offset}
+            </script>
+            """)
+    @ResultMap("CreatorFeedbackItemRecordMap")
+    List<CreatorFeedbackItemRecord> listFilteredItems(@Param("taskId") String taskId,
+            @Param("filter") CreatorFeedbackItemFilter filter, @Param("size") int size, @Param("offset") long offset);
 
     /**
      * 高赞评论单独查询，是因为点赞量比普通时间顺序更能体现观众共鸣和复盘优先级。

@@ -1,0 +1,10 @@
+{
+  "label": "构造草案 · 规则链路验证",
+  "mode": "recorded",
+  "metrics": ["fact"],
+  "repeat": 1,
+  "threshold": 0.8,
+  "timeout_seconds": 180,
+  "settle_seconds": 0,
+  "judge": {}
+}

@@ -1,0 +1,22 @@
+# 评测数据库和 Redis 必须由独立启动脚本提供，避免沿用本机 dev 配置与创作数据。
+agent:
+  evaluation:
+    enabled: ${AGENT_EVALUATION_ENABLED:false}
+  memory:
+    extract:
+      # 同一条真实队列由评测线程同步消费，才能返回明确完成或失败，不和默认消费者抢任务。
+      worker-enabled: false
+
+spring:
+  data:
+    redis:
+      database: ${REDIS_DATABASE:15}
+
+knowledge:
+  reference-maintenance:
+    enabled: false
+
+# 记忆评测不执行业务助手计划，旧评测数据卷也可能没有计划表，不能让业务恢复任务阻断评测启动。
+assistant:
+  plan:
+    worker-enabled: false

@@ -116,8 +116,51 @@ public interface CreationRuntimeMapper {
     int resumeFailedPreparation(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
             @Param("runId") String runId);
 
+    // 手动重试重新计算自动恢复次数，租约代数仍递增，避免与上次计划上传的对象冲突。
+    @Update("""
+            UPDATE creator_creation_run SET status='QUEUED', stage='QUEUED', lease_owner=NULL,
+                lease_expires_at=NULL, completed_at=NULL, error_code=NULL, quality_json=NULL,
+                attempt_count=0, run_revision=run_revision+1
+            WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND run_id=#{runId}
+                AND kind='PREPARE' AND status='FAILED'
+            """)
+    int resumeFailedDraftRender(@Param("taskId") String taskId, @Param("ownerId") String ownerId,
+            @Param("runId") String runId);
+
     @Select(TOTALS)
     Totals totals(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
+
+    /**
+     * 单幕动画已经花掉的模型费用，供预算展示与预算下限校验使用。
+     *
+     * <p>三条来源不能重复也不能漏：
+     * <ul>
+     *   <li>Agent 运行行：每轮都会累加，包含「跑完但没有可用版本」的失败——模板行里没有这笔钱；</li>
+     *   <li>固定循环与重渲的模板行：没有运行行，费用只落在 llm_cost_cny 上；AGENT 行与运行行是同一笔钱，排除；</li>
+     *   <li>整片动画调用账本：新链路的钱只记在 animation_call，模板行显式标 ANIMATION_CALL 后不再重复计入。</li>
+     * </ul>
+     */
+    @Select("""
+            SELECT COALESCE((SELECT SUM(cost_cny) FROM creator_creation_agent_run
+                             WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND subject_type='TEMPLATE'),0)
+                 + COALESCE((SELECT SUM(llm_cost_cny) FROM creator_creation_template
+                             WHERE task_id=#{taskId} AND owner_id=#{ownerId}
+                               AND (generation_mode IS NULL OR generation_mode<>'AGENT')
+                               AND (accounting_source IS NULL OR accounting_source<>'ANIMATION_CALL')),0)
+                 + COALESCE((SELECT SUM(IF(status='SETTLED', COALESCE(settled_cny,0), reserved_cny))
+                             FROM creator_creation_animation_call
+                             WHERE task_id=#{taskId} AND owner_id=#{ownerId}
+                               AND status IN ('SETTLED','RESERVED','SENT','UNKNOWN')),0)
+            """)
+    BigDecimal templateCost(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
+
+    /**
+     * 锁住任务工作区行，作为「动画预留与媒体预留共用同一份余额」的短事务锁。
+     * 没有工作区行时返回 null：此时任务没有预算上限，动画仍受本次运行授权与单幕上限约束。
+     */
+    @Select("SELECT budget_limit_cny FROM creator_creation_workspace "
+            + "WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND is_deleted=0 FOR UPDATE")
+    BigDecimal lockBudget(@Param("taskId") String taskId, @Param("ownerId") String ownerId);
     @Select(TOTALS + " AND approval_id=#{approvalId}")
     Totals approvalTotals(@Param("taskId") String taskId, @Param("ownerId") String ownerId, @Param("approvalId") String approvalId);
     @Select("SELECT " + CHARGE_COLUMNS + " FROM creator_creation_cost_entry WHERE task_id=#{taskId} AND owner_id=#{ownerId} AND charge_key=#{key}")

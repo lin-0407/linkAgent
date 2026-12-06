@@ -1,0 +1,9 @@
+# 侧车构建只需要锁定的依赖、源码和随镜像发布的素材。
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!src/
+!src/**
+!vendor/
+!vendor/**

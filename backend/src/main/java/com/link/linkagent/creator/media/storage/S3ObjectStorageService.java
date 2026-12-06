@@ -12,6 +12,7 @@ import software.amazon.awssdk.services.s3.model.AbortMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompleteMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CompletedMultipartUpload;
 import software.amazon.awssdk.services.s3.model.CompletedPart;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadRequest;
 import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
@@ -308,17 +309,40 @@ public class S3ObjectStorageService implements ObjectStorageService {
 
     @Override
     public StoredObjectMetadata headObject(String bucketName, String objectKey) {
+        return headObject(bucketName, objectKey, null);
+    }
+
+    @Override
+    public StoredObjectMetadata headObject(String bucketName, String objectKey, Duration timeout) {
         try {
             HeadObjectResponse response = s3Client.headObject(
                     HeadObjectRequest.builder()
                             .bucket(bucketName)
                             .key(objectKey)
+                            .overrideConfiguration(operationTimeout(timeout))
                             .build()
             );
             // 只提取业务需要的三个字段：大小、类型、ETag
             return new StoredObjectMetadata(response.contentLength(), response.contentType(), response.eTag());
         } catch (SdkException exception) {
             throw storageFailure("读取媒体对象元数据失败", exception);
+        }
+    }
+
+    @Override
+    public void copyObject(String bucketName, String sourceKey, String expectedEtag, String targetKey,
+                           Duration timeout) {
+        try {
+            s3Client.copyObject(CopyObjectRequest.builder()
+                    .sourceBucket(bucketName)
+                    .sourceKey(sourceKey)
+                    .copySourceIfMatch(expectedEtag)
+                    .destinationBucket(bucketName)
+                    .destinationKey(targetKey)
+                    .overrideConfiguration(operationTimeout(timeout))
+                    .build());
+        } catch (SdkException exception) {
+            throw storageFailure("复制试映视频失败", exception);
         }
     }
 

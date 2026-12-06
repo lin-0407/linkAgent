@@ -3,8 +3,8 @@ import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import {
   Activity,
   BrainCircuit,
-  ChevronRight,
   Clapperboard,
+  Ellipsis,
   FolderOpen,
   HelpCircle,
   Library,
@@ -16,37 +16,33 @@ import {
 } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import AgentFloatingWindow from '@/components/AgentFloatingWindow.vue'
-import CreatorProfilePopover from '@/components/CreatorProfilePopover.vue'
-import SystemStatusBar from '@/components/SystemStatusBar.vue'
-import { useModalDialog } from '@/composables/useModalDialog'
-import { useAppStore } from '@/stores/appStore'
+import AgentFloatingWindow from '@/features/assistant/components/AgentFloatingWindow.vue'
+import CreatorProfilePopover from '@/features/creator/components/CreatorProfilePopover.vue'
+import SystemStatusBar from '@/app/components/SystemStatusBar.vue'
+import { useModalDialog } from '@/shared/composables/useModalDialog'
+import { useAppStore } from '@/app/stores/appStore'
 
 // 设置抽屉及其 5 个配置分区体积不小，且只有用户主动点开才需要。
 // 首次打开挂载后保持常驻，避免每次开关都重新拉一遍设置与前端的折叠状态。
-const SettingsDrawer = defineAsyncComponent(() => import('@/components/SettingsDrawer.vue'))
+const SettingsDrawer = defineAsyncComponent(() => import('@/features/settings/components/SettingsDrawer.vue'))
 
 const appStore = useAppStore()
 const { settingsOpen, assistantOpen, developerMode, guideOpen } = storeToRefs(appStore)
 const route = useRoute()
-// 桌面侧栏和手机菜单共用入口，避免两端的功能导航逐渐不一致。
+// 桌面顶栏和手机菜单共用入口，避免两端的功能导航逐渐不一致。
+const primaryNavigation = [
+  { path: '/creator', label: '创作台', icon: Clapperboard },
+  { path: '/projects', label: '项目列表', icon: FolderOpen },
+  { path: '/knowledge', label: '参考案例', icon: Library },
+  { path: '/video-analysis', label: '视频分析', icon: MonitorPlay },
+]
+const utilityNavigation = [
+  { path: '/memory', label: '记忆管理', icon: BrainCircuit },
+  { path: '/usage-logs', label: '使用日志', icon: Activity },
+]
 const navigationGroups = [
-  {
-    label: '创作空间',
-    items: [
-      { path: '/creator', label: '创作台', icon: Clapperboard },
-      { path: '/knowledge', label: '参考案例', icon: Library },
-      { path: '/projects', label: '项目列表', icon: FolderOpen },
-      { path: '/video-analysis', label: '视频分析', icon: MonitorPlay },
-    ],
-  },
-  {
-    label: '工作台管理',
-    items: [
-      { path: '/memory', label: '记忆管理', icon: BrainCircuit },
-      { path: '/usage-logs', label: '使用日志', icon: Activity },
-    ],
-  },
+  { label: '创作空间', items: primaryNavigation },
+  { label: '工作台管理', items: utilityNavigation },
 ]
 const routeLabel = computed(
   () =>
@@ -54,6 +50,20 @@ const routeLabel = computed(
       ?.label ?? '页面未找到',
 )
 const mobileNavigationOpen = ref(false)
+const utilityMenu = ref<HTMLDetailsElement | null>(null)
+
+function closeUtilities() {
+  if (utilityMenu.value) utilityMenu.value.open = false
+}
+
+function handleUtilitiesFocus(event: FocusEvent) {
+  if (!utilityMenu.value?.contains(event.relatedTarget as Node | null)) closeUtilities()
+}
+
+function dismissUtilities() {
+  closeUtilities()
+  utilityMenu.value?.querySelector('summary')?.focus()
+}
 /** 设置抽屉首次打开后常驻：既省首屏体积，又不让每次开关抽屉都重拉配置。 */
 const settingsDrawerMounted = ref(false)
 watch(settingsOpen, (open) => {
@@ -64,6 +74,7 @@ function closeGuide() {
   guideOpen.value = false
 }
 function openGuide() {
+  dismissUtilities()
   guideOpen.value = true
 }
 function closeMobileNavigation() {
@@ -81,7 +92,10 @@ const { dialogRef: guideDialogRef, handleDialogKeydown: handleGuideKeydown } = u
 )
 const { dialogRef: mobileNavigationDialogRef, handleDialogKeydown: handleMobileNavigationKeydown } =
   useModalDialog(mobileNavigationOpen, closeMobileNavigation)
-watch(() => route.path, closeMobileNavigation)
+watch(() => route.path, () => {
+  closeMobileNavigation()
+  closeUtilities()
+})
 </script>
 
 <template>
@@ -105,12 +119,12 @@ watch(() => route.path, closeMobileNavigation)
               stroke-linejoin="round"
             /></svg
         ></span>
-        <span class="workbench-brand-copy"><strong>LinkAgent</strong><small>创作片场</small></span>
+        <strong>LinkAgent</strong>
       </RouterLink>
-      <nav class="workbench-breadcrumb" aria-label="当前位置">
-        <span>我的工作空间</span><ChevronRight :size="14" aria-hidden="true" /><strong>{{
-          routeLabel
-        }}</strong>
+      <nav class="workbench-navigation" aria-label="创作空间">
+        <RouterLink v-for="item in primaryNavigation" :key="item.path" :to="item.path">
+          {{ item.label }}
+        </RouterLink>
       </nav>
       <button
         type="button"
@@ -135,11 +149,29 @@ watch(() => route.path, closeMobileNavigation)
         >
           <MessageCircle :size="19" :stroke-width="1.8" aria-hidden="true" /><span>创作助手</span>
         </button>
-        <button type="button" class="workbench-guide-button" @click="openGuide">
-          <HelpCircle :size="17" :stroke-width="1.8" aria-hidden="true" /><span>使用指南</span>
-        </button>
-        <span class="workbench-topbar-divider" aria-hidden="true"></span>
-        <CreatorProfilePopover />
+        <details
+          ref="utilityMenu"
+          class="workbench-utilities"
+          @focusout="handleUtilitiesFocus"
+          @keydown.esc.stop.prevent="dismissUtilities"
+        >
+          <summary class="workbench-settings-button" aria-label="更多工作台工具" title="更多工作台工具">
+            <Ellipsis :size="20" aria-hidden="true" />
+          </summary>
+          <div class="workbench-utility-list">
+            <RouterLink
+              v-for="item in utilityNavigation"
+              :key="item.path"
+              :to="item.path"
+              @click="closeUtilities"
+            >
+              <component :is="item.icon" :size="16" aria-hidden="true" />{{ item.label }}
+            </RouterLink>
+            <button type="button" @click="openGuide">
+              <HelpCircle :size="16" aria-hidden="true" />使用指南
+            </button>
+          </div>
+        </details>
         <button
           type="button"
           class="workbench-settings-button"
@@ -149,31 +181,9 @@ watch(() => route.path, closeMobileNavigation)
         >
           <SlidersHorizontal :size="19" :stroke-width="1.8" aria-hidden="true" />
         </button>
+        <CreatorProfilePopover />
       </div>
     </header>
-
-    <aside class="workbench-sidebar" aria-label="工作台导航">
-      <nav
-        v-for="group in navigationGroups"
-        :key="group.label"
-        class="workbench-nav-group"
-        :aria-label="group.label"
-      >
-        <span class="workbench-nav-caption">{{ group.label }}</span>
-        <RouterLink
-          v-for="item in group.items"
-          :key="item.path"
-          :to="item.path"
-          :title="item.label"
-          :aria-label="item.label"
-          class="workbench-nav-link"
-        >
-          <component :is="item.icon" :size="19" :stroke-width="1.7" aria-hidden="true" /><span>{{
-            item.label
-          }}</span>
-        </RouterLink>
-      </nav>
-    </aside>
 
     <div id="workspace-content" class="workbench-content" tabindex="-1">
       <RouterView v-slot="{ Component }"
@@ -254,7 +264,6 @@ watch(() => route.path, closeMobileNavigation)
           >
             <header class="surface-guide-head">
               <div>
-                <span>使用指南</span>
                 <h2 id="surface-guide-title">从创意到复盘的工作流</h2>
               </div>
               <button
@@ -271,22 +280,22 @@ watch(() => route.path, closeMobileNavigation)
               <li>
                 <b>1</b>
                 <div>
-                  <strong>说说你的视频想法</strong>
-                  <p>从一个选题或已有任务开始，补充文稿与素材，让 AI 先理解你的表达方向。</p>
+                  <strong>从想法制作视频</strong>
+                  <p>写下想法，按需附上素材，设置时长和累计预算后开始制作。</p>
                 </div>
               </li>
               <li>
                 <b>2</b>
                 <div>
-                  <strong>对齐想法，确认发布方案</strong>
-                  <p>直接纠正 AI 没理解的地方。方向对齐后，由你主动生成并确认发布方案。</p>
+                  <strong>看片并提出修改</strong>
+                  <p>在放映台切换和下载各版初稿。写下要改的地方，再制作一版。</p>
                 </div>
               </li>
               <li>
                 <b>3</b>
                 <div>
-                  <strong>完成制作蓝图</strong>
-                  <p>把方案拆成内容结构、镜头和制作步骤，再开始制作成片。</p>
+                  <strong>按需打开策划工具</strong>
+                  <p>可以补充资料、讨论选题、生成发布方案，再确认制作蓝图。</p>
                 </div>
               </li>
               <li>
@@ -294,7 +303,7 @@ watch(() => route.path, closeMobileNavigation)
                 <div>
                   <strong>上传成片并完成试映</strong>
                   <p>
-                    上传私有成片，完成媒体处理和发布前试映。已有成片可在创建任务后显式跳过前期策划，直接进入这里。
+                    准备好要发布的文件后，上传成片并完成试映。已有成片可以直接从试映开始。
                   </p>
                 </div>
               </li>
@@ -302,7 +311,7 @@ watch(() => route.path, closeMobileNavigation)
                 <b>5</b>
                 <div>
                   <strong>实际发布并绑定 BV</strong>
-                  <p>在 B 站实际发布视频后，再到视频分析页绑定 BV。</p>
+                  <p>在 B 站实际发布视频后，进入观众反馈并绑定 BV。</p>
                 </div>
               </li>
               <li>

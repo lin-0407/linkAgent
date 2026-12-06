@@ -1,9 +1,9 @@
 package com.link.linkagent.assistant;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.link.linkagent.core.*;
-import com.link.linkagent.core.multi.*;
-import com.link.linkagent.core.plan.AgentAnswerSynthesizer;
+import com.link.linkagent.agent.*;
+import com.link.linkagent.agent.multi.*;
+import com.link.linkagent.agent.plan.AgentAnswerSynthesizer;
 import com.link.linkagent.llm.LLMService;
 import com.link.linkagent.llm.usage.LlmUsageContext;
 import com.link.linkagent.prompt.StubPromptService;

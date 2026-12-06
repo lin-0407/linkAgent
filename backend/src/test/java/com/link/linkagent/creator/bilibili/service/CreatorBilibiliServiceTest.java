@@ -321,6 +321,24 @@ class CreatorBilibiliServiceTest {
         verify(bilibiliMapper, never()).insertBinding(org.mockito.ArgumentMatchers.any(TaskVideoBindingRecord.class));
     }
 
+    @Test
+    void shouldRejectBindingWhenConfirmedVersionIsNoLongerCurrent() {
+        CreatorBilibiliMapper bilibiliMapper = mock(CreatorBilibiliMapper.class);
+        CreatorTaskMapper taskMapper = mock(CreatorTaskMapper.class);
+        CreatorMediaWorkflowGateService gate = mock(CreatorMediaWorkflowGateService.class);
+        when(taskMapper.findTaskByTaskId("task-1")).thenReturn(Optional.of(task("task-1", "测试任务")));
+        when(gate.requireReadyVersionForBinding("task-1", "default")).thenReturn("version-2");
+        CreatorBilibiliService service = service(bilibiliMapper, taskMapper, gate);
+
+        assertThatThrownBy(() -> service.bindBvToTask("task-1",
+                new BindBvRequest("default", "27058248", "BV1xx411c7mD", "version-1")))
+                .isInstanceOfSatisfying(ResponseStatusException.class, exception -> {
+                    assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(exception.getReason()).contains("成片版本已变化");
+                });
+        verify(bilibiliMapper, never()).insertBinding(org.mockito.ArgumentMatchers.any(TaskVideoBindingRecord.class));
+    }
+
     /** 修正异常绑定同样必须先通过媒体门禁，拒绝后不能提前更新原绑定。 */
     @Test
     void shouldRejectNonBoundBindingRepairWhenMediaGateRejects() {
@@ -413,8 +431,9 @@ class CreatorBilibiliServiceTest {
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.nullable(String.class),
                 org.mockito.ArgumentMatchers.nullable(String.class));
-        // 已绑定请求只加并发保护锁，不重新检查媒体、改 BV 或重做试映。
+        // 已绑定请求读取原发布版用于展示，避开新绑定的试映检查。
         verify(mediaWorkflowGateService).lockForVideoBinding("task-1", "default");
+        verify(mediaWorkflowGateService).findBindingVersion("task-1", "default", boundBinding.getPublishedVersionId());
         org.mockito.Mockito.verifyNoMoreInteractions(mediaWorkflowGateService);
     }
 

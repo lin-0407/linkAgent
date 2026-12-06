@@ -735,6 +735,9 @@ class CreationVoiceIntegrationTest {
             try { Files.createDirectories(file(objectKey).getParent()); Files.copy(sourceFile, file(objectKey)); }
             catch (Exception ex) { throw new MediaStorageException("上传失败", ex); }
         }
+        @Override public void copyObject(String bucketName, String sourceKey, String expectedEtag, String targetKey, Duration timeout) {
+            throw new UnsupportedOperationException();
+        }
         @Override public void completeMultipartUpload(String objectKey, String uploadId, List<CompletedUploadPart> parts) { throw new UnsupportedOperationException(); }
         @Override public void abortMultipartUpload(String bucketName, String objectKey, String uploadId) { }
         @Override public StoredObjectMetadata headObject(String objectKey) { return headObject("", objectKey); }

@@ -22,14 +22,17 @@ public class TemplateContractController {
     private final SceneTemplateGenerator generator;
     private final SceneRerenderService rerender;
     private final TemplateRegistry registry;
+    private final TemplateProgressService progress;
 
     public TemplateContractController(TemplateContractService service, SceneTemplateService templates,
-            SceneTemplateGenerator generator, SceneRerenderService rerender, TemplateRegistry registry) {
+            SceneTemplateGenerator generator, SceneRerenderService rerender, TemplateRegistry registry,
+            TemplateProgressService progress) {
         this.service = service;
         this.templates = templates;
         this.generator = generator;
         this.rerender = rerender;
         this.registry = registry;
+        this.progress = progress;
     }
 
     /** effort 只对「重新生成」有效，可选值 low / high / max。 */
@@ -47,14 +50,28 @@ public class TemplateContractController {
     @PostMapping("/storyboards/{boardId}/scene-templates")
     public ResponseEntity<Object> sceneTemplate(@PathVariable @Pattern(regexp = ID) String taskId,
             @PathVariable @Pattern(regexp = ID) String boardId,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
             @RequestBody @jakarta.validation.Valid SceneTemplateRequest request) throws Exception {
         try {
+            var result = generator.generate(taskId, "default", boardId, request.sceneId(),
+                    Boolean.TRUE.equals(request.regenerate()), request.effort(), key);
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                    .body(generator.generate(taskId, "default", boardId, request.sceneId(),
-                            Boolean.TRUE.equals(request.regenerate()), request.effort()));
+                    .header("Idempotency-Key", key == null ? "" : key).body(result);
+        } catch (com.link.linkagent.creator.creation.template.animation.AnimationCompatAdapter.InFlight inFlight) {
+            // 兼容入口不能无限等：仍在跑就返回 202 + runId，调用方改查持久状态，不重新提交、不二次计费。
+            var payload = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                    .put("code", "RUN_IN_PROGRESS").put("runId", inFlight.runId())
+                    .put("sessionId", inFlight.sessionId()).put("status", inFlight.status())
+                    .put("pollUrl", "/api/creator/tasks/" + taskId + "/creation/animation-runs/" + inFlight.runId());
+            return ResponseEntity.accepted().cacheControl(CacheControl.noStore())
+                    .header("Idempotency-Key", key == null ? "" : key).body(payload);
         } catch (IllegalStateException error) {
             return ResponseEntity.unprocessableEntity().cacheControl(CacheControl.noStore())
                     .body(SceneTemplateService.error("SCENE_TEMPLATE_FAILED", error.getMessage()));
+        } catch (org.springframework.web.server.ResponseStatusException error) {
+            return ResponseEntity.status(error.getStatusCode()).cacheControl(CacheControl.noStore())
+                    .body(SceneTemplateService.error("SCENE_TEMPLATE_REJECTED",
+                            error.getReason() == null ? "请求未通过校验" : error.getReason()));
         }
     }
 
@@ -105,6 +122,18 @@ public class TemplateContractController {
             @PathVariable @Pattern(regexp = ID) String boardId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(registry.coverage(taskId, "default", boardId));
+    }
+
+    /**
+     * 正在生成的幕与所处阶段：界面在等待同步生成接口时轮询这里，把「卡在 1/18」变成真实阶段。
+     * 只读进程内状态，不查库，可以按秒调用。
+     */
+    @GetMapping("/storyboards/{boardId}/scene-templates:progress")
+    public ResponseEntity<java.util.List<TemplateProgressService.Active>> sceneProgress(
+            @PathVariable @Pattern(regexp = ID) String taskId,
+            @PathVariable @Pattern(regexp = ID) String boardId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(progress.active(taskId, "default", boardId));
     }
 
     @PostMapping("/storyboards/{boardId}/scene-templates/{templateId}:confirm")

@@ -1,6 +1,6 @@
 package com.link.linkagent.integration.dify;
 
-import com.link.linkagent.common.GlobalExceptionHandler;
+import com.link.linkagent.common.web.GlobalExceptionHandler;
 import com.link.linkagent.creator.creation.draft.DraftModels;
 import com.link.linkagent.creator.creation.draft.DraftService;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,7 +52,7 @@ class DifyDraftHttpTest {
     @BeforeEach void resetService() { reset(service); }
 
     @Test void workspaceCanBeReadWithoutAnIntegrationKey() {
-        when(service.workspace("task-1", "default")).thenReturn(new DraftModels.Workspace(List.of(), null));
+        when(service.workspace("task-1", "default")).thenReturn(new DraftModels.Workspace(List.of(), null, null));
         var response = http.getForEntity(ROOT, DraftModels.Workspace.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
@@ -93,7 +93,7 @@ class DifyDraftHttpTest {
     }
 
     @Test void statusQueriesAndCancellationDoNotStartAnotherDraft() {
-        when(service.workspace("task-1", "default")).thenReturn(new DraftModels.Workspace(List.of(), null));
+        when(service.workspace("task-1", "default")).thenReturn(new DraftModels.Workspace(List.of(), null, null));
         when(service.get("task-1", "default", "draft-1")).thenReturn(view("WAITING_USER"));
         when(service.cancel("task-1", "default", "draft-1")).thenReturn(view("CANCEL_REQUESTED"));
         var request = new HttpEntity<Void>(headers());
@@ -117,7 +117,7 @@ class DifyDraftHttpTest {
     }
 
     @Test void encodedPathsAndMatrixParametersUseTheSameUnkeyedRoute() {
-        when(service.workspace("task-1", "default")).thenReturn(new DraftModels.Workspace(List.of(), null));
+        when(service.workspace("task-1", "default")).thenReturn(new DraftModels.Workspace(List.of(), null, null));
         for (String path : List.of(ROOT.replace("/api/", "/%61pi/"),
                 ROOT.replace("/integrations/", "/%69ntegrations/"), ROOT.replace("/dify/", "/dify;v=1/"))) {
             var uri = URI.create(http.getRootUri() + path);

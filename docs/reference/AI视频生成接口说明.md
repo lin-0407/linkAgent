@@ -1,6 +1,6 @@
 # AI 视频生成接口说明
 
-对应实现：[S4-4 可配置 AI 视频生成](../develop/视频自动制作-S4-4可配置AI视频生成.md)。所有接口都在 `/api/creator/tasks/{taskId}/creation` 下，`taskId` 由服务端归属校验。
+所有接口都在 `/api/creator/tasks/{taskId}/creation` 下，`taskId` 由服务端归属校验。
 
 ## 1. 能力查询
 

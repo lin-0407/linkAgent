@@ -77,6 +77,14 @@ public class MediaProcessingController {
         return processingService.getCurrentJob(DEFAULT_OWNER_ID, taskId, versionId);
     }
 
+    @PostMapping("/processing-jobs:prepare")
+    public MediaProcessingJobResponse prepare(
+            @PathVariable @NotBlank @Pattern(regexp = SAFE_ID_PATTERN) String taskId,
+            @PathVariable @NotBlank @Pattern(regexp = SAFE_ID_PATTERN) String versionId,
+            @Valid @RequestBody MediaProcessingOptionsRequest request) {
+        return processingService.prepare(DEFAULT_OWNER_ID, taskId, versionId, request);
+    }
+
     @PostMapping("/processing-jobs/{jobId}:retry")
     public MediaProcessingJobResponse retryJob(
             @PathVariable

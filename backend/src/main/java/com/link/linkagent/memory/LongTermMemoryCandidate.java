@@ -1,6 +1,6 @@
 package com.link.linkagent.memory;
 
-import com.link.linkagent.util.TextUtil;
+import com.link.linkagent.common.util.TextUtil;
 
 /**
  * 长期记忆抽取候选。

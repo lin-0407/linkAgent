@@ -22,6 +22,7 @@ import com.link.linkagent.creator.creation.storyboard.model.StoryboardAudioModel
 import com.link.linkagent.creator.creation.execution.*;
 import com.link.linkagent.creator.creation.draft.*;
 import com.link.linkagent.creator.interactive.mapper.CreatorInteractiveMapper;
+import com.link.linkagent.creator.creation.template.CreationTemplateMapper;
 import com.link.linkagent.creator.creation.revision.*;
 import com.link.linkagent.creator.creation.service.CreationWorkerProperties;
 import com.link.linkagent.creator.creation.service.CreationCapabilityGate;
@@ -118,7 +119,7 @@ class StoryboardPersistenceIntegrationTest {
         for (Class<?> type : List.of(MediaUploadMapper.class, CreationRuntimeMapper.class,
                 CreationWorkspaceMapper.class, CreationMediaMapper.class, CreationPackageMapper.class,
                 CreatorTaskMapper.class, CreationAssetMapper.class, StoryboardMapper.class, ExecutionMapper.class, RevisionMapper.class,
-                DraftMapper.class, CreatorInteractiveMapper.class)) {
+                DraftMapper.class, CreatorInteractiveMapper.class, CreationTemplateMapper.class)) {
             configuration.addMapper(type);
         }
         var factory = new SqlSessionFactoryBean();
@@ -1378,7 +1379,7 @@ class StoryboardPersistenceIntegrationTest {
                 mock(AutomaticProductionPlanService.class),session.getMapper(CreationMediaMapper.class),session.getMapper(CreationPackageMapper.class),
                 mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class),
                 new com.link.linkagent.creator.creation.template.TemplateRegistry(
-                        session.getMapper(com.link.linkagent.creator.creation.template.CreationTemplateMapper.class),
+                        session.getMapper(CreationTemplateMapper.class),
                         session.getMapper(CreationAssetMapper.class),JSON,mock(com.link.linkagent.creator.media.storage.ObjectStorageService.class),transactions)));
     }
 
@@ -1489,7 +1490,7 @@ class StoryboardPersistenceIntegrationTest {
         assertThat(count("creator_creation_cost_entry",task)).isEqualTo(1);
         verify(generator,times(1)).generate(anyString(),anyString(),eq(4096));
     }
-    @Test void draftFeedbackKeepsPriorWorkAndRejectsStaleBaseOrParallelSubmissions() {
+    @Test void draftFeedbackKeepsPriorWorkAndRejectsParallelSubmissions() {
         String task=draftTask();var first=preparedDraft(task,"base-draft");
         jdbc.update("UPDATE creator_creation_execution SET status='COMPLETED' WHERE execution_id=?",first.execution().executionId());
         draftService().advance(task,"default",first.draftId());
@@ -1504,6 +1505,37 @@ class StoryboardPersistenceIntegrationTest {
         assertThatThrownBy(()->draftService().start(task,"default","parallel-feedback",draftInput(task,first.draftId(),"另一条"))).isInstanceOf(ResponseStatusException.class);
         assertThat(count("creator_creation_draft",task)).isEqualTo(2);
     }
+    @Test void revisionFromAnOlderScreenedDraftKeepsThatDraftsStoryboardAndFeedback() {
+        String task = draftTask();
+        var service = draftService();
+        var first = preparedDraft(task, "screened-base");
+        jdbc.update("UPDATE creator_creation_execution SET status='COMPLETED' WHERE execution_id=?", first.execution().executionId());
+        service.advance(task, "default", first.draftId());
+
+        var second = service.start(task, "default", "later-draft", draftInput(task, first.draftId(), "只在 V2 改用实验室场景"));
+        var secondRow = session.getMapper(DraftMapper.class).find(task, "default", second.draftId()).orElseThrow();
+        var secondJob = mapper.job(task, "default", secondRow.preparationRunId()).orElseThrow();
+        persistence.finish(secondJob, claim(secondJob, "later-draft-worker"),
+                new Candidate(candidate(null, List.of("brief:user"), List.of()).scenes(), List.of("V2 的镜头选择"), List.of()), List.of());
+        service.advance(task, "default", second.draftId());
+        var secondExecution = service.get(task, "default", second.draftId()).execution();
+        jdbc.update("UPDATE creator_creation_execution SET status='COMPLETED' WHERE execution_id=?", secondExecution.executionId());
+        service.advance(task, "default", second.draftId());
+
+        String reviewNote = "0:02–0:05 给出第一幕的具体例子";
+        var input = draftInput(task, first.draftId(), reviewNote);
+        var revised = service.start(task, "default", "from-screening", input);
+        assertThat(revised.version()).isEqualTo(3);
+        assertThat(revised.baseDraftId()).isEqualTo(first.draftId());
+        assertThat(service.start(task, "default", "from-screening", input).draftId()).isEqualTo(revised.draftId());
+        var thirdRow = session.getMapper(DraftMapper.class).find(task, "default", revised.draftId()).orElseThrow();
+        var source = codec.read(mapper.brief(task, "default", thirdRow.briefId()).orElseThrow().sourceJson()).path("draft");
+        var firstCandidate = codec.read(mapper.board(task, "default", first.storyboardId()).orElseThrow().documentJson()).path("candidate");
+        assertThat(source.path("feedbackHistory")).containsExactly(JSON.getNodeFactory().textNode(reviewNote));
+        assertThat(source.path("previousCandidate")).isEqualTo(firstCandidate);
+        assertThat(count("creator_creation_draft", task)).isEqualTo(3);
+    }
+
     @Test void singleDraftQueriesRecoverPersistedStateAndKeepTaskAndOwnerBoundaries() {
         String task=draftTask();var service=draftService();
         var first=service.start(task,"default","dify-status-query",draftInput(task,null,""));
@@ -1522,7 +1554,7 @@ class StoryboardPersistenceIntegrationTest {
         var service=draftService();
         var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders
                 .standaloneSetup(new com.link.linkagent.integration.dify.DifyDraftController(service))
-                .setControllerAdvice(new com.link.linkagent.common.GlobalExceptionHandler()).build();
+                .setControllerAdvice(new com.link.linkagent.common.web.GlobalExceptionHandler()).build();
         String body=JSON.writeValueAsString(draftInput(task,null,""));
         var first=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(root)
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)

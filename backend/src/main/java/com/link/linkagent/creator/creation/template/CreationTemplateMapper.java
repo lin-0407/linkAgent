@@ -138,6 +138,13 @@ public interface CreationTemplateMapper {
     int enable(@Param("templateId") String templateId);
 
     /**
+     * 标记这一版模板的费用来自哪条链路。新动画链路只把金额记在 animation_call，
+     * 模板行不能再被当成第二份费用来源累加到任务余额里。
+     */
+    @Update("UPDATE creator_creation_template SET accounting_source=#{source} WHERE template_id=#{templateId}")
+    int accountingSource(@Param("templateId") String templateId, @Param("source") String source);
+
+    /**
      * 同一幕只允许一个「当前版本」。多轮生成后，没被选中的合格版本降级为 SUPERSEDED：
      * 记录与产物都留着，但不能再被投影、也不能再被确认。
      */
