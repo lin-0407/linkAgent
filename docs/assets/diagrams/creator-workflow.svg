@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 456" width="1120" height="456" role="img" aria-label="LinkAgent 创作者全链路闭环图">
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 13px; fill: #475569; }
+      .step-num { font-size: 11px; font-weight: 700; letter-spacing: 0.6px; }
+      .card-title { font-size: 15px; font-weight: 700; fill: #0f172a; }
+      .card-item { font-size: 12px; fill: #334155; }
+      .loop-label { font-size: 11.5px; font-weight: 600; }
+      .pill-title { font-size: 12.5px; font-weight: 600; fill: #1e293b; }
+      .pill-sub { font-size: 11px; fill: #64748b; }
+    </style>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b" />
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669" />
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706" />
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb" />
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1119" height="455" rx="16" fill="#ffffff" stroke="#e2e8f0" />
+
+  <!-- Header -->
+  <text x="40" y="42" class="font title">创作者全链路闭环</text>
+  <text x="40" y="64" class="font subtitle">素材、版本、试映意见与观众反馈统一沉淀在同一创作任务中，支持多轮对话改版与断点续跑</text>
+
+  <!-- Shortcut arc: Stage 1 -> Stage 4 (existing video direct preflight) -->
+  <path d="M 136 124 C 136 86, 772 86, 772 122" fill="none" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow-blue)" />
+  <rect x="366" y="80" width="176" height="22" rx="11" fill="#eff6ff" stroke="#bfdbfe" />
+  <text x="454" y="95" text-anchor="middle" class="font loop-label" fill="#1d4ed8">已有成片可直接进入试映</text>
+
+  <!-- Stage 01 -->
+  <g transform="translate(40, 126)">
+    <rect width="192" height="176" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+    <rect width="192" height="6" rx="3" fill="#2563eb" />
+    <rect x="14" y="20" width="54" height="20" rx="10" fill="#dbeafe" />
+    <text x="41" y="34" text-anchor="middle" class="font step-num" fill="#1d4ed8">STEP 01</text>
+    <text x="14" y="62" class="font card-title">想法与素材</text>
+    <text x="14" y="88" class="font card-item">· 自然语言描述选题与风格</text>
+    <text x="14" y="110" class="font card-item">· 设定目标时长与预算上限</text>
+    <text x="14" y="132" class="font card-item">· 上传图 / 视 / 音 / 参考文档</text>
+    <text x="14" y="154" class="font card-item">· 模糊想法也能直接开拍</text>
+  </g>
+
+  <!-- Stage 02 -->
+  <g transform="translate(252, 126)">
+    <rect width="192" height="176" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+    <rect width="192" height="6" rx="3" fill="#4f46e5" />
+    <rect x="14" y="20" width="54" height="20" rx="10" fill="#e0e7ff" />
+    <text x="41" y="34" text-anchor="middle" class="font step-num" fill="#4338ca">STEP 02</text>
+    <text x="14" y="62" class="font card-title">策划与故事板</text>
+    <text x="14" y="88" class="font card-item">· 生成候选标题 / 简介 / 标签</text>
+    <text x="14" y="110" class="font card-item">· 组织制作简报与多幕分镜</text>
+    <text x="14" y="132" class="font card-item">· 编排旁白、画面与时长</text>
+    <text x="14" y="154" class="font card-item">· 故事板按版本保存可编辑</text>
+  </g>
+
+  <!-- Stage 03 -->
+  <g transform="translate(464, 126)">
+    <rect width="192" height="176" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+    <rect width="192" height="6" rx="3" fill="#0284c7" />
+    <rect x="14" y="20" width="54" height="20" rx="10" fill="#e0f2fe" />
+    <text x="41" y="34" text-anchor="middle" class="font step-num" fill="#0369a1">STEP 03</text>
+    <text x="14" y="62" class="font card-title">自动制作与改版</text>
+    <text x="14" y="88" class="font card-item">· HTML 代码动画侧车出片</text>
+    <text x="14" y="110" class="font card-item">· 可选配音与 AI 视频素材</text>
+    <text x="14" y="132" class="font card-item">· FFmpeg 合成 MP4 与 SRT</text>
+    <text x="14" y="154" class="font card-item">· 对话多轮改版 · 断点续跑</text>
+  </g>
+
+  <!-- Stage 04 -->
+  <g transform="translate(676, 126)">
+    <rect width="192" height="176" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+    <rect width="192" height="6" rx="3" fill="#059669" />
+    <rect x="14" y="20" width="54" height="20" rx="10" fill="#d1fae5" />
+    <text x="41" y="34" text-anchor="middle" class="font step-num" fill="#047857">STEP 04</text>
+    <text x="14" y="62" class="font card-title">成片试映核查</text>
+    <text x="14" y="88" class="font card-item">· 语音转写 + 全片多模态分析</text>
+    <text x="14" y="110" class="font card-item">· 重点片段精确定位与回放</text>
+    <text x="14" y="132" class="font card-item">· 按优先级确认待修改清单</text>
+    <text x="14" y="154" class="font card-item">· 试映通过后直接绑定 BV</text>
+  </g>
+
+  <!-- Stage 05 -->
+  <g transform="translate(888, 126)">
+    <rect width="192" height="176" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+    <rect width="192" height="6" rx="3" fill="#d97706" />
+    <rect x="14" y="20" width="54" height="20" rx="10" fill="#fef3c7" />
+    <text x="41" y="34" text-anchor="middle" class="font step-num" fill="#b45309">STEP 05</text>
+    <text x="14" y="62" class="font card-title">发布反馈与复盘</text>
+    <text x="14" y="88" class="font card-item">· 绑定 BV 后台采集评论弹幕</text>
+    <text x="14" y="110" class="font card-item">· 高频观点、争议与误解聚类</text>
+    <text x="14" y="132" class="font card-item">· 复盘建议关联观众原文依据</text>
+    <text x="14" y="154" class="font card-item">· 一键带入下一期视频创作</text>
+  </g>
+
+  <!-- Forward arrows between stages -->
+  <line x1="232" y1="214" x2="249" y2="214" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)" />
+  <line x1="444" y1="214" x2="461" y2="214" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)" />
+  <line x1="656" y1="214" x2="673" y2="214" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)" />
+  <line x1="868" y1="214" x2="885" y2="214" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow-slate)" />
+
+  <!-- Feedback loop 1: Stage 4 -> Stage 3 -->
+  <path d="M 772 302 L 772 326 C 772 332, 768 334, 760 334 L 572 334 C 564 334, 560 332, 560 326 L 560 306" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-emerald)" />
+  <rect x="588" y="323" width="156" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0" />
+  <text x="666" y="338" text-anchor="middle" class="font loop-label" fill="#047857">待修清单带回生成新版</text>
+
+  <!-- Feedback loop 2: Stage 5 -> Stage 1 -->
+  <path d="M 984 302 L 984 352 C 984 358, 980 362, 972 362 L 148 362 C 140 362, 136 358, 136 352 L 136 306" fill="none" stroke="#d97706" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-amber)" />
+  <rect x="268" y="351" width="244" height="22" rx="11" fill="#fffbeb" stroke="#fde68a" />
+  <text x="390" y="366" text-anchor="middle" class="font loop-label" fill="#b45309">复盘结论、观众原文与长期记忆反哺下一期</text>
+
+  <!-- Bottom cross-cutting capability bar -->
+  <rect x="40" y="388" width="1040" height="50" rx="10" fill="#f1f5f9" stroke="#e2e8f0" />
+  <text x="58" y="418" class="font pill-title" fill="#475569">全程支撑：</text>
+
+  <g transform="translate(142, 396)">
+    <rect width="218" height="34" rx="8" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="109" y="16" text-anchor="middle" class="font pill-title">参考案例库</text>
+    <text x="109" y="29" text-anchor="middle" class="font pill-sub">同类视频采集 · 主题与语义检索</text>
+  </g>
+
+  <g transform="translate(374, 396)">
+    <rect width="218" height="34" rx="8" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="109" y="16" text-anchor="middle" class="font pill-title">创作助手 Agent</text>
+    <text x="109" y="29" text-anchor="middle" class="font pill-sub">状态查询 · 操作执行 · 证据审计</text>
+  </g>
+
+  <g transform="translate(606, 396)">
+    <rect width="218" height="34" rx="8" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="109" y="16" text-anchor="middle" class="font pill-title">费用账本与预算门禁</text>
+    <text x="109" y="29" text-anchor="middle" class="font pill-sub">任务累计限额 · 待核实自动暂停</text>
+  </g>
+
+  <g transform="translate(838, 396)">
+    <rect width="228" height="34" rx="8" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="114" y="16" text-anchor="middle" class="font pill-title">Dify 外部工作流</text>
+    <text x="114" y="29" text-anchor="middle" class="font pill-sub">标准 DSL · 发起 / 查询 / 取消制作</text>
+  </g>
+</svg>

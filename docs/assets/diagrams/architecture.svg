@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 652" width="1120" height="652" role="img" aria-label="LinkAgent 系统架构图">
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 13px; fill: #475569; }
+      .layer-label { font-size: 12px; font-weight: 700; letter-spacing: 0.3px; }
+      .box-title { font-size: 14.5px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-size: 12px; fill: #475569; }
+      .card-head { font-size: 13px; font-weight: 700; fill: #1e293b; }
+      .item { font-size: 11.5px; fill: #334155; }
+      .badge { font-size: 11px; font-weight: 600; }
+      .edge-text { font-size: 10.5px; font-weight: 600; fill: #475569; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b" />
+    </marker>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#4f46e5" />
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#0d9488" />
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1119" height="651" rx="16" fill="#ffffff" stroke="#e2e8f0" />
+
+  <!-- Header -->
+  <text x="40" y="42" class="font title">系统技术架构</text>
+  <text x="40" y="64" class="font subtitle">Vue 3 前端 + Spring Boot 3.5 / Spring AI 核心编排 + 内网隔离 HTML 动画侧车 + FFmpeg 成片合成 + 多模数据层</text>
+
+  <!-- ==================== LAYER 1: CLIENTS / ENTRY ==================== -->
+  <g transform="translate(40, 86)">
+    <!-- Frontend box -->
+    <rect width="690" height="74" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.3" />
+    <rect x="14" y="13" width="64" height="20" rx="10" fill="#2563eb" />
+    <text x="46" y="27" text-anchor="middle" class="font badge" fill="#ffffff">Web 前端</text>
+    <text x="88" y="28" class="font box-title">LinkAgent 创作台（Nginx :8088）</text>
+    <text x="14" y="54" class="font box-sub">Vue 3 · TypeScript · Vite · Pinia  |  对话创作与版本回看 · 成片试映播放器 · 观众反馈与复盘 · 参考案例库</text>
+
+    <!-- Dify box -->
+    <rect x="716" y="0" width="324" height="74" rx="12" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.3" />
+    <rect x="730" y="13" width="68" height="20" rx="10" fill="#7c3aed" />
+    <text x="764" y="27" text-anchor="middle" class="font badge" fill="#ffffff">可选集成</text>
+    <text x="808" y="28" class="font box-title">Dify 外部工作流</text>
+    <text x="730" y="54" class="font box-sub">Dify 1.18.0 DSL  |  发起 / 查询 / 取消视频制作</text>
+  </g>
+
+  <!-- Connectors Layer 1 -> Layer 2 -->
+  <line x1="385" y1="160" x2="385" y2="196" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr)" />
+  <rect x="308" y="168" width="154" height="18" rx="9" fill="#ffffff" />
+  <text x="385" y="181" text-anchor="middle" class="font edge-text">HTTP / JSON + SSE 实时流</text>
+
+  <path d="M 918 160 L 918 178 L 620 178 L 620 196" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)" />
+  <rect x="706" y="168" width="132" height="18" rx="9" fill="#ffffff" />
+  <text x="772" y="181" text-anchor="middle" class="font edge-text">REST API（幂等请求）</text>
+
+  <!-- ==================== LAYER 2: BACKEND + ISOLATED SIDECAR ==================== -->
+  <!-- Main Backend Container (x=40..732, w=692) -->
+  <g transform="translate(40, 200)">
+    <rect width="692" height="218" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4" />
+    <rect x="16" y="14" width="72" height="22" rx="11" fill="#0f172a" />
+    <text x="52" y="29" text-anchor="middle" class="font badge" fill="#ffffff">核心后端</text>
+    <text x="98" y="30" class="font box-title">Spring Boot 3.5 · Java 21 · Spring AI 1.1.4（容器 :8080）</text>
+
+    <!-- Sub-module 1: Agent & RAG -->
+    <rect x="16" y="48" width="212" height="154" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <rect x="16" y="48" width="212" height="4" rx="2" fill="#2563eb" />
+    <text x="27" y="72" class="font card-head">Agent 与知识引擎</text>
+    <text x="27" y="96" class="font item">· 创作助手（多 Agent 工具调用）</text>
+    <text x="27" y="116" class="font item">· 故事板与单幕代码动画 Agent</text>
+    <text x="27" y="136" class="font item">· 思考模式结构化输出与预算控</text>
+    <text x="27" y="156" class="font item">· 证据置信度审计 · Modular RAG</text>
+    <text x="27" y="176" class="font item">· 摘要记忆压缩（官方词表计量）</text>
+    <text x="27" y="194" class="font item">· 外部 MCP 客户端扩展</text>
+
+    <!-- Sub-module 2: Creator Workflow -->
+    <rect x="240" y="48" width="212" height="154" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <rect x="240" y="48" width="212" height="4" rx="2" fill="#059669" />
+    <text x="251" y="72" class="font card-head">创作与试映工作流</text>
+    <text x="251" y="96" class="font item">· 多版本初稿管理与断点续跑</text>
+    <text x="251" y="116" class="font item">· 成片试映调度（ASR + VL）</text>
+    <text x="251" y="136" class="font item">· BV 绑定核对与后台反馈采集</text>
+    <text x="251" y="156" class="font item">· 后台反馈分类、分析与复盘</text>
+    <text x="251" y="176" class="font item">· 任务累计预算账本与核实</text>
+    <text x="251" y="194" class="font item">· AES-256 加密供应商凭据</text>
+
+    <!-- Sub-module 3: Python FFmpeg Renderer -->
+    <rect x="464" y="48" width="212" height="154" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <rect x="464" y="48" width="212" height="4" rx="2" fill="#0284c7" />
+    <text x="475" y="72" class="font card-head">本地合成与采集执行</text>
+    <text x="475" y="96" class="font item">· Python 3.12 + FFmpeg / FFprobe</text>
+    <text x="475" y="116" class="font item">· 画面拼接、混音与字幕对齐</text>
+    <text x="475" y="136" class="font item">· 内置 Noto CJK 中文字体</text>
+    <text x="475" y="156" class="font item">· 成片质量门检测与抽帧预览</text>
+    <text x="475" y="176" class="font item">· 导出 MP4 视频与 SRT 字幕</text>
+    <text x="475" y="194" class="font item">· 受控 B 站案例与反馈采集</text>
+  </g>
+
+  <!-- Connector Backend <-> Sidecar (clean 86px gap: 732..818) -->
+  <line x1="736" y1="292" x2="814" y2="292" stroke="#0d9488" stroke-width="1.8" marker-start="url(#arr-teal)" marker-end="url(#arr-teal)" />
+  <rect x="738" y="304" width="74" height="32" rx="6" fill="#f0fdfa" stroke="#99f6e4" />
+  <text x="775" y="317" text-anchor="middle" class="font edge-text" fill="#0f766e">共享卷交换</text>
+  <text x="775" y="330" text-anchor="middle" class="font edge-text" fill="#0f766e">HTML / MP4</text>
+
+  <!-- Isolated Sidecar Container (x=818..1080, w=262) -->
+  <g transform="translate(818, 200)">
+    <rect width="262" height="218" rx="14" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.5" stroke-dasharray="6 3" />
+    <rect x="14" y="14" width="110" height="22" rx="11" fill="#0f766e" />
+    <text x="69" y="29" text-anchor="middle" class="font badge" fill="#ffffff">内网隔离侧车</text>
+    <text x="14" y="56" class="font box-title">HTML 动画渲染侧车</text>
+    <text x="14" y="75" class="font box-sub">Node.js · HyperFrames · GSAP</text>
+
+    <rect x="14" y="90" width="234" height="112" rx="10" fill="#ffffff" stroke="#99f6e4" />
+    <text x="24" y="112" class="font item">· 仅挂 internal 网络 template-net</text>
+    <text x="24" y="132" class="font item">· 运行时无外网，隔离模板外链</text>
+    <text x="24" y="152" class="font item">· Check / Render / Frames 超时控</text>
+    <text x="24" y="172" class="font item">· 仅产出无声动画 MP4 片段</text>
+    <text x="24" y="192" class="font item">· 音轨字幕回交主合成引擎</text>
+  </g>
+
+  <!-- Connectors Layer 2 -> Layer 3 -->
+  <line x1="210" y1="418" x2="210" y2="454" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr)" />
+  <line x1="500" y1="418" x2="500" y2="454" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr)" />
+  <line x1="680" y1="418" x2="880" y2="454" stroke="#4f46e5" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arr-indigo)" />
+  <rect x="742" y="425" width="150" height="18" rx="9" fill="#ffffff" />
+  <text x="817" y="438" text-anchor="middle" class="font edge-text" fill="#4338ca">HTTPS API / 预签名直读</text>
+
+  <!-- ==================== LAYER 3: DATA & EXTERNAL SERVICES ==================== -->
+  <!-- Left: Self-hosted Data & Storage (x=40..702, w=662) -->
+  <g transform="translate(40, 458)">
+    <rect width="662" height="166" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3" />
+    <text x="16" y="25" class="font layer-label" fill="#334155">数据与存储层（Docker Compose + 私有对象存储）</text>
+
+    <!-- MySQL -->
+    <rect x="16" y="38" width="150" height="114" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="27" y="60" class="font card-head">MySQL 8.4</text>
+    <text x="27" y="82" class="font item">· 任务、版本与故事板</text>
+    <text x="27" y="100" class="font item">· 试映报告与复盘记录</text>
+    <text x="27" y="118" class="font item">· 费用账本与提示词</text>
+    <text x="27" y="136" class="font item">· db-init 自动初始化</text>
+
+    <!-- Redis -->
+    <rect x="176" y="38" width="150" height="114" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="187" y="60" class="font card-head">Redis 7.4</text>
+    <text x="187" y="82" class="font item">· 短期对话记忆存储</text>
+    <text x="187" y="100" class="font item">· 会话上下文缓存</text>
+    <text x="187" y="118" class="font item">· AOF 持久化开启</text>
+
+    <!-- Milvus -->
+    <rect x="336" y="38" width="150" height="114" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="347" y="60" class="font card-head">Milvus 2.4 + etcd</text>
+    <text x="347" y="82" class="font item">· 1024 维向量检索</text>
+    <text x="347" y="100" class="font item">· 参考案例库语义召回</text>
+    <text x="347" y="118" class="font item">· 观众反馈证据 RAG</text>
+
+    <!-- S3 / OSS -->
+    <rect x="496" y="38" width="150" height="114" rx="10" fill="#ffffff" stroke="#cbd5e1" />
+    <text x="507" y="60" class="font card-head">S3 / OSS（私有）</text>
+    <text x="507" y="82" class="font item">· 私有 Bucket 隔离</text>
+    <text x="507" y="100" class="font item">· 浏览器预签名直传</text>
+    <text x="507" y="118" class="font item">· 短时签名供模型读取</text>
+    <text x="507" y="136" class="font item">· 原片 / 样片 / 素材</text>
+  </g>
+
+  <!-- Right: External AI & Platform APIs (x=722..1080, w=358) -->
+  <g transform="translate(722, 458)">
+    <rect width="358" height="166" rx="14" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1.3" />
+    <text x="16" y="25" class="font layer-label" fill="#3730a3">外部模型与平台服务（API 接入，无本地 GPU 要求）</text>
+
+    <rect x="16" y="38" width="326" height="34" rx="8" fill="#ffffff" stroke="#c7d2fe" />
+    <text x="26" y="59" class="font item"><tspan font-weight="700" fill="#1e293b">文本与推理：</tspan>OpenAI 兼容接口（默认 DeepSeek）</text>
+
+    <rect x="16" y="79" width="326" height="34" rx="8" fill="#ffffff" stroke="#c7d2fe" />
+    <text x="26" y="100" class="font item"><tspan font-weight="700" fill="#1e293b">多模态/向量：</tspan>DashScope（ASR / VL / Embedding）</text>
+
+    <rect x="16" y="120" width="326" height="34" rx="8" fill="#ffffff" stroke="#c7d2fe" />
+    <text x="26" y="141" class="font item"><tspan font-weight="700" fill="#1e293b">可选扩展：</tspan>配音 · AI 视频素材（默认关闭）· B 站数据</text>
+  </g>
+</svg>
